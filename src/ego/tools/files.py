@@ -10,7 +10,7 @@ import zipfile
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from ..tool import ToolError, directory, file, folder, line, number, path, size, table, tool
+from ..tool import ToolError, directory, file, folder, line, number, path, required, size, table, tool
 
 MAGIC = [
     (b"\x7fELF", "ELF executable/library"), (b"MZ", "Windows PE (exe/dll)"), (b"%PDF", "PDF"),
@@ -395,3 +395,134 @@ def file_compare(a, b):
                 break
             pos += len(x)
     return out
+
+
+@tool("palette", "palette", "Image palette", "file", "Size, mode and the dominant colors of an image with their share", path("path", "Image"),
+      line("colors", "Colors", "8"))
+def palette(path, colors):
+    from PIL import Image, UnidentifiedImageError
+
+    p = file(path, 200_000_000)
+    n = number(colors, "Colors", 2, 24)
+    try:
+        im = Image.open(p)
+        im.load()
+    except UnidentifiedImageError:
+        raise ToolError("This file cannot be opened as an image") from None
+    small = im.convert("RGB")
+    small.thumbnail((200, 200))
+    q = small.quantize(colors=n, method=Image.Quantize.MEDIANCUT)
+    pal = q.getpalette()
+    counts = sorted(q.getcolors(), reverse=True)
+    total = sum(c for c, _ in counts)
+    rows = [(f"#{pal[i * 3]:02x}{pal[i * 3 + 1]:02x}{pal[i * 3 + 2]:02x}", f"{100 * c / total:.1f}%", "█" * max(1, round(40 * c / total)))
+            for c, i in counts]
+    return f"{im.format} {im.width}×{im.height} {im.mode}, {size(p.stat().st_size)}\n\n" + table(rows, ("color", "share", ""))
+
+
+@tool("folder-size", "weight", "Folder size", "file", "The biggest files and subfolders, to see where the space goes", folder("folder", "Folder"))
+def folder_size(folder):
+    root = directory(folder)
+    files, subs, count, t0 = [], defaultdict(int), 0, time.time()
+    for base, dirs, names in os.walk(root, onerror=lambda e: None):
+        dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(base, d))]
+        top = Path(base).relative_to(root).parts[:1]
+        for name in names:
+            fp = os.path.join(base, name)
+            try:
+                sz = os.lstat(fp).st_size
+            except OSError:
+                continue
+            count += 1
+            subs[top[0] if top else "(files here)"] += sz
+            files.append((sz, fp))
+        if time.time() - t0 > 45:
+            break
+    total = sum(subs.values())
+    files.sort(reverse=True)
+    out = f"{count} files, {size(total)}" + (" (stopped after 45 s)" if time.time() - t0 > 45 else "") + "\n\nSubfolders\n"
+    out += table([(k, size(v), f"{100 * v / max(total, 1):.0f}%") for k, v in sorted(subs.items(), key=lambda x: -x[1])[:20]])
+    return out + "\n\nLargest files\n" + table([(size(s), str(Path(f).relative_to(root))) for s, f in files[:20]])
+
+
+@tool("recent-files", "trail", "Recently changed files", "file", "What changed in a folder in the last hours",
+      folder("folder", "Folder"), line("hours", "Hours", "24"))
+def recent_files(folder, hours):
+    root = directory(folder)
+    limit = time.time() - number(hours, "Hours", 1, 24 * 365) * 3600
+    found = []
+    for base, dirs, names in os.walk(root, onerror=lambda e: None):
+        dirs[:] = [d for d in dirs if d not in (".git", "node_modules", ".venv", "__pycache__", ".cache")]
+        for name in names:
+            fp = os.path.join(base, name)
+            try:
+                m = os.lstat(fp).st_mtime
+            except OSError:
+                continue
+            if m >= limit:
+                found.append((m, fp))
+    found.sort(reverse=True)
+    rows = [(time.strftime("%Y-%m-%d %H:%M", time.localtime(m)), str(Path(f).relative_to(root))) for m, f in found[:300]]
+    return f"{len(found)} files changed\n\n" + table(rows) if rows else "Nothing changed in that time"
+
+
+@tool("file-census", "census", "File census", "file", "File types in a folder, and files whose extension lies about their content",
+      folder("folder", "Folder"))
+def file_census(folder):
+    root = directory(folder)
+    exts, liars, count = Counter(), [], 0
+    for base, dirs, names in os.walk(root, onerror=lambda e: None):
+        dirs[:] = [d for d in dirs if not d.startswith(".") and d not in ("node_modules", "__pycache__")]
+        for name in names:
+            p = Path(base) / name
+            count += 1
+            exts[p.suffix.lower() or "(none)"] += 1
+            expected = EXPECTED.get(p.suffix.lower())
+            if expected and len(liars) < 100:
+                try:
+                    real = kind(p.open("rb").read(64))
+                except OSError:
+                    continue
+                if expected not in real:
+                    liars.append((str(p.relative_to(root)), p.suffix, real))
+            if count > 200_000:
+                break
+    out = f"{count} files\n\n" + table(exts.most_common(25), ("extension", "count"))
+    return out + ("\n\nExtension does not match the content\n" + table(liars, ("file", "says", "is")) if liars else "\n\nEvery checked extension matches its content")
+
+
+@tool("hash-verify", "verify", "Verify a download", "file", "Does the file match the checksum the publisher gave you",
+      path("path", "File"), line("expected", "Expected hash"))
+def hash_verify(path, expected):
+    want = required(expected, "expected hash").lower().split()[0]
+    algo = {32: "md5", 40: "sha1", 64: "sha256", 128: "sha512"}.get(len(want))
+    if not algo or not all(c in "0123456789abcdef" for c in want):
+        raise ToolError("Paste an MD5, SHA-1, SHA-256 or SHA-512 hash")
+    got = _hash_file(file(path), (algo,))[algo]
+    verdict = "MATCH: the file is exactly what the publisher released" if got == want else "NO MATCH: the file is different, do not trust it"
+    return table([("algorithm", algo), ("expected", want), ("actual", got)]) + f"\n\n{verdict}"
+
+
+@tool("text-encoding", "tongue", "Text file encoding", "file", "Encoding, BOM, line endings, tabs or spaces, trailing whitespace",
+      path("path", "Text file"))
+def text_encoding(path):
+    raw = file(path, 50_000_000).read_bytes()
+    boms = [(b"\xef\xbb\xbf", "UTF-8 with BOM"), (b"\xff\xfe", "UTF-16 LE"), (b"\xfe\xff", "UTF-16 BE")]
+    enc = next((n for b, n in boms if raw.startswith(b)), None)
+    if not enc:
+        try:
+            raw.decode("utf-8")
+            enc = "ASCII" if raw.isascii() else "UTF-8"
+        except UnicodeDecodeError:
+            enc = "not UTF-8 (likely Latin-1 / Windows-1250/1252)"
+    t = raw.decode("utf-8", errors="replace")
+    crlf, lf, cr = t.count("\r\n"), t.count("\n") - t.count("\r\n"), t.count("\r") - t.count("\r\n")
+    endings = ", ".join(f"{n} {k}" for k, n in (("CRLF", crlf), ("LF", lf), ("CR", cr)) if n) or "single line"
+    lines = t.splitlines()
+    tabs = sum(1 for x in lines if x.startswith("\t"))
+    spaces = sum(1 for x in lines if x.startswith("  "))
+    trailing = sum(1 for x in lines if x != x.rstrip())
+    return table([("encoding", enc), ("line endings", endings + (" (mixed)" if sum(1 for n in (crlf, lf, cr) if n) > 1 else "")),
+                  ("lines", len(lines)), ("indent", f"{tabs} with tabs, {spaces} with spaces" + (" (mixed)" if tabs and spaces else "")),
+                  ("trailing whitespace", f"{trailing} lines"), ("ends with newline", "yes" if t.endswith("\n") else "no"),
+                  ("null bytes", raw.count(b"\0"))])

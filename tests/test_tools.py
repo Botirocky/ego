@@ -97,3 +97,47 @@ def test_eye_markup_is_balanced():
     markup = art.render(art.eye(), 0.5, 3)
     assert markup.count("[/]") == len(re.findall(r"\[\$[\w-]+\]", markup))
     assert "\\" not in markup
+
+
+def test_totp_matches_rfc_6238(monkeypatch):
+    import base64
+    import time as time_mod
+
+    secret = base64.b32encode(b"12345678901234567890").decode()
+    monkeypatch.setattr(time_mod, "time", lambda: 59.0)
+    assert "94287082" in go("totp", secret=secret, digits="8", period="30")
+
+
+def test_cron_and_color():
+    assert go("cron", expr="0 0 1 1 *", count="1").splitlines()[-1].endswith("00:00")
+    assert "21.00:1" in go("color", color="#000000")
+    with pytest.raises(ToolError):
+        go("cron", expr="61 * * * *", count="1")
+
+
+def test_text_tools():
+    assert go("caesar", data="Uryyb", shift="13") == "Hello"
+    assert go("morse", data=go("morse", data="ego 42", mode="encode"), mode="decode") == "ego 42"
+    assert "my_fancy_name" in go("case", data="myFancy name")
+    assert go("text-binary", data=go("text-binary", data="ő", mode="encode"), mode="decode") == "ő"
+
+
+def test_hash_verify(tmp_path):
+    import hashlib
+
+    f = tmp_path / "x"
+    f.write_bytes(b"ego")
+    assert "MATCH" in go("hash-verify", path=str(f), expected=hashlib.sha256(b"ego").hexdigest())
+    assert "NO MATCH" in go("hash-verify", path=str(f), expected="0" * 64)
+
+
+def test_dice_and_radix():
+    total = int(go("dice", roll="3d6+2", times="1").split()[0])
+    assert 5 <= total <= 20
+    assert "0b11111111" in go("radix", value="0xff")
+
+
+def test_sensitive_tools_are_not_saved():
+    from ego.app import SENSITIVE
+
+    assert {"password", "totp", "hmac", "jwt"} <= SENSITIVE

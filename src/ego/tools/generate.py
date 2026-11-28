@@ -108,3 +108,69 @@ def timestamp(value):
     rel = f"{abs(d) / 86400:.1f} days" if abs(d) > 86400 else f"{abs(d) / 3600:.1f} hours" if abs(d) > 3600 else f"{abs(d):.0f} s"
     return table([("unix", int(t)), ("unix ms", int(t * 1000)), ("UTC", utc.isoformat(timespec="seconds")),
                   ("local", local.isoformat(timespec="seconds")), ("relative", f"{rel} {'ago' if d >= 0 else 'from now'}")])
+
+
+@tool("totp", "pin", "TOTP code", "generate", "The current 2FA code for a secret you own, to test an authenticator setup",
+      line("secret", "Base32 secret"), choice("digits", "Digits", "6", "8"), line("period", "Period (s)", "30"))
+def totp(secret, digits, period):
+    import hashlib
+    import hmac
+    import struct
+
+    s = re.sub(r"\s", "", required(secret, "secret")).upper()
+    try:
+        key = base64.b32decode(s + "=" * (-len(s) % 8))
+    except ValueError:
+        raise ToolError("The secret is not valid Base32 (letters A–Z and digits 2–7)") from None
+    p, d = number(period, "Period", 10, 300), int(digits)
+    now = time.time()
+    rows = []
+    for shift in (-1, 0, 1):
+        counter = int(now // p) + shift
+        h = hmac.new(key, struct.pack(">Q", counter), hashlib.sha1).digest()
+        o = h[-1] & 15
+        code = (struct.unpack(">I", h[o:o + 4])[0] & 0x7FFFFFFF) % 10 ** d
+        rows.append(({-1: "previous", 0: "current", 1: "next"}[shift], str(code).zfill(d)))
+    return table(rows) + f"\n\n{int(p - now % p)} s left for the current code"
+
+
+WORDS = ("acid amber anchor apple arrow aspen atlas attic autumn badge bamboo banjo barrel basil beacon bench birch biscuit blanket "
+         "blossom bonfire border bottle branch breeze brick bridge bronze bucket cabin cactus camera candle canvas canyon carbon carpet "
+         "castle cedar cellar chalk cherry chimney cider circle cliff clover cobalt comet compass copper coral cotton crater crayon "
+         "crystal cypress dagger desert diesel dinner dolphin domino dragon drift eagle echo ember engine falcon feather fennel ferry "
+         "fiddle flint forest fossil fountain garden garlic geyser ginger glacier granite gravel harbor harvest hazel helmet hermit "
+         "honey horizon icicle island ivory jacket jasmine jungle kettle kiwi ladder lagoon lantern lemon lilac linen lizard locket "
+         "lumber magnet mango maple marble meadow meteor mirror mosaic motor mountain muffin nectar needle nickel noodle oasis ocean "
+         "olive onyx orbit orchid otter oyster paddle pebble pepper piano pillow pilot planet plaster pocket pollen poppy prairie "
+         "pumpkin quartz quiver rabbit radar raven ribbon river rocket saddle salmon satchel scarf sequoia shadow shovel signal silver "
+         "sketch socket spiral spruce statue stone summit sunset swallow tablet thunder timber tinsel tomato torch tulip tunnel "
+         "turtle umbrella valley velvet violin walnut wander whisker willow window winter wizard yarrow zephyr").split()
+
+
+@tool("passphrase", "phrase", "Passphrase generator", "generate", "Several random words: easy to type, hard to guess",
+      line("words", "Words", "6"), line("count", "Count", "5"), choice("separator", "Separator", "-", "space", ".", "none"))
+def passphrase(words, count, separator):
+    n, c = number(words, "Words", 3, 12), number(count, "Count", 1, 30)
+    sep = {"space": " ", "none": ""}.get(separator, separator)
+    out = [sep.join(secrets.choice(WORDS) for _ in range(n)) for _ in range(c)]
+    return "\n".join(out) + f"\n\n{n * math.log2(len(WORDS)):.0f} bits of entropy each ({len(WORDS)} word list)"
+
+
+@tool("dice", "dice", "Dice and random numbers", "generate", "Roll dice like 3d6+2, or pick numbers in a range",
+      line("roll", "Dice (NdS+M) or range (a-b)", "2d6"), line("times", "Times", "1"))
+def dice(roll, times):
+    r = required(roll, "roll").lower().replace(" ", "")
+    t = number(times, "Times", 1, 100)
+    if m := re.fullmatch(r"(\d*)d(\d+)([+-]\d+)?", r):
+        n, sides, mod = int(m.group(1) or 1), int(m.group(2)), int(m.group(3) or 0)
+        if not (1 <= n <= 100 and 2 <= sides <= 1000):
+            raise ToolError("1–100 dice with 2–1000 sides")
+        out = []
+        for _ in range(t):
+            rolls = [secrets.randbelow(sides) + 1 for _ in range(n)]
+            out.append(f"{sum(rolls) + mod:>5}   {rolls}{f' {mod:+d}' if mod else ''}")
+        return "\n".join(out)
+    if m := re.fullmatch(r"(-?\d+)-(-?\d+)", r):
+        a, b = sorted((int(m.group(1)), int(m.group(2))))
+        return "\n".join(str(a + secrets.randbelow(b - a + 1)) for _ in range(t))
+    raise ToolError("Use dice notation like 3d6+2 or a range like 1-100")

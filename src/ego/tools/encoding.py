@@ -7,7 +7,7 @@ import time
 import unicodedata
 from urllib.parse import quote, unquote
 
-from ..tool import ToolError, choice, required, table, text, tool
+from ..tool import ToolError, choice, line, required, table, text, tool
 
 
 @tool("base64", "mask", "Base64", "encoding", "Encode and decode, URL-safe variant too",
@@ -105,3 +105,35 @@ def unicode_(data):
 @tool("html-entities", "entities", "HTML entities", "encoding", "< > & \" and back", text("data", "Text"), choice("mode", "Mode", "encode", "decode"))
 def html_entities(data, mode):
     return html.escape(data) if mode == "encode" else html.unescape(data)
+
+
+HASH_SHAPES = [(32, "MD5, or NTLM / MD4"), (40, "SHA-1 or RIPEMD-160"), (56, "SHA-224 or SHA3-224"), (64, "SHA-256, SHA3-256 or BLAKE2s"),
+               (96, "SHA-384 or SHA3-384"), (128, "SHA-512, SHA3-512 or BLAKE2b"), (8, "CRC32 or Adler-32")]
+
+
+@tool("hash-id", "lineup", "Hash identifier", "encoding", "Guess which algorithm made a hash from its length and format", line("value", "Hash"))
+def hash_id(value):
+    import re
+
+    h = required(value, "hash").strip()
+    prefixes = [("$2a$", "bcrypt"), ("$2b$", "bcrypt"), ("$2y$", "bcrypt"), ("$argon2", "Argon2"), ("$6$", "SHA-512 crypt (Linux shadow)"),
+                ("$5$", "SHA-256 crypt"), ("$1$", "MD5 crypt"), ("$y$", "yescrypt (Linux shadow)"), ("pbkdf2_sha256$", "Django PBKDF2"),
+                ("scrypt:", "Werkzeug scrypt"), ("{SSHA}", "LDAP salted SHA-1")]
+    for p, name in prefixes:
+        if h.startswith(p):
+            return f"{name}\n\nA salted, slow password hash: built to make guessing expensive"
+    if re.fullmatch(r"[0-9a-fA-F]+", h):
+        match = [n for length, n in HASH_SHAPES if length == len(h)]
+        return f"{len(h)} hex digits ({len(h) * 4} bits): " + (match[0] if match else "no common algorithm has this length")
+    if re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", h):
+        return f"Looks like Base64 ({len(h)} characters, about {len(h) * 3 // 4} bytes). Decode it with mask first"
+    return "Unknown format"
+
+
+@tool("hmac", "signet", "HMAC", "encoding", "Sign a message with a secret key, as webhooks and APIs do",
+      text("message", "Message"), line("key", "Secret key"), choice("algo", "Algorithm", "sha256", "sha1", "sha512", "md5"))
+def hmac_(message, key, algo):
+    import hmac
+
+    mac = hmac.new(required(key, "key").encode(), message.encode(), algo)
+    return table([("hex", mac.hexdigest()), ("base64", base64.b64encode(mac.digest()).decode())])

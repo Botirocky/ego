@@ -7,7 +7,7 @@ import tomllib
 from xml.dom import minidom
 from xml.parsers.expat import ExpatError
 
-from ..tool import ToolError, choice, line, required, table, text, tool
+from ..tool import ToolError, choice, line, number, required, table, text, tool
 
 
 def _json(s: str):
@@ -174,3 +174,141 @@ def dedupe_lines(data, sort):
     if sort == "alphabetical":
         unique.sort(key=str.casefold)
     return "\n".join(unique) + f"\n\n{len(rows)} lines, {len(unique)} kept, {len(rows) - len(unique)} duplicates removed"
+
+
+@tool("radix", "radix", "Number bases", "data", "Decimal, hex, binary, octal and back, prefixes understood", line("value", "Number", "255"))
+def radix(value):
+    s = required(value, "number").lower().replace("_", "").replace(" ", "")
+    try:
+        n = int(s, 0) if s.startswith(("0x", "0b", "0o", "-0x", "-0b", "-0o")) else int(s)
+    except ValueError:
+        raise ToolError("Not a number: use 255, 0xff, 0b1111 or 0o377") from None
+    return table([("decimal", n), ("hex", hex(n)), ("binary", bin(n)), ("octal", oct(n)), ("bits", n.bit_length()),
+                  ("bytes", (n.bit_length() + 7) // 8 or 1)])
+
+
+def _rgb(s: str) -> tuple[int, int, int]:
+    s = required(s, "color").strip().lower()
+    import re
+
+    if m := re.fullmatch(r"#?([0-9a-f]{3}|[0-9a-f]{6})", s):
+        h = m.group(1)
+        h = "".join(c * 2 for c in h) if len(h) == 3 else h
+        return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    if m := re.fullmatch(r"rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)", s):
+        return tuple(min(255, int(x)) for x in m.groups())
+    raise ToolError("Use #e0573e, e0573e, #f80 or rgb(224, 87, 62)")
+
+
+def _lum(rgb) -> float:
+    def ch(c):
+        c /= 255
+        return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+
+    r, g, b = map(ch, rgb)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+@tool("color", "pigment", "Color converter", "data", "HEX, RGB, HSL and WCAG contrast against white and black", line("color", "Color", "#e0573e"))
+def color(color):
+    import colorsys
+
+    rgb = _rgb(color)
+    h, l, s = colorsys.rgb_to_hls(*(c / 255 for c in rgb))
+    lum = _lum(rgb)
+    white, black = 1.05 / (lum + 0.05), (lum + 0.05) / 0.05
+
+    def grade(x):
+        return "AAA" if x >= 7 else "AA" if x >= 4.5 else "AA large" if x >= 3 else "fails"
+
+    return table([("hex", "#%02x%02x%02x" % rgb), ("rgb", f"rgb({rgb[0]}, {rgb[1]}, {rgb[2]})"),
+                  ("hsl", f"hsl({h * 360:.0f}, {s * 100:.0f}%, {l * 100:.0f}%)"), ("luminance", f"{lum:.3f}"),
+                  ("contrast on white", f"{white:.2f}:1 {grade(white)}"), ("contrast on black", f"{black:.2f}:1 {grade(black)}")])
+
+
+CRON_NAMES = {"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6, "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12,
+              "sun": 0, "mon": 1, "tue": 2, "wed": 3, "thu": 4, "fri": 5, "sat": 6}
+
+
+def _cron_field(f: str, lo: int, hi: int) -> set[int]:
+    out = set()
+    for part in f.lower().split(","):
+        step = 1
+        if "/" in part:
+            part, s = part.split("/", 1)
+            step = int(s)
+        if part in ("*", ""):
+            a, b = lo, hi
+        elif "-" in part:
+            a, b = (int(CRON_NAMES.get(x, x)) for x in part.split("-", 1))
+        else:
+            a = b = int(CRON_NAMES.get(part, part))
+        if not lo <= a <= hi or not lo <= b <= hi + (1 if hi == 6 else 0):
+            raise ToolError(f"Out of range: {part} ({lo}–{hi})")
+        out.update(x % 7 if hi == 6 else x for x in range(a, b + 1, step))
+    return out
+
+
+@tool("cron", "clockwork", "Cron explainer", "data", "The next run times of a cron expression", line("expr", "Expression", "*/15 9-17 * * mon-fri"),
+      line("count", "Runs to show", "8"))
+def cron(expr, count):
+    from datetime import datetime, timedelta
+
+    parts = required(expr, "expression").split()
+    aliases = {"@hourly": "0 * * * *", "@daily": "0 0 * * *", "@weekly": "0 0 * * 0", "@monthly": "0 0 1 * *", "@yearly": "0 0 1 1 *"}
+    if len(parts) == 1 and parts[0] in aliases:
+        parts = aliases[parts[0]].split()
+    if len(parts) != 5:
+        raise ToolError("Five fields: minute hour day month weekday")
+    try:
+        mi, ho, dom, mo, dow = (_cron_field(p, lo, hi) for p, (lo, hi) in zip(parts, ((0, 59), (0, 23), (1, 31), (1, 12), (0, 6))))
+    except ValueError:
+        raise ToolError("A field is not a number, range, list or step") from None
+    n = number(count, "Runs", 1, 50)
+    t = datetime.now().replace(second=0, microsecond=0) + timedelta(minutes=1)
+    runs, end = [], t + timedelta(days=366 * 2)
+    day_any, dow_any = parts[2] == "*", parts[4] == "*"
+    while len(runs) < n and t < end:
+        day_ok = (t.day in dom) if dow_any else (t.isoweekday() % 7 in dow) if day_any else (t.day in dom or t.isoweekday() % 7 in dow)
+        if t.month in mo and day_ok and t.hour in ho and t.minute in mi:
+            runs.append(t.strftime("%Y-%m-%d %a %H:%M"))
+            t += timedelta(minutes=1)
+        elif t.month not in mo or not day_ok:
+            t = (t + timedelta(days=1)).replace(hour=0, minute=0)
+        elif t.hour not in ho:
+            t = (t + timedelta(hours=1)).replace(minute=0)
+        else:
+            t += timedelta(minutes=1)
+    return " ".join(parts) + "\n\n" + ("\n".join(runs) if runs else "Never runs in the next two years")
+
+
+def _shape(v, depth=0):
+    pad = "  " * depth
+    if isinstance(v, dict):
+        return "{\n" + "\n".join(f"{pad}  {k}: {_shape(x, depth + 1)}" for k, x in v.items()) + f"\n{pad}}}"
+    if isinstance(v, list):
+        if not v:
+            return "[]"
+        kinds = {type(x).__name__ for x in v}
+        return f"[{len(v)} × " + (_shape(v[0], depth) if len(kinds) == 1 else " | ".join(sorted(kinds))) + "]"
+    return {"str": "string", "int": "integer", "float": "number", "bool": "boolean", "NoneType": "null"}[type(v).__name__]
+
+
+@tool("json-shape", "outline", "JSON structure", "data", "The shape and types of a JSON document at a glance", text("data", "JSON"))
+def json_shape(data):
+    return _shape(_json(data))
+
+
+@tool("csv-markdown", "markdown", "CSV → Markdown table", "data", "Paste-ready table for a README or a note", text("data", "CSV"))
+def csv_markdown(data):
+    rows = _csv(data)
+    if not rows:
+        raise ToolError("No rows below the header")
+    cols = list(rows[0].keys())
+
+    def cell(v):
+        return str(v or "").replace("|", "\\|").replace("\n", " ")
+
+    out = ["| " + " | ".join(cols) + " |", "|" + "|".join("---" for _ in cols) + "|"]
+    out += ["| " + " | ".join(cell(r.get(c)) for c in cols) + " |" for r in rows]
+    return "\n".join(out)

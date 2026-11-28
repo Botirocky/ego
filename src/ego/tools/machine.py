@@ -5,7 +5,7 @@ import socket
 import time
 from pathlib import Path
 
-from ..tool import ToolError, directory, folder, size, table, tool
+from ..tool import ToolError, choice, directory, folder, size, table, tool
 
 SECRETS = [
     (re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY"), "private key"),
@@ -117,3 +117,170 @@ def secret_audit(folder):
     if not hits:
         return f"{count} files checked, no suspicious secrets"
     return f"{count} files, {len(hits)} hits (values masked)\n\n" + table(hits[:300], header)
+
+
+@tool("processes", "crowd", "Top processes", "machine", "What uses your CPU and memory right now", choice("sort", "Sort by", "cpu", "memory"))
+def processes(sort):
+    import psutil
+
+    procs = list(psutil.process_iter(["pid", "name", "username", "memory_info"]))
+    for p in procs:
+        try:
+            p.cpu_percent(None)
+        except psutil.Error:
+            pass
+    time.sleep(0.6)
+    rows = []
+    for p in procs:
+        try:
+            rows.append((p.cpu_percent(None), p.info["memory_info"].rss if p.info["memory_info"] else 0, p.info["pid"], p.info["name"] or "?",
+                         (p.info["username"] or "").split("\\")[-1]))
+        except psutil.Error:
+            continue
+    rows.sort(key=lambda r: r[0 if sort == "cpu" else 1], reverse=True)
+    vm = psutil.virtual_memory()
+    out = f"{len(procs)} processes, CPU {psutil.cpu_percent(None):.0f}%, memory {vm.percent:.0f}%\n\n"
+    return out + table([(f"{c:.1f}%", size(m), pid, n[:30], u[:16]) for c, m, pid, n, u in rows[:25]], ("cpu", "memory", "pid", "name", "user"))
+
+
+def _autostart() -> list[tuple[str, str, str]]:
+    import platform
+    import subprocess
+
+    found = []
+    if platform.system() == "Windows":
+        import winreg
+
+        for hive, hname in ((winreg.HKEY_CURRENT_USER, "HKCU"), (winreg.HKEY_LOCAL_MACHINE, "HKLM")):
+            for key in (r"Software\Microsoft\Windows\CurrentVersion\Run", r"Software\Microsoft\Windows\CurrentVersion\RunOnce"):
+                try:
+                    with winreg.OpenKey(hive, key) as k:
+                        i = 0
+                        while True:
+                            try:
+                                name, value, _ = winreg.EnumValue(k, i)
+                            except OSError:
+                                break
+                            found.append((f"{hname} {key.rsplit(chr(92), 1)[-1]}", name, str(value)[:90]))
+                            i += 1
+                except OSError:
+                    pass
+        startup = Path(os.environ.get("APPDATA", "")) / r"Microsoft\Windows\Start Menu\Programs\Startup"
+        found += [("startup folder", p.name, str(p)) for p in startup.glob("*")] if startup.is_dir() else []
+        try:
+            out = subprocess.run(["schtasks", "/query", "/fo", "csv", "/nh"], capture_output=True, text=True, timeout=20).stdout
+            tasks = {ln.split('","')[0].strip('"') for ln in out.splitlines() if ln.startswith('"\\') and "\\Microsoft\\" not in ln}
+            found += [("scheduled task", t, "") for t in sorted(tasks)]
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        return found
+    for d in (Path.home() / ".config/autostart", Path("/etc/xdg/autostart")):
+        for f in sorted(d.glob("*.desktop")) if d.is_dir() else []:
+            text_ = f.read_text(errors="ignore")
+            if "Hidden=true" in text_:
+                continue
+            ex = next((ln.split("=", 1)[1] for ln in text_.splitlines() if ln.startswith("Exec=")), "")
+            found.append((f"autostart {'user' if d.is_relative_to(Path.home()) else 'system'}", f.stem, ex[:90]))
+    for scope, args in (("systemd user", ["systemctl", "--user"]), ("systemd system", ["systemctl"])):
+        try:
+            out = subprocess.run(args + ["list-unit-files", "--state=enabled", "--type=service,timer", "--no-legend", "--no-pager"],
+                                 capture_output=True, text=True, timeout=10).stdout
+            found += [(scope, ln.split()[0], "") for ln in out.splitlines() if ln.split()]
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    try:
+        out = subprocess.run(["crontab", "-l"], capture_output=True, text=True, timeout=5).stdout
+        found += [("crontab", ln.split(None, 5)[-1][:60], ln[:90]) for ln in out.splitlines() if ln.strip() and not ln.startswith("#")]
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    for rc in (".bashrc", ".zshrc", ".profile", ".config/fish/config.fish"):
+        p = Path.home() / rc
+        if p.is_file():
+            for ln in p.read_text(errors="ignore").splitlines():
+                if re.search(r"(curl|wget)\s.*\|\s*(ba|z)?sh|nohup|base64\s+-d", ln):
+                    found.append((f"shell rc {rc}", "suspicious line", ln.strip()[:90]))
+    return found
+
+
+@tool("autostart", "habits", "Autostart audit", "machine", "Everything that starts by itself: autostart, services, timers, cron, Run keys")
+def autostart():
+    rows = _autostart()
+    return f"{len(rows)} entries. Anything you do not recognise is worth a look\n\n" + table(rows, ("where", "name", "command")) if rows else "Nothing starts automatically"
+
+
+@tool("battery", "charge", "Battery", "machine", "Charge, whether it is plugged in, and time left")
+def battery():
+    import psutil
+
+    b = psutil.sensors_battery()
+    if b is None:
+        return "No battery found"
+    left = "charging" if b.power_plugged else ("unknown" if b.secsleft in (psutil.POWER_TIME_UNKNOWN, psutil.POWER_TIME_UNLIMITED)
+                                                else f"{b.secsleft // 3600} h {b.secsleft % 3600 // 60} min")
+    rows = [("charge", f"{b.percent:.0f}%"), ("plugged in", "yes" if b.power_plugged else "no"), ("time left", left)]
+    for name in ("energy_full", "energy_full_design", "cycle_count"):
+        f = next(iter(Path("/sys/class/power_supply").glob(f"BAT*/{name}")), None) if Path("/sys/class/power_supply").is_dir() else None
+        if f:
+            rows.append((name.replace("_", " "), f.read_text().strip()))
+    full = dict(rows).get("energy full")
+    design = dict(rows).get("energy full design")
+    if full and design and design.isdigit() and int(design):
+        rows.append(("health", f"{100 * int(full) / int(design):.0f}% of design capacity"))
+    return table(rows)
+
+
+@tool("temperatures", "fever", "Temperatures", "machine", "CPU, GPU, disk and other sensor temperatures and fans")
+def temperatures():
+    import psutil
+
+    temps = getattr(psutil, "sensors_temperatures", lambda: {})()
+    rows = [(chip, s.label or chip, f"{s.current:.0f} °C", f"{s.high:.0f} °C" if s.high else "–") for chip, items in temps.items() for s in items]
+    fans = getattr(psutil, "sensors_fans", lambda: {})()
+    rows += [(chip, f.label or "fan", f"{f.current} rpm", "–") for chip, items in fans.items() for f in items]
+    if not rows:
+        return "No sensors readable on this system (Windows hides them from normal programs)"
+    hot = [r for r in rows if r[2].endswith("°C") and float(r[2].split()[0]) >= 85]
+    return table(rows, ("chip", "sensor", "now", "high")) + ("\n\nRunning hot: " + ", ".join(f"{r[1]} {r[2]}" for r in hot) if hot else "")
+
+
+@tool("traffic", "flow", "Network traffic", "machine", "Live upload and download per network interface over two seconds")
+def traffic():
+    import psutil
+
+    a = psutil.net_io_counters(pernic=True)
+    time.sleep(2)
+    b = psutil.net_io_counters(pernic=True)
+    rows = []
+    for nic, x in b.items():
+        if nic in a:
+            down, up = (x.bytes_recv - a[nic].bytes_recv) / 2, (x.bytes_sent - a[nic].bytes_sent) / 2
+            rows.append((nic, f"{size(down)}/s", f"{size(up)}/s", size(x.bytes_recv), size(x.bytes_sent)))
+    rows.sort(key=lambda r: r[3], reverse=True)
+    return table(rows, ("interface", "down now", "up now", "down total", "up total"))
+
+
+@tool("path-audit", "climate", "PATH audit", "machine", "Missing, duplicate and writable folders in PATH, a common way to hijack commands")
+def path_audit():
+    import stat as st
+
+    entries = os.environ.get("PATH", "").split(os.pathsep)
+    rows, seen = [], set()
+    for i, e in enumerate(entries, 1):
+        p = Path(e).expanduser()
+        issues = []
+        if not e:
+            issues.append("empty entry (current folder)")
+        elif not p.is_dir():
+            issues.append("missing")
+        else:
+            if str(p.resolve()) in seen:
+                issues.append("duplicate")
+            seen.add(str(p.resolve()))
+            mode = p.stat().st_mode
+            if os.name != "nt" and mode & st.S_IWOTH and not mode & st.S_ISVTX:
+                issues.append("WRITABLE BY EVERYONE")
+            if e in (".", "./") or not p.is_absolute():
+                issues.append("relative path")
+        rows.append((i, e, ", ".join(issues) or "ok"))
+    bad = sum(1 for r in rows if r[2] != "ok")
+    return f"{len(rows)} entries, {bad} with issues\n\n" + table(rows, ("#", "folder", "status"))

@@ -116,6 +116,27 @@ Screen {
     margin-bottom: 2;
 }
 
+#favorites {
+    height: auto;
+    margin-top: 1;
+    margin-bottom: 1;
+}
+
+#favorites .card {
+    height: 4;
+    margin-bottom: 1;
+}
+
+#h-list {
+    height: 1fr;
+    background: transparent;
+    border: none;
+}
+
+#h-list > .option-list--option-highlighted {
+    background: $ego-raised;
+}
+
 #recent {
     height: auto;
     margin-top: 1;

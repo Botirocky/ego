@@ -8,7 +8,7 @@ import urllib.request
 from datetime import datetime, timezone
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from ..tool import ToolError, line, required, table, tool
+from ..tool import ToolError, choice, line, required, table, tool
 
 UA = "ego/0.1 (+https://github.com/Botirocky/ego)"
 DOMAIN = re.compile(r"^(?=.{1,253}$)(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+$")
@@ -29,10 +29,10 @@ def _domain(value: str) -> str:
     return s
 
 
-def fetch(url: str, *, max_bytes=2_000_000):
+def fetch(url: str, *, max_bytes=2_000_000, timeout=10):
     req = urllib.request.Request(url, headers={"User-Agent": UA})
     try:
-        with urllib.request.urlopen(req, timeout=10) as r:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
             return r.status, r.geturl(), r.headers, r.read(max_bytes)
     except urllib.error.HTTPError as e:
         return e.code, url, e.headers, e.read(max_bytes)
@@ -230,3 +230,115 @@ def website(url):
             ("description", desc.group(1)[:100] if desc else "–"), ("server", headers.get("server", "–")),
             ("hints", ", ".join(hints) or "–"), ("links", h.count("<a "))]
     return table(rows)
+
+
+@tool("subdomains", "lineage", "Subdomains from certificates", "domain", "Every name ever issued a public TLS certificate (Certificate Transparency)",
+      line("domain", "Domain"), network=True)
+def subdomains(domain):
+    d = _domain(domain)
+    code, _, _, data = fetch(f"https://crt.sh/?q=%25.{d}&output=json", max_bytes=20_000_000, timeout=45)
+    if code != 200:
+        raise ToolError(f"crt.sh answered {code}, try again in a minute")
+    try:
+        entries = json.loads(data)
+    except json.JSONDecodeError:
+        raise ToolError("crt.sh returned no readable data, try again in a minute") from None
+    names = {}
+    for e in entries:
+        for n in e.get("name_value", "").lower().splitlines():
+            n = n.strip().lstrip("*.")
+            if n.endswith(d):
+                names[n] = max(names.get(n, ""), e.get("not_before", "")[:10])
+    rows = sorted(names.items())
+    return f"{len(rows)} names under {d}\n\n" + table(rows, ("name", "latest certificate"))
+
+
+@tool("redirects", "detour", "Redirect chain", "domain", "Every hop a link takes before it lands, with status codes", line("url", "URL"), network=True)
+def redirects(url):
+    import http.client
+
+    u = required(url, "URL")
+    if "://" not in u:
+        u = "https://" + u
+    rows = []
+    for _ in range(15):
+        r = urlsplit(u)
+        if r.scheme not in ("http", "https") or not r.hostname:
+            raise ToolError(f"Not an http(s) URL: {u}")
+        cls = http.client.HTTPSConnection if r.scheme == "https" else http.client.HTTPConnection
+        t0 = time.perf_counter()
+        try:
+            c = cls(r.hostname, r.port, timeout=10)
+            c.request("GET", (r.path or "/") + (f"?{r.query}" if r.query else ""), headers={"User-Agent": UA})
+            resp = c.getresponse()
+        except (OSError, http.client.HTTPException) as e:
+            rows.append(("error", u, str(e)[:60]))
+            break
+        rows.append((resp.status, u, f"{(time.perf_counter() - t0) * 1000:.0f} ms"))
+        loc = resp.getheader("location")
+        c.close()
+        if resp.status not in (301, 302, 303, 307, 308) or not loc:
+            break
+        from urllib.parse import urljoin
+
+        u = urljoin(u, loc)
+    return f"{len(rows)} hops\n\n" + table(rows, ("status", "url", "time"))
+
+
+@tool("security-txt", "contact", "security.txt", "domain", "Whether the site says how to report a vulnerability (RFC 9116)", line("domain", "Domain"), network=True)
+def security_txt(domain):
+    d = _domain(domain)
+    for p in ("/.well-known/security.txt", "/security.txt"):
+        code, final, _, data = fetch(f"https://{d}{p}", max_bytes=200_000)
+        body = data.decode(errors="replace")
+        if code == 200 and "contact:" in body.lower():
+            rows = [tuple(x.split(":", 1)) for x in body.splitlines() if ":" in x and not x.startswith(("#", "-----"))]
+            out = f"{final}\n\n" + table([(k.strip(), v.strip()[:90]) for k, v in rows])
+            exp = re.search(r"(?im)^expires:\s*(\S+)", body)
+            if exp:
+                try:
+                    if datetime.fromisoformat(exp.group(1).replace("Z", "+00:00")) < datetime.now(timezone.utc):
+                        out += "\n\nThis security.txt has expired"
+                except ValueError:
+                    pass
+            return out
+    return f"No security.txt on {d}: there is no published way to report a vulnerability"
+
+
+RESOLVERS = [("Cloudflare", "1.1.1.1"), ("Google", "8.8.8.8"), ("Quad9", "9.9.9.9"), ("OpenDNS", "208.67.222.222"), ("Mullvad", "194.242.2.2")]
+
+
+@tool("dns-propagation", "chorus", "DNS propagation", "domain", "The same record asked from five public resolvers, to see if a change has spread",
+      line("domain", "Domain"), choice("rtype", "Type", "A", "AAAA", "CNAME", "MX", "TXT", "NS"), network=True)
+def dns_propagation(domain, rtype):
+    import dns.exception
+    import dns.resolver
+
+    d = _domain(domain)
+    rows = []
+    for name, ip in RESOLVERS:
+        r = dns.resolver.Resolver(configure=False)
+        r.nameservers, r.lifetime = [ip], 4
+        try:
+            ans = sorted(x.to_text() for x in r.resolve(d, rtype))
+            rows.append((name, ip, ", ".join(ans)[:90]))
+        except (dns.resolver.NoAnswer, dns.resolver.NXDOMAIN, dns.resolver.NoNameservers):
+            rows.append((name, ip, "no record"))
+        except dns.exception.Timeout:
+            rows.append((name, ip, "timeout"))
+    same = len({r[2] for r in rows if r[2] != "timeout"}) <= 1
+    return table(rows, ("resolver", "address", rtype)) + ("\n\nAll resolvers agree" if same else "\n\nResolvers disagree: the change is still spreading, or answers rotate")
+
+
+@tool("punycode", "idn", "International domains", "domain", "Unicode domain to punycode and back, with a look-alike warning", line("domain", "Domain"))
+def punycode(domain):
+    s = required(domain, "domain").strip().lower()
+    try:
+        ascii_ = s.encode("idna").decode() if not s.startswith("xn--") and "xn--" not in s else s
+        uni = ascii_.encode().decode("idna")
+    except UnicodeError as e:
+        raise ToolError(f"Not a valid international domain: {e}") from None
+    out = table([("unicode", uni), ("punycode", ascii_)])
+    if ascii_ != uni and any(ord(c) > 127 for c in uni):
+        out += "\n\nThis name contains non-ASCII letters. Check it is not a look-alike of a familiar site"
+    return out

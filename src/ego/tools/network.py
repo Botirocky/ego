@@ -8,7 +8,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from itertools import combinations
 
-from ..tool import ToolError, line, number, required, table, text, tool
+from ..tool import ToolError, choice, line, number, required, table, text, tool
 from .domain import fetch
 
 COMMON = {21: "ftp", 22: "ssh", 23: "telnet", 25: "smtp", 53: "dns", 80: "http", 110: "pop3", 111: "rpc", 135: "msrpc",
@@ -191,3 +191,101 @@ def neighbors():
         names = list(ex.map(name, [x[0] for x in items]))
     rows = sorted(((ip, mac, n, st) for (ip, mac, st), n in zip(items, names)), key=lambda r: tuple(int(p) for p in r[0].split(".")))
     return f"{len(rows)} devices\n\n" + table(rows, ("IP", "MAC", "name", "state"))
+
+
+@tool("wake", "wake", "Wake-on-LAN", "network", "Wake a sleeping machine on your network with a magic packet",
+      line("mac", "MAC address"), line("broadcast", "Broadcast address", "255.255.255.255"), network=True)
+def wake(mac, broadcast):
+    m = re.sub(r"[^0-9a-fA-F]", "", required(mac, "MAC address"))
+    if len(m) != 12:
+        raise ToolError("A MAC address has 12 hex digits, for example 54:af:97:1d:26:92")
+    packet = b"\xff" * 6 + bytes.fromhex(m) * 16
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        for port in (9, 7):
+            s.sendto(packet, (broadcast.strip() or "255.255.255.255", port))
+    pretty = ":".join(m[i:i + 2] for i in range(0, 12, 2)).lower()
+    return f"Magic packet sent to {pretty} via {broadcast} (ports 9 and 7)\n\nWake-on-LAN must be enabled in the target's BIOS and network driver"
+
+
+@tool("traceroute", "path", "Traceroute", "network", "The routers between you and a host, hop by hop", line("host", "Host"), network=True)
+def traceroute(host):
+    import platform
+    import shutil
+
+    h = required(host, "host")
+    if not re.fullmatch(r"[\w.:-]+", h):
+        raise ToolError("Host names contain only letters, digits, dots, dashes and colons")
+    if platform.system() == "Windows":
+        cmd = ["tracert", "-d", "-w", "1500", "-h", "25", h]
+    elif shutil.which("traceroute"):
+        cmd = ["traceroute", "-n", "-w", "2", "-q", "1", "-m", "25", h]
+    elif shutil.which("tracepath"):
+        cmd = ["tracepath", "-n", "-m", "25", h]
+    else:
+        raise ToolError("Install traceroute (Linux) to use this tool")
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=90).stdout.strip() or "No output"
+    except subprocess.TimeoutExpired as e:
+        return (e.stdout or b"").decode(errors="replace") + "\n\nStopped after 90 s"
+
+
+@tool("speed", "current", "Download speed", "network", "How fast your connection downloads, measured against Cloudflare",
+      choice("size", "Test size", "25 MB", "10 MB", "100 MB"), network=True)
+def speed(size):
+    import urllib.request
+
+    n = int(size.split()[0]) * 1_000_000
+    req = urllib.request.Request(f"https://speed.cloudflare.com/__down?bytes={n}", headers={"User-Agent": "ego"})
+    t0 = time.perf_counter()
+    got, first = 0, None
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            while chunk := r.read(1 << 16):
+                first = first or time.perf_counter()
+                got += len(chunk)
+    except OSError as e:
+        raise ToolError(f"The test download failed: {e}") from None
+    secs = time.perf_counter() - (first or t0)
+    return table([("downloaded", f"{got / 1e6:.1f} MB"), ("time", f"{secs:.2f} s"), ("speed", f"{got * 8 / secs / 1e6:.1f} Mbit/s"),
+                  ("first byte", f"{((first or t0) - t0) * 1000:.0f} ms")])
+
+
+@tool("ip-owner", "origin", "IP address owner", "network", "Which network, organisation and country an IP address is registered to (RDAP)",
+      line("ip", "IP address"), network=True)
+def ip_owner(ip):
+    try:
+        addr = ipaddress.ip_address(required(ip, "IP").strip())
+    except ValueError:
+        raise ToolError(f"Invalid IP address: {ip}") from None
+    if not addr.is_global:
+        return f"{addr} is a private or special address: it belongs to a local network, not to a registry"
+    code, _, _, data = fetch(f"https://rdap.org/ip/{addr}")
+    try:
+        j = json.loads(data)
+    except json.JSONDecodeError:
+        raise ToolError(f"No RDAP data ({code})") from None
+    org = ""
+    for ent in j.get("entities", []):
+        for v in ent.get("vcardArray", [None, []])[1]:
+            if v[0] == "fn" and not org:
+                org = v[3]
+    rows = [("range", f"{j.get('startAddress', '')} – {j.get('endAddress', '')}"), ("name", j.get("name", "")),
+            ("organisation", org or "–"), ("country", j.get("country", "–")), ("type", j.get("type", "–"))]
+    rows += [(e.get("eventAction", ""), e.get("eventDate", "")[:10]) for e in j.get("events", [])]
+    return table(rows)
+
+
+@tool("mac-vendor", "maker", "MAC vendor", "network", "Which company made a network card, from its MAC address", line("mac", "MAC address"), network=True)
+def mac_vendor(mac):
+    m = re.sub(r"[^0-9a-fA-F]", "", required(mac, "MAC address"))
+    if len(m) < 6:
+        raise ToolError("At least the first 6 hex digits are needed")
+    first = int(m[:2], 16)
+    note = ""
+    if first & 2:
+        note = "\n\nThis is a locally administered (random) address: phones and laptops use these for privacy, so no vendor is registered"
+    code, _, _, data = fetch(f"https://api.macvendors.com/{m[:6]}")
+    vendor = data.decode(errors="replace").strip() if code == 200 else "unknown"
+    return table([("prefix", ":".join(m[i:i + 2] for i in range(0, 6, 2)).lower()), ("vendor", vendor),
+                  ("multicast", "yes" if first & 1 else "no")]) + note

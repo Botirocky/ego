@@ -17,7 +17,8 @@ class State:
             self.data = json.loads(path.read_text())
         except (OSError, json.JSONDecodeError):
             self.data = {}
-        for k, v in (("xp", 0), ("runs", 0), ("theme", "ego-darkroom"), ("intro", True), ("recent", []), ("discovered", [])):
+        for k, v in (("xp", 0), ("runs", 0), ("theme", "ego-darkroom"), ("intro", True), ("recent", []), ("discovered", []),
+                     ("favorites", []), ("inputs", {})):
             self.data.setdefault(k, v)
 
     def save(self):
@@ -36,6 +37,19 @@ class State:
         self.data["recent"] = ([tool_id] + [x for x in self.data["recent"] if x != tool_id])[:6]
         self.save()
         return gained
+
+    def remember(self, tool_id: str, values: dict[str, str]):
+        self.data["inputs"][tool_id] = {k: v for k, v in values.items() if len(v) <= 20_000}
+        self.save()
+
+    def toggle_favorite(self, tool_id: str) -> bool:
+        favs = self.data["favorites"]
+        if tool_id in favs:
+            favs.remove(tool_id)
+        else:
+            favs.append(tool_id)
+        self.save()
+        return tool_id in favs
 
     def level(self) -> tuple[str, float, int]:
         xp = self.data["xp"]
@@ -59,3 +73,9 @@ def save_output(tool_id: str, text: str) -> Path:
 
 def output_count() -> int:
     return sum(1 for _ in OUTPUT.rglob("*.txt")) if OUTPUT.exists() else 0
+
+
+def history(limit: int = 200) -> list[Path]:
+    if not OUTPUT.exists():
+        return []
+    return sorted(OUTPUT.rglob("*.txt"), key=lambda p: p.stat().st_mtime, reverse=True)[:limit]

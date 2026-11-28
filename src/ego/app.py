@@ -15,10 +15,10 @@ from textual.widgets import Button, DirectoryTree, Input, Label, ListItem, ListV
 from textual.widgets.option_list import Option
 
 from . import art
-from .state import OUTPUT, State, output_count, save_output
+from .state import OUTPUT, State, history, output_count, save_output
 from .tool import CATEGORIES, TOOLS, Tool, ToolError, load, run
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 NEUTRAL = dict(foreground="#e6e4e1", background="#0e0e0f", surface="#141415", panel="#1b1b1d", warning="#d6a548",
                error="#e0634f", success="#7fb98b", dark=True)
 THEMES = [
@@ -31,6 +31,7 @@ THEMES = [
 ]
 THEME_NAMES = {"ego-darkroom": "darkroom", "ego-violet": "violet", "ego-phosphor": "phosphor"}
 CATEGORY_NAME = dict(CATEGORIES)
+SENSITIVE = {"password", "password-strength", "passphrase", "token", "totp", "hmac", "jwt"}
 
 
 def short_path(p: Path) -> str:
@@ -65,21 +66,27 @@ class StatusBar(Horizontal):
 
 class Card(Static, can_focus=True):
     BINDINGS = [Binding("enter", "open", show=False), Binding("right", "step(1)", show=False), Binding("left", "step(-1)", show=False),
-                Binding("down", "row(1)", show=False), Binding("up", "row(-1)", show=False)]
+                Binding("down", "row(1)", show=False), Binding("up", "row(-1)", show=False), Binding("f", "favorite", show=False)]
 
     def __init__(self, t: Tool):
         super().__init__(classes="card")
         self.t = t
 
     def render(self):
-        return (f"[$ego-muted]{self.t.number:02d}[/] [$accent]{self.t.codename}[/]\n[$foreground]{self.t.name}[/]\n"
+        fav = " [$accent]◆[/]" if self.t.id in self.app.state.data["favorites"] else ""
+        return (f"[$ego-muted]{self.t.number:02d}[/] [$accent]{self.t.codename}[/]{fav}\n[$foreground]{self.t.name}[/]\n"
                 f"[$ego-muted]{self.t.summary}[/]")
+
+    def action_favorite(self):
+        on = self.app.state.toggle_favorite(self.t.id)
+        self.refresh()
+        self.app.notify(f"{self.t.codename} {'added to' if on else 'removed from'} favorites", timeout=1.5)
 
     def on_click(self):
         self.action_open()
 
     def on_focus(self):
-        self.screen.query_one(StatusBar).hint(f"{self.t.codename} · {self.t.summary}")
+        self.screen.query_one(StatusBar).hint(f"{self.t.codename} · enter open · f favorite · {self.t.summary}")
 
     def action_open(self):
         self.app.push_screen(ToolScreen(self.t))
@@ -117,10 +124,12 @@ class Home(Horizontal):
             yield Static(art.big_wordmark(), id="big-mark")
             yield Static("A terminal workshop for looking into your own files, data, domains and network", id="tagline")
             yield Static(id="counts")
+            yield Label("favorites", classes="label", id="fav-label")
+            yield Vertical(id="favorites")
             yield Label("recent", classes="label")
             yield Vertical(id="recent")
             yield Static("   ".join(f"[$ego-dim on $panel] {k} [/] [$ego-muted]{m}[/]" for k, m in
-                                    (("ctrl k", "search"), ("1–8", "category"), ("enter", "open"), ("f4", "theme"), ("q", "quit"))), id="keys")
+                                    (("ctrl k", "search"), ("1–9", "category"), ("f", "favorite"), ("h", "history"), ("f4", "theme"), ("q", "quit"))), id="keys")
 
     def on_mount(self):
         self.refresh_home()
@@ -131,17 +140,22 @@ class Home(Horizontal):
             f"[$foreground]{len(TOOLS)}[/] [$ego-muted]tools[/]   [$foreground]{s.data['runs']}[/] [$ego-muted]runs[/]   "
             f"[$foreground]{output_count()}[/] [$ego-muted]outputs[/]   "
             f"[$foreground]{len(s.data['discovered'])}/{len(TOOLS)}[/] [$ego-muted]discovered[/]")
+        favs = [TOOLS[x] for x in s.data["favorites"] if x in TOOLS]
+        fbox = self.query_one("#favorites", Vertical)
+        fbox.remove_children()
+        fbox.mount_all([Card(t) for t in favs[:4]])
+        fbox.display = self.query_one("#fav-label").display = bool(favs)
         box = self.query_one("#recent", Vertical)
         box.remove_children()
         recent = [TOOLS[x] for x in s.data["recent"] if x in TOOLS]
         if not recent:
             box.mount(Static("[$ego-muted]Nothing run yet. Start with ctrl+k[/]"))
-        for t in recent[:4]:
-            box.mount(Card(t))
+        box.mount_all([Card(t) for t in recent if t not in favs][:4])
 
 
 class MainScreen(Screen):
     BINDINGS = [Binding("ctrl+k", "search", "search"), Binding("f4", "theme", "theme"), Binding("q", "app.quit", "quit"),
+                Binding("h", "history", "history"),
                 Binding("escape", "category(0)", show=False)] + [Binding(str(i + 1), f"category({i})", show=False) for i in range(len(CATEGORIES) + 1)]
 
     def compose(self) -> ComposeResult:
@@ -216,6 +230,54 @@ class MainScreen(Screen):
 
     def action_theme(self):
         self.app.cycle_theme()
+
+    def action_history(self):
+        self.app.push_screen(HistoryScreen())
+
+
+class HistoryScreen(Screen):
+    BINDINGS = [Binding("escape", "app.pop_screen", "back"), Binding("ctrl+y", "copy", "copy")]
+
+    def compose(self) -> ComposeResult:
+        with Horizontal(id="header"):
+            yield Static(art.wordmark() + "  [$ego-muted]› history[/]", id="mark")
+            yield Static("[$ego-muted]esc back · enter open · ctrl+y copy[/]", id="header-info")
+        with Horizontal(id="work"):
+            with Vertical(id="form"):
+                yield Label("saved results", classes="label")
+                yield OptionList(id="h-list")
+            with Vertical(id="result-box"):
+                with Horizontal(id="result-head"):
+                    yield Label("result", classes="label")
+                    yield Static(id="result-state")
+                with ScrollableContainer(id="result"):
+                    yield Static(Text("Pick a saved result on the left", style="dim"), id="out")
+        yield StatusBar()
+
+    def on_mount(self):
+        self.files = history()
+        ol = self.query_one("#h-list", OptionList)
+        for p in self.files:
+            t = TOOLS.get(p.parent.name)
+            stamp = time.strftime("%m-%d %H:%M", time.localtime(p.stat().st_mtime))
+            ol.add_option(Option(Text.from_markup(f"[dim]{stamp}[/]  [bold]{t.codename if t else p.parent.name}[/]  [dim]{t.name if t else ''}[/]")))
+        if not self.files:
+            ol.add_option(Option("Nothing saved yet", disabled=True))
+        ol.focus()
+        self.query_one(StatusBar).hint(f"{len(self.files)} saved results in {short_path(OUTPUT)}")
+
+    @on(OptionList.OptionHighlighted, "#h-list")
+    def show(self, ev: OptionList.OptionHighlighted):
+        if ev.option_index < len(self.files):
+            p = self.files[ev.option_index]
+            self.text = p.read_text(errors="replace")
+            self.query_one("#out", Static).update(Text(self.text))
+            self.query_one("#result-state", Static).update(f"[$ego-muted]{short_path(p)}[/]")
+
+    def action_copy(self):
+        if getattr(self, "text", ""):
+            self.app.copy_to_clipboard(self.text)
+            self.app.notify("copied to the clipboard", timeout=1.5)
 
 
 class Search(ModalScreen[str | None]):
@@ -294,7 +356,7 @@ class Browser(ModalScreen[str | None]):
 
 class ToolScreen(Screen):
     BINDINGS = [Binding("escape", "app.pop_screen", "back"), Binding("f5", "run", "run", priority=True),
-                Binding("ctrl+r", "run", show=False, priority=True)]
+                Binding("ctrl+r", "run", show=False, priority=True), Binding("ctrl+y", "copy", "copy", priority=True)]
 
     def __init__(self, t: Tool):
         super().__init__()
@@ -303,25 +365,27 @@ class ToolScreen(Screen):
 
     def compose(self) -> ComposeResult:
         t = self.t
+        last = self.app.state.data["inputs"].get(t.id, {})
         with Horizontal(id="header"):
             yield Static(art.wordmark() + f"  [$ego-muted]› {CATEGORY_NAME[t.category]} › {t.number:02d}[/] [$accent]{t.codename}[/]", id="mark")
-            yield Static("[$ego-muted]esc back · f5 run[/]", id="header-info")
+            yield Static("[$ego-muted]esc back · f5 run · ctrl+y copy[/]", id="header-info")
         with Horizontal(id="work"):
             with VerticalScroll(id="form"):
                 yield Static(f"[$foreground]{t.name}[/]", id="t-name")
                 yield Static(f"[$ego-muted]{t.summary}{' · uses the network' if t.network else ''}[/]", id="t-summary")
                 for f in t.fields:
+                    value = last.get(f.name, f.default)
                     yield Label(f.label, classes="field-label")
                     if f.kind == "text":
-                        yield TextArea(f.default, id=f"f-{f.name}", classes="text-field", soft_wrap=True, show_line_numbers=False)
+                        yield TextArea(value, id=f"f-{f.name}", classes="text-field", soft_wrap=True, show_line_numbers=False)
                     elif f.kind == "choice":
-                        yield Select([(o, o) for o in f.choices], value=f.default, allow_blank=False, id=f"f-{f.name}")
+                        yield Select([(o, o) for o in f.choices], value=value if value in f.choices else f.default, allow_blank=False, id=f"f-{f.name}")
                     elif f.kind in ("path", "folder"):
                         with Horizontal(classes="path-row"):
-                            yield Input(f.default, placeholder="~/…", id=f"f-{f.name}")
+                            yield Input(value, placeholder="~/…", id=f"f-{f.name}")
                             yield Button("browse", id=f"b-{f.name}", classes="browse")
                     else:
-                        yield Input(f.default, id=f"f-{f.name}")
+                        yield Input(value, id=f"f-{f.name}")
                 yield Button("run  f5", id="run", variant="primary")
             with Vertical(id="result-box"):
                 with Horizontal(id="result-head"):
@@ -361,8 +425,18 @@ class ToolScreen(Screen):
         if self.busy:
             return
         self.busy = True
+        values = self.values()
+        if self.t.id not in SENSITIVE:
+            self.app.state.remember(self.t.id, values)
         self.query_one("#result-state", Static).update("[$accent]●[/] [$ego-muted]running…[/]")
-        self.execute(self.values())
+        self.execute(values)
+
+    def action_copy(self):
+        if getattr(self, "last_out", ""):
+            self.app.copy_to_clipboard(self.last_out)
+            self.app.notify("result copied to the clipboard", timeout=1.5)
+        else:
+            self.app.notify("run the tool first", timeout=1.5)
 
     @work(thread=True)
     def execute(self, values: dict[str, str]):
@@ -382,11 +456,13 @@ class ToolScreen(Screen):
             self.query_one("#out", Static).update(Text(err, style=self.app.theme_variables.get("error", "red")))
             state.update(f"[$error]●[/] [$ego-muted]error · {secs:.2f} s[/]")
             return
-        path = save_output(self.t.id, out)
+        self.last_out = out
+        path = None if self.t.id in SENSITIVE else save_output(self.t.id, out)
         xp = self.app.state.ran(self.t.id)
         self.query_one("#out", Static).update(Text(out))
         self.query_one("#result", ScrollableContainer).scroll_home(animate=False)
-        state.update(f"[$success]●[/] [$ego-muted]done · {secs:.2f} s · +{xp} xp · {short_path(path)}[/]")
+        where = short_path(path) if path else "not saved, contains secrets"
+        state.update(f"[$success]●[/] [$ego-muted]done · {secs:.2f} s · +{xp} xp · {where}[/]")
         self.query_one(StatusBar).refresh_state()
 
 
