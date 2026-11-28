@@ -1,0 +1,134 @@
+import importlib
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+
+class ToolError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Field:
+    name: str
+    label: str
+    kind: str = "line"
+    default: str = ""
+    choices: tuple[str, ...] = ()
+
+
+@dataclass
+class Tool:
+    id: str
+    codename: str
+    name: str
+    category: str
+    summary: str
+    fn: Callable[..., str]
+    fields: tuple[Field, ...]
+    network: bool
+    number: int
+
+
+CATEGORIES = [
+    ("data", "data"),
+    ("file", "file"),
+    ("domain", "domain"),
+    ("network", "network"),
+    ("encoding", "encoding"),
+    ("generate", "generate"),
+    ("machine", "machine"),
+]
+TOOLS: dict[str, Tool] = {}
+
+
+def tool(id: str, codename: str, name: str, category: str, summary: str, *fields: Field, network: bool = False):
+    def wrap(fn):
+        TOOLS[id] = Tool(id, codename, name, category, summary, fn, fields, network, len(TOOLS) + 1)
+        return fn
+
+    return wrap
+
+
+def line(name, label, default=""):
+    return Field(name, label, "line", default)
+
+
+def text(name, label, default=""):
+    return Field(name, label, "text", default)
+
+
+def path(name, label, default=""):
+    return Field(name, label, "path", default)
+
+
+def folder(name, label, default="~"):
+    return Field(name, label, "folder", default)
+
+
+def choice(name, label, *choices):
+    return Field(name, label, "choice", choices[0], tuple(choices))
+
+
+def required(value: str, what: str = "input") -> str:
+    if not value or not value.strip():
+        raise ToolError(f"Missing: {what}")
+    return value.strip()
+
+
+def number(value: str, what: str, low: int, high: int) -> int:
+    try:
+        n = int(required(value, what))
+    except ValueError:
+        raise ToolError(f"{what}: expected a whole number") from None
+    if not low <= n <= high:
+        raise ToolError(f"{what}: must be between {low} and {high}")
+    return n
+
+
+def file(value: str, max_size: int | None = None) -> Path:
+    p = Path(required(value, "file")).expanduser()
+    if not p.exists():
+        raise ToolError(f"No such file: {p}")
+    if not p.is_file():
+        raise ToolError(f"Not a file: {p}")
+    if max_size and p.stat().st_size > max_size:
+        raise ToolError(f"File too large ({p.stat().st_size // 1_000_000} MB, limit {max_size // 1_000_000} MB)")
+    return p
+
+
+def directory(value: str) -> Path:
+    p = Path(required(value, "folder")).expanduser()
+    if not p.is_dir():
+        raise ToolError(f"No such folder: {p}")
+    return p
+
+
+def size(n: float) -> str:
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if n < 1024 or unit == "TB":
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024
+    return f"{n} B"
+
+
+def table(rows: list[tuple], header: tuple | None = None) -> str:
+    data = ([tuple(map(str, header))] if header else []) + [tuple(map(str, r)) for r in rows]
+    if not data:
+        return ""
+    widths = [max(len(r[i]) for r in data) for i in range(len(data[0]))]
+    out = ["  ".join(c.ljust(widths[i]) for i, c in enumerate(r)).rstrip() for r in data]
+    if header:
+        out.insert(1, "  ".join("─" * w for w in widths))
+    return "\n".join(out)
+
+
+def load() -> dict[str, Tool]:
+    if not TOOLS:
+        for m in ("data", "files", "domain", "network", "encoding", "generate", "machine"):
+            importlib.import_module(f"ego.tools.{m}")
+    return TOOLS
+
+
+def run(t: Tool, values: dict[str, str]) -> str:
+    return t.fn(**{f.name: values.get(f.name, f.default) for f in t.fields})

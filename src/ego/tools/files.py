@@ -1,0 +1,397 @@
+import hashlib
+import math
+import mimetypes
+import os
+import re
+import stat
+import struct
+import time
+import zipfile
+from collections import Counter, defaultdict
+from pathlib import Path
+
+from ..tool import ToolError, directory, file, folder, line, number, path, size, table, tool
+
+MAGIC = [
+    (b"\x7fELF", "ELF executable/library"), (b"MZ", "Windows PE (exe/dll)"), (b"%PDF", "PDF"),
+    (b"PK\x03\x04", "ZIP (also docx/xlsx/jar/apk)"), (b"\x89PNG", "PNG image"), (b"\xff\xd8\xff", "JPEG image"),
+    (b"GIF8", "GIF image"), (b"RIFF", "RIFF (WAV/AVI/WebP)"), (b"\x1f\x8b", "gzip"), (b"BZh", "bzip2"),
+    (b"\xfd7zXZ", "xz"), (b"7z\xbc\xaf", "7z"), (b"Rar!", "RAR"), (b"SQLite format 3", "SQLite database"),
+    (b"\x00asm", "WebAssembly"), (b"#!", "script (shebang)"), (b"OggS", "Ogg"), (b"ID3", "MP3"),
+    (b"fLaC", "FLAC"), (b"\xca\xfe\xba\xbe", "Mach-O universal / Java class"), (b"\xcf\xfa\xed\xfe", "Mach-O 64"),
+    (b"\x28\xb5\x2f\xfd", "zstd"), (b"-----BEGIN", "PEM (key/certificate)"),
+]
+EXPECTED = {".jpg": "JPEG", ".jpeg": "JPEG", ".png": "PNG", ".gif": "GIF", ".pdf": "PDF", ".zip": "ZIP",
+            ".docx": "ZIP", ".xlsx": "ZIP", ".exe": "PE", ".dll": "PE", ".mp3": "MP3"}
+
+
+def kind(head: bytes) -> str:
+    for m, name in MAGIC:
+        if head.startswith(m):
+            return name
+    if head[4:8] == b"ftyp":
+        return "MP4/MOV (ISO media)"
+    try:
+        head.decode("utf-8")
+        return "text (UTF-8)"
+    except UnicodeDecodeError:
+        return "unknown binary"
+
+
+def _hash_file(p: Path, algos=("md5", "sha1", "sha256", "sha512", "blake2b")) -> dict[str, str]:
+    h = {a: hashlib.new(a) for a in algos}
+    with p.open("rb") as f:
+        while chunk := f.read(1 << 20):
+            for x in h.values():
+                x.update(chunk)
+    return {a: x.hexdigest() for a, x in h.items()}
+
+
+@tool("file-details", "autopsy", "File details", "file", "Size, permissions, times, and the real type from its bytes", path("path", "File"))
+def file_details(path):
+    p = file(path)
+    s = p.stat()
+    real = kind(p.open("rb").read(64))
+    rows = [
+        ("name", p.name), ("location", p.parent), ("size", f"{size(s.st_size)} ({s.st_size:,} bytes)"),
+        ("permissions", f"{stat.filemode(s.st_mode)} ({oct(s.st_mode & 0o7777)})"),
+        ("modified", time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(s.st_mtime))),
+        ("accessed", time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(s.st_atime))),
+        ("real type", real), ("type by extension", mimetypes.guess_type(p.name)[0] or "unknown"),
+    ]
+    out = table(rows)
+    expected = EXPECTED.get(p.suffix.lower())
+    if expected and expected not in real:
+        out += f"\n\nWarning: the extension says {p.suffix}, but the bytes say {real}"
+    if s.st_mode & stat.S_ISUID:
+        out += "\n\nWarning: the setuid bit is set"
+    return out
+
+
+@tool("file-hash", "imprint", "File hash", "file", "MD5, SHA-1, SHA-256, SHA-512 and BLAKE2b at once", path("path", "File"))
+def file_hash(path):
+    return table(list(_hash_file(file(path)).items())) + "\n\nA matching hash proves identical bytes, not that the file is safe"
+
+
+def _gps(value, ref) -> float:
+    deg = float(value[0]) + float(value[1]) / 60 + float(value[2]) / 3600
+    return -deg if ref in ("S", "W") else deg
+
+
+@tool("exif", "develop", "EXIF reader", "file", "Image metadata: camera, time, settings, GPS location", path("path", "Image"))
+def exif(path):
+    from PIL import ExifTags, Image, UnidentifiedImageError
+
+    p = file(path, 200_000_000)
+    try:
+        im = Image.open(p)
+    except UnidentifiedImageError:
+        raise ToolError("This file cannot be opened as an image") from None
+    e = im.getexif()
+    rows = [("format", f"{im.format} {im.width}×{im.height} {im.mode}")]
+    for k, v in list(e.items()) + list(e.get_ifd(0x8769).items()):
+        rows.append((ExifTags.TAGS.get(k, hex(k)), str(v)[:80]))
+    gps = e.get_ifd(0x8825)
+    out = table(rows)
+    if 2 in gps and 4 in gps:
+        lat, lon = _gps(gps[2], gps.get(1, "N")), _gps(gps[4], gps.get(3, "E"))
+        out += f"\n\nGPS location: {lat:.6f}, {lon:.6f}\nhttps://www.openstreetmap.org/?mlat={lat:.6f}&mlon={lon:.6f}#map=17/{lat:.6f}/{lon:.6f}"
+        out += "\nThis image reveals where it was taken. Before sharing it, run veil (EXIF strip)"
+    elif len(rows) == 1:
+        out += "\n\nNo EXIF data in this image"
+    return out
+
+
+@tool("exif-strip", "veil", "EXIF strip", "file", "A copy without metadata next to the image (-clean)", path("path", "Image"))
+def exif_strip(path):
+    from PIL import Image, UnidentifiedImageError
+
+    p = file(path, 200_000_000)
+    try:
+        im = Image.open(p)
+        im.load()
+    except UnidentifiedImageError:
+        raise ToolError("This file cannot be opened as an image") from None
+    target = p.with_name(f"{p.stem}-clean{p.suffix}")
+    clean = Image.new(im.mode, im.size)
+    clean.paste(im)
+    if im.mode == "P":
+        clean.putpalette(im.getpalette() or [])
+    clean.save(target, format=im.format, **({"quality": 95} if im.format == "JPEG" else {}))
+    left = len(Image.open(target).getexif())
+    return f"Saved: {target}\nEXIF fields: {len(im.getexif())} → {left}"
+
+
+PDF_SIGNS = [(rb"/JavaScript|/JS\b", "JavaScript"), (rb"/OpenAction", "action on open"), (rb"/Launch", "program launch"),
+             (rb"/EmbeddedFile", "embedded file"), (rb"/AcroForm", "fillable form"), (rb"/URI", "external link"),
+             (rb"/RichMedia", "embedded media"), (rb"/XFA", "XFA form")]
+
+
+@tool("pdf", "pages", "PDF inspector", "file", "Metadata, pages, encryption, active content (JavaScript, launch)", path("path", "PDF"))
+def pdf(path):
+    from pypdf import PdfReader
+    from pypdf.errors import PdfReadError
+
+    p = file(path, 300_000_000)
+    raw = p.read_bytes()
+    if not raw.startswith(b"%PDF"):
+        raise ToolError("Not a PDF (does not start with %PDF)")
+    rows = [("version", raw[:8].decode(errors="replace").strip())]
+    try:
+        r = PdfReader(p)
+        rows.append(("encrypted", "yes" if r.is_encrypted else "no"))
+        if not r.is_encrypted:
+            rows.append(("pages", len(r.pages)))
+            if r.pages:
+                mb = r.pages[0].mediabox
+                rows.append(("first page", f"{float(mb.width) * 0.3528:.0f}×{float(mb.height) * 0.3528:.0f} mm"))
+        for k, v in (r.metadata or {}).items():
+            rows.append((k.lstrip("/"), str(v)[:80]))
+    except PdfReadError as e:
+        rows.append(("error", str(e)))
+    signs = [(name, len(re.findall(pattern, raw))) for pattern, name in PDF_SIGNS]
+    out = table(rows) + "\n\nActive and external content\n" + table([(n, c) for n, c in signs if c] or [("none", "")])
+    if any(c for n, c in signs if n in ("JavaScript", "action on open", "program launch")):
+        out += "\n\nWarning: this PDF can run code when opened. If you do not trust the source, do not open it in a full reader"
+    return out
+
+
+@tool("zip", "crate", "ZIP inspector", "file", "Contents without extracting: ratio, encryption, dangerous paths", path("path", "ZIP"))
+def zip_(path):
+    p = file(path)
+    try:
+        z = zipfile.ZipFile(p)
+    except zipfile.BadZipFile:
+        raise ToolError("Not a valid ZIP") from None
+    items = z.infolist()
+    total = sum(e.file_size for e in items)
+    packed = sum(e.compress_size for e in items) or 1
+    escaping = [e.filename for e in items if e.filename.startswith("/") or ".." in Path(e.filename).parts]
+    locked = [e.filename for e in items if e.flag_bits & 1]
+    runnable = [e.filename for e in items if Path(e.filename).suffix.lower() in
+                (".exe", ".dll", ".scr", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".jar", ".sh", ".lnk")]
+    rows = [(e.filename[:60], size(e.file_size), f"{e.file_size / max(e.compress_size, 1):.1f}×", "encrypted" if e.flag_bits & 1 else "")
+            for e in items[:200]]
+    out = f"{len(items)} entries, {size(total)} unpacked, {size(packed)} packed, ratio {total / packed:.1f}×\n\n"
+    out += table(rows, ("name", "size", "ratio", ""))
+    if len(items) > 200:
+        out += f"\n… and {len(items) - 200} more"
+    for title, found in (("Path escapes the archive (zip slip)", escaping), ("Password protected", locked), ("Executable content", runnable)):
+        if found:
+            out += f"\n\n{title}: " + ", ".join(found[:10])
+    if total / packed > 100:
+        out += "\n\nWarning: extreme compression ratio, this may be a ZIP bomb"
+    return out
+
+
+def _entropy(b: bytes) -> float:
+    if not b:
+        return 0.0
+    n = len(b)
+    return -sum(c / n * math.log2(c / n) for c in Counter(b).values())
+
+
+@tool("entropy", "noise", "Entropy", "file", "How random the content is: encryption, compression, hidden data", path("path", "File"))
+def entropy(path):
+    p = file(path, 500_000_000)
+    data = p.read_bytes()
+    e = _entropy(data)
+    block = max(1, len(data) // 64)
+    parts = [_entropy(data[i:i + block]) for i in range(0, len(data), block)][:64]
+    bars = "▁▂▃▄▅▆▇█"
+    curve = "".join(bars[min(7, int(x))] for x in parts)
+    if e > 7.5:
+        meaning = "very high: encrypted or compressed data"
+    elif e > 6:
+        meaning = "high: binary, image or mixed content"
+    elif e > 4:
+        meaning = "medium: text or program code"
+    else:
+        meaning = "low: lots of repetition"
+    end = size(len(data))
+    return f"{e:.3f} bits per byte (max 8), {meaning}\n\n{curve}\n0{end.rjust(max(len(curve) - 1, len(end)))}"
+
+
+@tool("hexdump", "raw", "Hexdump", "file", "Bytes as hex and text", path("path", "File"), line("offset", "Start (byte)", "0"),
+      line("length", "Length (bytes)", "512"))
+def hexdump(path, offset, length):
+    p = file(path)
+    start = number(offset, "Start", 0, p.stat().st_size)
+    n = number(length, "Length", 1, 65536)
+    with p.open("rb") as f:
+        f.seek(start)
+        data = f.read(n)
+    rows = []
+    for i in range(0, len(data), 16):
+        d = data[i:i + 16]
+        hx = " ".join(f"{b:02x}" for b in d[:8]) + "  " + " ".join(f"{b:02x}" for b in d[8:])
+        rows.append(f"{start + i:08x}  {hx:<49}  {''.join(chr(b) if 32 <= b < 127 else '·' for b in d)}")
+    return "\n".join(rows)
+
+
+@tool("duplicates", "twins", "Duplicate files", "file", "Byte-identical files in a folder and its subfolders", folder("folder", "Folder"))
+def duplicates(folder):
+    root = directory(folder)
+    by_size: dict[int, list[Path]] = defaultdict(list)
+    count = 0
+    for base, dirs, names in os.walk(root):
+        dirs[:] = [x for x in dirs if not x.startswith(".") and x not in ("node_modules", "__pycache__")]
+        for name in names:
+            p = Path(base) / name
+            try:
+                if p.is_file() and not p.is_symlink() and p.stat().st_size > 0:
+                    by_size[p.stat().st_size].append(p)
+                    count += 1
+            except OSError:
+                pass
+            if count > 100_000:
+                raise ToolError("More than 100,000 files, pick a narrower folder")
+    groups: dict[str, list[Path]] = defaultdict(list)
+    for same in by_size.values():
+        if len(same) > 1:
+            for p in same:
+                try:
+                    groups[_hash_file(p, ("sha256",))["sha256"]].append(p)
+                except OSError:
+                    pass
+    twins = sorted((v for v in groups.values() if len(v) > 1), key=lambda v: -v[0].stat().st_size * (len(v) - 1))
+    if not twins:
+        return f"{count} files checked, no duplicates"
+    freed = sum(v[0].stat().st_size * (len(v) - 1) for v in twins)
+    out = [f"{count} files, {len(twins)} duplicate groups, {size(freed)} could be freed\n"]
+    for v in twins[:50]:
+        out.append(f"{size(v[0].stat().st_size)} × {len(v)}")
+        out += [f"  {p.relative_to(root)}" for p in v]
+    return "\n".join(out)
+
+
+@tool("strings", "threads", "Strings", "file", "Readable text, URLs, IPs and emails pulled out of a binary",
+      path("path", "File"), line("min", "Minimum length", "6"))
+def strings(path, min):
+    p = file(path, 200_000_000)
+    n = number(min, "Minimum length", 3, 64)
+    found = [m.group().decode() for m in re.finditer(rb"[\x20-\x7e]{%d,}" % n, p.read_bytes())]
+    joined = "\n".join(found)
+    urls = sorted(set(re.findall(r"https?://[^\s\"'<>]+", joined)))
+    ips = sorted(set(re.findall(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", joined)))
+    emails = sorted(set(re.findall(r"[\w.+-]+@[\w-]+\.[\w.]+", joined)))
+    out = f"{len(found)} strings, {len(urls)} URLs, {len(ips)} IPs, {len(emails)} emails"
+    for title, items in (("URLs", urls), ("IPs", ips), ("Emails", emails)):
+        if items:
+            out += f"\n\n{title}\n" + "\n".join(items[:40])
+    return out + "\n\nFirst 300 strings\n" + "\n".join(found[:300])
+
+
+ELF_MACHINE = {3: "x86", 62: "x86-64", 40: "ARM", 183: "AArch64", 243: "RISC-V", 8: "MIPS", 20: "PowerPC"}
+PE_MACHINE = {0x14C: "x86", 0x8664: "x86-64", 0x1C0: "ARM", 0xAA64: "ARM64"}
+
+
+def _elf(b: bytes) -> str:
+    is64, little = b[4] == 2, b[5] == 1
+    e = "<" if little else ">"
+    etype = struct.unpack_from(e + "H", b, 16)[0]
+    machine = struct.unpack_from(e + "H", b, 18)[0]
+    if is64:
+        entry, phoff, shoff = struct.unpack_from(e + "QQQ", b, 24)
+        phentsize, phnum, shentsize, shnum, shstrndx = struct.unpack_from(e + "HHHHH", b, 54)
+    else:
+        entry, phoff, shoff = struct.unpack_from(e + "III", b, 24)
+        phentsize, phnum, shentsize, shnum, shstrndx = struct.unpack_from(e + "HHHHH", b, 42)
+    sections = []
+    if shoff and shnum and shstrndx < shnum:
+        def sh(i):
+            o = shoff + i * shentsize
+            if is64:
+                name, t, _, _, off, sz = struct.unpack_from(e + "IIQQQQ", b, o)
+            else:
+                name, t, _, _, off, sz = struct.unpack_from(e + "IIIIII", b, o)
+            return name, t, off, sz
+
+        _, _, stroff, _ = sh(shstrndx)
+        for i in range(shnum):
+            name, t, off, sz = sh(i)
+            n = b[stroff + name:b.index(b"\0", stroff + name)].decode(errors="replace")
+            if n:
+                sections.append((n, size(sz), f"{_entropy(b[off:off + sz]):.2f}" if t != 8 else "–"))
+    interp, nx = None, None
+    for i in range(phnum):
+        o = phoff + i * phentsize
+        pt = struct.unpack_from(e + "I", b, o)[0]
+        if pt == 3:
+            if is64:
+                off, filesz = struct.unpack_from(e + "Q", b, o + 8)[0], struct.unpack_from(e + "Q", b, o + 32)[0]
+            else:
+                off, filesz = struct.unpack_from(e + "I", b, o + 4)[0], struct.unpack_from(e + "I", b, o + 16)[0]
+            interp = b[off:off + filesz].rstrip(b"\0").decode(errors="replace")
+        if pt == 0x6474E551:
+            flags = struct.unpack_from(e + "I", b, o + (4 if is64 else 24))[0]
+            nx = not (flags & 1)
+    names = {s[0] for s in sections}
+    lang = "Go" if ".gopclntab" in names or ".go.buildinfo" in names else "Rust" if b"rust_panic" in b or b"/rustc/" in b else "–"
+    rows = [("format", f"ELF {'64' if is64 else '32'}-bit, {'little' if little else 'big'} endian"),
+            ("type", {1: "relocatable object", 2: "executable (fixed address)", 3: "shared object / PIE", 4: "core dump"}.get(etype, etype)),
+            ("machine", ELF_MACHINE.get(machine, machine)), ("entry point", hex(entry)), ("loader", interp or "none (static)"),
+            ("PIE", "yes" if etype == 3 and interp else "no"), ("non-executable stack (NX)", {True: "yes", False: "NO", None: "unknown"}[nx]),
+            ("symbols", "present" if ".symtab" in names else "stripped"), ("debug info", "present" if ".debug_info" in names else "none"),
+            ("Go / Rust", lang)]
+    return table(rows) + "\n\nSections\n" + table(sections, ("name", "size", "entropy"))
+
+
+def _pe(b: bytes) -> str:
+    off = struct.unpack_from("<I", b, 0x3C)[0]
+    if b[off:off + 4] != b"PE\0\0":
+        raise ToolError("MZ header present, but no PE signature")
+    machine, nsec, stamp, _, _, optsize, chars = struct.unpack_from("<HHIIIHH", b, off + 4)
+    opt = off + 24
+    magic = struct.unpack_from("<H", b, opt)[0]
+    subsystem = struct.unpack_from("<H", b, opt + 68)[0]
+    dllchars = struct.unpack_from("<H", b, opt + 70)[0]
+    sections = []
+    for i in range(nsec):
+        o = opt + optsize + i * 40
+        name = b[o:o + 8].rstrip(b"\0").decode(errors="replace")
+        rsize, roff = struct.unpack_from("<II", b, o + 16)
+        sections.append((name, size(rsize), f"{_entropy(b[roff:roff + rsize]):.2f}"))
+    rows = [("format", "PE32+" if magic == 0x20B else "PE32"), ("machine", PE_MACHINE.get(machine, hex(machine))),
+            ("compiled", time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(stamp)) + " UTC"),
+            ("type", "DLL" if chars & 0x2000 else "EXE"), ("subsystem", {2: "GUI", 3: "console"}.get(subsystem, subsystem)),
+            ("ASLR", "yes" if dllchars & 0x40 else "NO"), ("DEP/NX", "yes" if dllchars & 0x100 else "NO"),
+            ("CFG", "yes" if dllchars & 0x4000 else "no")]
+    out = table(rows) + "\n\nSections\n" + table(sections, ("name", "size", "entropy"))
+    if any(float(s[2]) > 7.2 for s in sections):
+        out += "\n\nHigh-entropy section: compressed or packed code is likely"
+    if any(s[0].upper().startswith("UPX") for s in sections):
+        out += "\nPacked with UPX"
+    return out
+
+
+@tool("binary", "skeleton", "Binary anatomy", "file", "ELF and PE headers: architecture, hardening (PIE, NX, ASLR), sections with entropy",
+      path("path", "Executable"))
+def binary(path):
+    b = file(path, 300_000_000).read_bytes()
+    if b.startswith(b"\x7fELF"):
+        return _elf(b)
+    if b.startswith(b"MZ") and len(b) > 0x40:
+        return _pe(b)
+    raise ToolError(f"Neither ELF nor PE, this is: {kind(b[:64])}")
+
+
+@tool("file-compare", "match", "Compare two files", "file", "Are they identical, and if not, where they first differ",
+      path("a", "First file"), path("b", "Second file"))
+def file_compare(a, b):
+    pa, pb = file(a), file(b)
+    ha, hb = _hash_file(pa, ("sha256",))["sha256"], _hash_file(pb, ("sha256",))["sha256"]
+    out = table([("first", size(pa.stat().st_size), ha), ("second", size(pb.stat().st_size), hb)])
+    if ha == hb:
+        return out + "\n\nByte-identical"
+    with pa.open("rb") as fa, pb.open("rb") as fb:
+        pos = 0
+        while True:
+            x, y = fa.read(1 << 16), fb.read(1 << 16)
+            if x != y:
+                i = next((j for j in range(min(len(x), len(y))) if x[j] != y[j]), min(len(x), len(y)))
+                return out + f"\n\nFirst difference at byte {pos + i} (0x{pos + i:x})"
+            if not x:
+                break
+            pos += len(x)
+    return out

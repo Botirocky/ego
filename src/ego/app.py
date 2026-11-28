@@ -1,0 +1,473 @@
+import getpass
+import socket
+import sys
+import time
+from pathlib import Path
+
+from rich.text import Text
+from textual import on, work
+from textual.app import App, ComposeResult
+from textual.binding import Binding
+from textual.containers import Grid, Horizontal, ScrollableContainer, Vertical, VerticalScroll
+from textual.screen import ModalScreen, Screen
+from textual.theme import Theme
+from textual.widgets import Button, DirectoryTree, Input, Label, ListItem, ListView, OptionList, Select, Static, TextArea
+from textual.widgets.option_list import Option
+
+from . import art
+from .state import OUTPUT, State, output_count, save_output
+from .tool import CATEGORIES, TOOLS, Tool, ToolError, load, run
+
+VERSION = "0.1.0"
+NEUTRAL = dict(foreground="#e6e4e1", background="#0e0e0f", surface="#141415", panel="#1b1b1d", warning="#d6a548",
+               error="#e0634f", success="#7fb98b", dark=True)
+THEMES = [
+    Theme(name="ego-darkroom", primary="#e0573e", secondary="#a1a1a6", accent="#e0573e", **NEUTRAL,
+          variables={"ego-muted": "#6c6c72", "ego-dim": "#a1a1a6", "ego-line": "#262628", "ego-raised": "#1f1f21"}),
+    Theme(name="ego-violet", primary="#9b7cf0", secondary="#a1a1a6", accent="#9b7cf0", **NEUTRAL,
+          variables={"ego-muted": "#6c6c74", "ego-dim": "#a3a1ab", "ego-line": "#27262b", "ego-raised": "#1f1e23"}),
+    Theme(name="ego-phosphor", primary="#62d18e", secondary="#a1a1a6", accent="#62d18e", **NEUTRAL,
+          variables={"ego-muted": "#6a706c", "ego-dim": "#a0a6a2", "ego-line": "#252826", "ego-raised": "#1d201e"}),
+]
+THEME_NAMES = {"ego-darkroom": "darkroom", "ego-violet": "violet", "ego-phosphor": "phosphor"}
+CATEGORY_NAME = dict(CATEGORIES)
+
+
+def short_path(p: Path) -> str:
+    try:
+        return "~/" + str(p.relative_to(Path.home()))
+    except ValueError:
+        return str(p)
+
+
+class StatusBar(Horizontal):
+    def compose(self) -> ComposeResult:
+        yield Static(id="sb-left")
+        yield Static(id="sb-right")
+
+    def on_mount(self):
+        self.hint("ctrl+k search")
+        self.refresh_state()
+        self.set_interval(20, self.refresh_state)
+
+    def hint(self, message: str):
+        self.query_one("#sb-left", Static).update(f"[$accent]●[/] ego {VERSION}   [$ego-muted]{message}[/]")
+
+    def refresh_state(self):
+        s: State = self.app.state
+        name, progress, _ = s.level()
+        filled = round(progress * 10)
+        bar = f"[$accent]{'━' * filled}[/][$ego-muted]{'─' * (10 - filled)}[/]"
+        self.query_one("#sb-right", Static).update(
+            f"[$ego-muted]{getpass.getuser()}@{socket.gethostname()}[/]   [$foreground]{name}[/] {bar} [$ego-dim]{s.data['xp']} xp[/]   "
+            f"[$ego-muted]{time.strftime('%H:%M')}[/]")
+
+
+class Card(Static, can_focus=True):
+    BINDINGS = [Binding("enter", "open", show=False), Binding("right", "step(1)", show=False), Binding("left", "step(-1)", show=False),
+                Binding("down", "row(1)", show=False), Binding("up", "row(-1)", show=False)]
+
+    def __init__(self, t: Tool):
+        super().__init__(classes="card")
+        self.t = t
+
+    def render(self):
+        return (f"[$ego-muted]{self.t.number:02d}[/] [$accent]{self.t.codename}[/]\n[$foreground]{self.t.name}[/]\n"
+                f"[$ego-muted]{self.t.summary}[/]")
+
+    def on_click(self):
+        self.action_open()
+
+    def on_focus(self):
+        self.screen.query_one(StatusBar).hint(f"{self.t.codename} · {self.t.summary}")
+
+    def action_open(self):
+        self.app.push_screen(ToolScreen(self.t))
+
+    def _jump(self, d: int):
+        siblings = [w for w in self.parent.children if isinstance(w, Card)]
+        i = siblings.index(self)
+        if 0 <= i + d < len(siblings):
+            siblings[i + d].focus()
+            siblings[i + d].scroll_visible()
+
+    def action_step(self, d: int):
+        self._jump(d)
+
+    def action_row(self, d: int):
+        self._jump(d * getattr(self.screen, "columns", lambda: 1)())
+
+
+class Eye(Static):
+    def on_mount(self):
+        self.grid = art.eye()
+        self.open = art.render(self.grid)
+        self.update(self.open)
+        self.set_interval(9.0, self.blink)
+
+    def blink(self):
+        self.update(art.closed(self.grid))
+        self.set_timer(0.14, lambda: self.update(self.open))
+
+
+class Home(Horizontal):
+    def compose(self) -> ComposeResult:
+        yield Eye(id="eye")
+        with Vertical(id="home-side"):
+            yield Static(art.big_wordmark(), id="big-mark")
+            yield Static("A terminal workshop for looking into your own files, data, domains and network", id="tagline")
+            yield Static(id="counts")
+            yield Label("recent", classes="label")
+            yield Vertical(id="recent")
+            yield Static("   ".join(f"[$ego-dim on $panel] {k} [/] [$ego-muted]{m}[/]" for k, m in
+                                    (("ctrl k", "search"), ("1–8", "category"), ("enter", "open"), ("f4", "theme"), ("q", "quit"))), id="keys")
+
+    def on_mount(self):
+        self.refresh_home()
+
+    def refresh_home(self):
+        s: State = self.app.state
+        self.query_one("#counts", Static).update(
+            f"[$foreground]{len(TOOLS)}[/] [$ego-muted]tools[/]   [$foreground]{s.data['runs']}[/] [$ego-muted]runs[/]   "
+            f"[$foreground]{output_count()}[/] [$ego-muted]outputs[/]   "
+            f"[$foreground]{len(s.data['discovered'])}/{len(TOOLS)}[/] [$ego-muted]discovered[/]")
+        box = self.query_one("#recent", Vertical)
+        box.remove_children()
+        recent = [TOOLS[x] for x in s.data["recent"] if x in TOOLS]
+        if not recent:
+            box.mount(Static("[$ego-muted]Nothing run yet. Start with ctrl+k[/]"))
+        for t in recent[:4]:
+            box.mount(Card(t))
+
+
+class MainScreen(Screen):
+    BINDINGS = [Binding("ctrl+k", "search", "search"), Binding("f4", "theme", "theme"), Binding("q", "app.quit", "quit"),
+                Binding("escape", "category(0)", show=False)] + [Binding(str(i + 1), f"category({i})", show=False) for i in range(len(CATEGORIES) + 1)]
+
+    def compose(self) -> ComposeResult:
+        with Horizontal(id="header"):
+            yield Static(art.wordmark(), id="mark")
+            yield Static(f"[$ego-muted]{len(TOOLS)} tools · ctrl+k[/]", id="header-info")
+        with Horizontal(id="body"):
+            with Vertical(id="nav"):
+                yield Label("navigation", classes="label")
+                entries = [("home", "")] + [(n, str(sum(1 for t in TOOLS.values() if t.category == k))) for k, n in CATEGORIES]
+                yield ListView(*[ListItem(Static(f"[$ego-muted]{i + 1:02d}[/]  {n}"), Static(f"[$ego-muted]{c}[/]", classes="count"))
+                                 for i, (n, c) in enumerate(entries)], id="categories")
+            with Vertical(id="content"):
+                yield Home(id="home")
+                with VerticalScroll(id="grid-box"):
+                    yield Static(id="grid-title")
+                    yield Grid(id="grid")
+        yield StatusBar()
+
+    def on_mount(self):
+        self.query_one("#grid-box").display = False
+        self.query_one("#categories", ListView).index = 0
+
+    def on_screen_resume(self):
+        self.query_one(Home).refresh_home()
+        self.query_one(StatusBar).refresh_state()
+
+    def columns(self) -> int:
+        return 3 if self.size.width >= 150 else 2 if self.size.width >= 96 else 1
+
+    def on_resize(self):
+        self.query_one("#grid", Grid).styles.grid_size_columns = self.columns()
+        self.query_one("#eye").display = self.size.width >= 150
+
+    @on(ListView.Highlighted, "#categories")
+    def show_category(self, ev: ListView.Highlighted):
+        i = ev.list_view.index or 0
+        home, box = self.query_one("#home"), self.query_one("#grid-box")
+        home.display, box.display = i == 0, i != 0
+        if i == 0:
+            home.refresh_home()
+            return
+        key, name = CATEGORIES[i - 1]
+        tools = [t for t in TOOLS.values() if t.category == key]
+        self.query_one("#grid-title", Static).update(
+            f"[$ego-muted]{i + 1:02d} /[/] [$foreground]{name}[/]   [$ego-muted]{len(tools)} tools · arrows · enter to open[/]")
+        grid = self.query_one("#grid", Grid)
+        grid.remove_children()
+        grid.styles.grid_size_columns = self.columns()
+        grid.mount_all([Card(t) for t in tools])
+
+    @on(ListView.Selected, "#categories")
+    def enter_category(self, ev: ListView.Selected):
+        if ev.list_view.index:
+            self.set_timer(0.05, self.focus_first_card)
+
+    def focus_first_card(self):
+        cards = self.query("#grid Card")
+        if cards:
+            cards.first().focus()
+
+    def action_category(self, i: int):
+        categories = self.query_one("#categories", ListView)
+        categories.index = i
+        if i == 0:
+            categories.focus()
+        elif not categories.has_focus:
+            self.set_timer(0.05, self.focus_first_card)
+
+    def action_search(self):
+        self.app.push_screen(Search(), lambda tid: tid and self.app.push_screen(ToolScreen(TOOLS[tid])))
+
+    def action_theme(self):
+        self.app.cycle_theme()
+
+
+class Search(ModalScreen[str | None]):
+    BINDINGS = [Binding("escape", "dismiss(None)", show=False), Binding("down", "down", show=False), Binding("up", "up", show=False)]
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="search"):
+            yield Input(placeholder="tool, codename or task", id="s-input")
+            yield OptionList(id="s-list")
+
+    def on_mount(self):
+        self.filter("")
+
+    @on(Input.Changed, "#s-input")
+    def changed(self, ev: Input.Changed):
+        self.filter(ev.value)
+
+    def filter(self, s: str):
+        words = s.lower().split()
+        ol = self.query_one("#s-list", OptionList)
+        ol.clear_options()
+        for t in TOOLS.values():
+            hay = f"{t.id} {t.codename} {t.name} {t.summary} {CATEGORY_NAME[t.category]}".lower()
+            if all(w in hay for w in words):
+                ol.add_option(Option(Text.from_markup(f"[dim]{t.number:02d}[/] [bold]{t.codename}[/]  {t.name}  [dim]{CATEGORY_NAME[t.category]}[/]"), id=t.id))
+        if ol.option_count:
+            ol.highlighted = 0
+
+    def action_down(self):
+        self.query_one("#s-list", OptionList).action_cursor_down()
+
+    def action_up(self):
+        self.query_one("#s-list", OptionList).action_cursor_up()
+
+    @on(Input.Submitted, "#s-input")
+    def submit(self):
+        ol = self.query_one("#s-list", OptionList)
+        if ol.highlighted is not None:
+            self.dismiss(ol.get_option_at_index(ol.highlighted).id)
+
+    @on(OptionList.OptionSelected, "#s-list")
+    def pick(self, ev: OptionList.OptionSelected):
+        self.dismiss(ev.option.id)
+
+
+class Browser(ModalScreen[str | None]):
+    BINDINGS = [Binding("escape", "dismiss(None)", show=False)]
+
+    def __init__(self, folders: bool, start: str):
+        super().__init__()
+        self.folders = folders
+        p = Path(start or "~").expanduser()
+        self.start = p if p.is_dir() else p.parent if p.parent.is_dir() else Path.home()
+        self.chosen = self.start
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="browser"):
+            yield Static(f"[$ego-muted]choose a {'folder' if self.folders else 'file'} · enter · esc to cancel[/]")
+            yield DirectoryTree(self.start, id="tree")
+            if self.folders:
+                yield Button("use this folder", id="use")
+
+    @on(DirectoryTree.FileSelected)
+    def file_picked(self, ev: DirectoryTree.FileSelected):
+        if not self.folders:
+            self.dismiss(str(ev.path))
+
+    @on(DirectoryTree.DirectorySelected)
+    def folder_picked(self, ev: DirectoryTree.DirectorySelected):
+        self.chosen = ev.path
+
+    @on(Button.Pressed, "#use")
+    def use(self):
+        self.dismiss(str(self.chosen))
+
+
+class ToolScreen(Screen):
+    BINDINGS = [Binding("escape", "app.pop_screen", "back"), Binding("f5", "run", "run", priority=True),
+                Binding("ctrl+r", "run", show=False, priority=True)]
+
+    def __init__(self, t: Tool):
+        super().__init__()
+        self.t = t
+        self.busy = False
+
+    def compose(self) -> ComposeResult:
+        t = self.t
+        with Horizontal(id="header"):
+            yield Static(art.wordmark() + f"  [$ego-muted]› {CATEGORY_NAME[t.category]} › {t.number:02d}[/] [$accent]{t.codename}[/]", id="mark")
+            yield Static("[$ego-muted]esc back · f5 run[/]", id="header-info")
+        with Horizontal(id="work"):
+            with VerticalScroll(id="form"):
+                yield Static(f"[$foreground]{t.name}[/]", id="t-name")
+                yield Static(f"[$ego-muted]{t.summary}{' · uses the network' if t.network else ''}[/]", id="t-summary")
+                for f in t.fields:
+                    yield Label(f.label, classes="field-label")
+                    if f.kind == "text":
+                        yield TextArea(f.default, id=f"f-{f.name}", classes="text-field", soft_wrap=True, show_line_numbers=False)
+                    elif f.kind == "choice":
+                        yield Select([(o, o) for o in f.choices], value=f.default, allow_blank=False, id=f"f-{f.name}")
+                    elif f.kind in ("path", "folder"):
+                        with Horizontal(classes="path-row"):
+                            yield Input(f.default, placeholder="~/…", id=f"f-{f.name}")
+                            yield Button("browse", id=f"b-{f.name}", classes="browse")
+                    else:
+                        yield Input(f.default, id=f"f-{f.name}")
+                yield Button("run  f5", id="run", variant="primary")
+            with Vertical(id="result-box"):
+                with Horizontal(id="result-head"):
+                    yield Label("result", classes="label")
+                    yield Static(id="result-state")
+                with ScrollableContainer(id="result"):
+                    yield Static(Text("Fill in the fields and run it (f5)" if t.fields else "Running…", style="dim"), id="out")
+        yield StatusBar()
+
+    def on_mount(self):
+        self.query_one(StatusBar).hint(f"{self.t.codename} · {self.t.name}")
+        first = next(iter(self.query("#form Input, #form TextArea, #form Select")), None)
+        if first:
+            first.focus()
+        if not self.t.fields:
+            self.action_run()
+
+    @on(Button.Pressed, ".browse")
+    def browse(self, ev: Button.Pressed):
+        name = ev.button.id[2:]
+        f = next(x for x in self.t.fields if x.name == name)
+        box = self.query_one(f"#f-{name}", Input)
+        self.app.push_screen(Browser(f.kind == "folder", box.value), lambda p: p and setattr(box, "value", p))
+
+    @on(Button.Pressed, "#run")
+    def pressed(self):
+        self.action_run()
+
+    def values(self) -> dict[str, str]:
+        out = {}
+        for f in self.t.fields:
+            w = self.query_one(f"#f-{f.name}")
+            out[f.name] = w.text if isinstance(w, TextArea) else str(w.value) if isinstance(w, Select) else w.value
+        return out
+
+    def action_run(self):
+        if self.busy:
+            return
+        self.busy = True
+        self.query_one("#result-state", Static).update("[$accent]●[/] [$ego-muted]running…[/]")
+        self.execute(self.values())
+
+    @work(thread=True)
+    def execute(self, values: dict[str, str]):
+        t0 = time.perf_counter()
+        try:
+            out, err = run(self.t, values), None
+        except ToolError as e:
+            out, err = "", str(e)
+        except Exception as e:
+            out, err = "", f"Unexpected error: {type(e).__name__}: {e}"
+        self.app.call_from_thread(self.done, out, err, time.perf_counter() - t0)
+
+    def done(self, out: str, err: str | None, secs: float):
+        self.busy = False
+        state = self.query_one("#result-state", Static)
+        if err:
+            self.query_one("#out", Static).update(Text(err, style=self.app.theme_variables.get("error", "red")))
+            state.update(f"[$error]●[/] [$ego-muted]error · {secs:.2f} s[/]")
+            return
+        path = save_output(self.t.id, out)
+        xp = self.app.state.ran(self.t.id)
+        self.query_one("#out", Static).update(Text(out))
+        self.query_one("#result", ScrollableContainer).scroll_home(animate=False)
+        state.update(f"[$success]●[/] [$ego-muted]done · {secs:.2f} s · +{xp} xp · {short_path(path)}[/]")
+        self.query_one(StatusBar).refresh_state()
+
+
+class Boot(Screen):
+    def compose(self) -> ComposeResult:
+        with Vertical(id="boot"):
+            yield Static(id="boot-eye")
+            yield Static(id="boot-mark")
+            yield Static(id="boot-line")
+
+    def on_mount(self):
+        self.grid = art.eye()
+        self.frame = 0
+        self.timer = self.set_interval(1 / 24, self.step)
+
+    def step(self):
+        self.frame += 1
+        revealed = max(0.0, min(1.0, (self.frame - 6) / 22))
+        self.query_one("#boot-eye", Static).update(art.render(self.grid, revealed, self.frame))
+        if self.frame == 30:
+            self.query_one("#boot-mark", Static).update(art.big_wordmark())
+        if self.frame == 34:
+            self.query_one("#boot-line", Static).update(f"[$ego-muted]{len(TOOLS)} tools developed · look inward[/]")
+        if self.frame >= 56:
+            self.finish()
+
+    def finish(self):
+        self.timer.stop()
+        if self.app.screen is self:
+            self.app.pop_screen()
+
+    def on_key(self):
+        self.finish()
+
+    def on_click(self):
+        self.finish()
+
+
+class Ego(App):
+    CSS_PATH = "ego.tcss"
+    TITLE = "ego"
+    ENABLE_COMMAND_PALETTE = False
+
+    def __init__(self, intro: bool | None = None):
+        super().__init__()
+        load()
+        self.state = State()
+        self.intro = self.state.data["intro"] if intro is None else intro
+        for t in THEMES:
+            self.register_theme(t)
+        self.theme = self.state.data["theme"] if self.state.data["theme"] in THEME_NAMES else THEMES[0].name
+
+    def get_theme_variable_defaults(self) -> dict[str, str]:
+        return dict(THEMES[0].variables)
+
+    def on_mount(self):
+        self.push_screen(MainScreen())
+        if self.intro:
+            self.push_screen(Boot())
+
+    def cycle_theme(self):
+        names = [t.name for t in THEMES]
+        self.theme = names[(names.index(self.theme) + 1) % len(names)] if self.theme in names else names[0]
+        self.state.data["theme"] = self.theme
+        self.state.save()
+        self.notify(f"theme: {THEME_NAMES[self.theme]}", timeout=1.5)
+
+
+def main():
+    args = sys.argv[1:]
+    if "--help" in args or "-h" in args:
+        print(f"ego {VERSION} · a terminal workshop for looking into your own files, data, domains and network\n\n"
+              f"  ego             start\n  ego --no-intro  skip the boot animation\n  ego --list      list every tool\n\n"
+              f"Outputs are saved to {OUTPUT}")
+        return
+    if "--list" in args:
+        for t in load().values():
+            print(f"{t.number:02d}  {t.codename:<12} {t.name:<26} {CATEGORY_NAME[t.category]}")
+        return
+    Ego(intro=False if "--no-intro" in args else None).run()
+
+
+if __name__ == "__main__":
+    main()

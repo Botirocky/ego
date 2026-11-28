@@ -1,0 +1,193 @@
+import ipaddress
+import json
+import re
+import socket
+import statistics
+import subprocess
+import time
+from concurrent.futures import ThreadPoolExecutor
+from itertools import combinations
+
+from ..tool import ToolError, line, number, required, table, text, tool
+from .domain import fetch
+
+COMMON = {21: "ftp", 22: "ssh", 23: "telnet", 25: "smtp", 53: "dns", 80: "http", 110: "pop3", 111: "rpc", 135: "msrpc",
+          139: "netbios", 143: "imap", 443: "https", 445: "smb", 548: "afp", 554: "rtsp", 631: "ipp", 993: "imaps",
+          995: "pop3s", 1883: "mqtt", 1900: "upnp", 2049: "nfs", 3000: "dev", 3306: "mysql", 3389: "rdp", 5000: "upnp/dev",
+          5353: "mdns", 5432: "postgres", 5900: "vnc", 6379: "redis", 8000: "http-alt", 8080: "http-alt", 8443: "https-alt",
+          8888: "http-alt", 9000: "http-alt", 9090: "prometheus", 11434: "ollama", 20002: "tplink", 27017: "mongodb"}
+RISKY = {21, 23, 445, 1900, 3389, 5900, 6379, 27017}
+
+
+def _network(s: str):
+    try:
+        return ipaddress.ip_network(required(s, "network").strip(), strict=False)
+    except ValueError:
+        raise ToolError(f"Invalid network: {s} (for example 192.168.1.0/24)") from None
+
+
+@tool("subnet", "district", "Subnet calculator", "network", "Network, broadcast, mask, address range, host count",
+      line("network", "CIDR", "192.168.1.0/24"))
+def subnet(network):
+    n = _network(network)
+    hosts_n = n.num_addresses - (2 if n.version == 4 and n.prefixlen < 31 else 0)
+    rows = [("network", n.network_address), ("mask", f"{n.netmask} (/{n.prefixlen})"), ("wildcard", n.hostmask),
+            ("broadcast", n.broadcast_address if n.version == 4 else "–"), ("addresses", f"{n.num_addresses:,}"),
+            ("usable hosts", f"{hosts_n:,}")]
+    if n.num_addresses <= 2**16:
+        hosts = list(n.hosts())
+        if hosts:
+            rows.append(("first – last", f"{hosts[0]} – {hosts[-1]}"))
+    rows.append(("scope", "private" if n.is_private else "public" if n.is_global else "special"))
+    if n.version == 4:
+        rows.append(("mask in bits", ".".join(f"{int(x):08b}" for x in str(n.netmask).split("."))))
+    return table(rows)
+
+
+@tool("cidr-overlap", "overlap", "CIDR overlap", "network", "Which networks overlap (one per line)",
+      text("networks", "Networks", "192.168.0.0/16\n192.168.1.0/24\n10.0.0.0/8"))
+def cidr_overlap(networks):
+    nets = [_network(x) for x in required(networks, "networks").splitlines() if x.strip()]
+    if len(nets) < 2:
+        raise ToolError("At least two networks are needed")
+    rows = [(str(a), str(b), "B inside A" if b.subnet_of(a) else "A inside B" if a.subnet_of(b) else "partial")
+            for a, b in combinations(nets, 2) if a.version == b.version and a.overlaps(b)]
+    return table(rows, ("A", "B", "relation")) if rows else "No overlap"
+
+
+@tool("reverse-dns", "echo", "Reverse DNS", "network", "Host name from an IP address (PTR)", line("ip", "IP address"), network=True)
+def reverse_dns(ip):
+    try:
+        ipaddress.ip_address(required(ip, "IP").strip())
+    except ValueError:
+        raise ToolError(f"Invalid IP address: {ip}") from None
+    try:
+        name, aliases, _ = socket.gethostbyaddr(ip.strip())
+    except (socket.herror, socket.gaierror):
+        return "No PTR record"
+    return table([("name", name)] + [("alias", a) for a in aliases])
+
+
+def _connect(host: str, port: int, timeout: float = 1.0) -> float | None:
+    t0 = time.perf_counter()
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return (time.perf_counter() - t0) * 1000
+    except OSError:
+        return None
+
+
+def _resolve(host: str) -> str:
+    try:
+        return socket.gethostbyname(host)
+    except socket.gaierror:
+        raise ToolError(f"Cannot resolve: {host}") from None
+
+
+@tool("pulse", "pulse", "TCP ping", "network", "Latency over a TCP connection, no root needed",
+      line("host", "Host"), line("port", "Port", "443"), line("count", "Tries", "5"), network=True)
+def pulse(host, port, count):
+    h = required(host, "host")
+    p, n = number(port, "Port", 1, 65535), number(count, "Tries", 1, 50)
+    addr = _resolve(h)
+    times = [_connect(addr, p, 2.0) for _ in range(n)]
+    ok = [x for x in times if x is not None]
+    out = f"{h} ({addr}) :{p}\n\n" + table([(i + 1, f"{x:.1f} ms" if x is not None else "no answer") for i, x in enumerate(times)])
+    if ok:
+        out += f"\n\nmin {min(ok):.1f}  avg {statistics.fmean(ok):.1f}  max {max(ok):.1f} ms, loss {100 * (n - len(ok)) // n}%"
+    return out
+
+
+def _ports(s: str) -> list[int]:
+    s = s.strip().lower()
+    if s in ("", "common"):
+        return sorted(COMMON)
+    out = set()
+    try:
+        for part in s.replace(" ", "").split(","):
+            if "-" in part:
+                a, b = part.split("-", 1)
+                out.update(range(int(a), int(b) + 1))
+            elif part:
+                out.add(int(part))
+    except ValueError:
+        raise ToolError("Ports: common, 22,80,443 or 1-1024") from None
+    if not out or min(out) < 1 or max(out) > 65535:
+        raise ToolError("Ports must be between 1 and 65535")
+    if len(out) > 4096:
+        raise ToolError("At most 4096 ports at once")
+    return sorted(out)
+
+
+@tool("gates", "gates", "Port check", "network", "Open TCP ports on your own devices (use only on devices you own)",
+      line("host", "Host", "192.168.1.1"), line("ports", "Ports", "common"), network=True)
+def gates(host, ports):
+    h = required(host, "host")
+    addr = _resolve(h)
+    plist = _ports(ports)
+    t0 = time.perf_counter()
+    with ThreadPoolExecutor(128) as ex:
+        results = list(ex.map(lambda p: (p, _connect(addr, p, 0.6)), plist))
+    open_ = [(p, COMMON.get(p, "?"), f"{ms:.0f} ms") for p, ms in results if ms is not None]
+    out = f"{h} ({addr}): {len(plist)} ports in {time.perf_counter() - t0:.1f} s\n\n"
+    if not open_:
+        return out + "No open ports (or a firewall filters them)"
+    out += table(open_, ("port", "service", "answer"))
+    review = [p for p, *_ in open_ if p in RISKY]
+    if review:
+        out += "\n\nWorth reviewing: " + ", ".join(f"{p} ({COMMON[p]})" for p in review)
+    return out
+
+
+@tool("my-ip", "face", "My addresses", "network", "Local addresses and the IP the internet sees, with a VPN check", network=True)
+def my_ip():
+    import psutil
+
+    rows = []
+    for name, addrs in psutil.net_if_addrs().items():
+        for a in addrs:
+            if a.family in (socket.AF_INET, socket.AF_INET6) and not a.address.startswith(("127.", "::1", "fe80")):
+                rows.append((name, a.address.split("%")[0] + (f" / {a.netmask}" if a.netmask and a.family == socket.AF_INET else "")))
+    out = "Local\n" + table(rows or [("–", "no address")])
+    try:
+        j = json.loads(fetch("https://am.i.mullvad.net/json")[3])
+        out += "\n\nPublic\n" + table([("IP", j.get("ip")), ("location", f"{j.get('city') or ''} {j.get('country') or ''}".strip()),
+                                       ("provider", j.get("organization") or "–"),
+                                       ("Mullvad VPN", f"yes, {j.get('mullvad_exit_ip_hostname')}" if j.get("mullvad_exit_ip") else "no")])
+    except (ToolError, json.JSONDecodeError) as e:
+        out += f"\n\nPublic: lookup failed ({e})"
+    return out
+
+
+def _neighbor_table() -> list[tuple[str, str, str]]:
+    try:
+        data = json.loads(subprocess.run(["ip", "-j", "neigh"], capture_output=True, text=True, timeout=5).stdout)
+        return [(x["dst"], x["lladdr"], ",".join(x.get("state", [])).lower()) for x in data if x.get("lladdr") and ":" not in x["dst"]]
+    except (OSError, json.JSONDecodeError, subprocess.TimeoutExpired):
+        pass
+    try:
+        out = subprocess.run(["arp", "-a"], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        raise ToolError("Neither ip nor arp is available") from None
+    rows = []
+    for m in re.finditer(r"(\d+\.\d+\.\d+\.\d+)\D+?([0-9a-fA-F]{1,2}(?:[:-][0-9a-fA-F]{1,2}){5})\s*(\w*)", out):
+        ip, mac, state = m.groups()
+        if not mac.lower().startswith(("ff-ff", "ff:ff", "01-00-5e", "01:00:5e")) and not ip.endswith(".255"):
+            rows.append((ip, mac.replace("-", ":").lower(), state.lower()))
+    return rows
+
+
+@tool("neighbors", "neighbors", "Local devices", "network", "Devices your machine sees on the LAN: IP, MAC, name, state", network=True)
+def neighbors():
+    items = _neighbor_table()
+
+    def name(ip):
+        try:
+            return socket.gethostbyaddr(ip)[0]
+        except OSError:
+            return ""
+
+    with ThreadPoolExecutor(32) as ex:
+        names = list(ex.map(name, [x[0] for x in items]))
+    rows = sorted(((ip, mac, n, st) for (ip, mac, st), n in zip(items, names)), key=lambda r: tuple(int(p) for p in r[0].split(".")))
+    return f"{len(rows)} devices\n\n" + table(rows, ("IP", "MAC", "name", "state"))

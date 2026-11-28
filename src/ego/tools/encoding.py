@@ -1,0 +1,107 @@
+import base64
+import binascii
+import hashlib
+import html
+import json
+import time
+import unicodedata
+from urllib.parse import quote, unquote
+
+from ..tool import ToolError, choice, required, table, text, tool
+
+
+@tool("base64", "mask", "Base64", "encoding", "Encode and decode, URL-safe variant too",
+      text("data", "Text"), choice("mode", "Mode", "encode", "decode"), choice("variant", "Variant", "standard", "url-safe"))
+def base64_(data, mode, variant):
+    url = variant == "url-safe"
+    if mode == "encode":
+        return (base64.urlsafe_b64encode if url else base64.b64encode)(data.encode()).decode()
+    s = "".join(required(data, "Base64").split())
+    s += "=" * (-len(s) % 4)
+    try:
+        b = (base64.urlsafe_b64decode if url or "-" in s or "_" in s else base64.b64decode)(s)
+    except (binascii.Error, ValueError):
+        raise ToolError("Not valid Base64") from None
+    try:
+        return b.decode()
+    except UnicodeDecodeError:
+        return f"Binary data, {len(b)} bytes:\n{b.hex(' ', 1)[:3000]}"
+
+
+@tool("url-encode", "percent", "URL encoding", "encoding", "Percent-encode and decode", text("data", "Text"), choice("mode", "Mode", "encode", "decode"))
+def url_encode(data, mode):
+    return quote(data, safe="") if mode == "encode" else unquote(data)
+
+
+@tool("hex", "hex", "Hex", "encoding", "Text to hex and back", text("data", "Text"), choice("mode", "Mode", "encode", "decode"))
+def hex_(data, mode):
+    if mode == "encode":
+        return data.encode().hex(" ")
+    try:
+        return bytes.fromhex("".join(required(data, "hex").replace("0x", "").split())).decode(errors="replace")
+    except ValueError:
+        raise ToolError("Not valid hex") from None
+
+
+@tool("text-hash", "fingerprint", "Text hash", "encoding", "MD5, SHA-1, SHA-2, SHA-3 and BLAKE2 at once", text("data", "Text"))
+def text_hash(data):
+    b = data.encode()
+    return table([(a, hashlib.new(a, b).hexdigest()) for a in ("md5", "sha1", "sha256", "sha512", "sha3_256", "blake2b")])
+
+
+def _b64json(s: str):
+    return json.loads(base64.urlsafe_b64decode(s + "=" * (-len(s) % 4)))
+
+
+@tool("jwt", "stamp", "JWT decoder", "encoding", "Header and claims without verifying the signature, with expiry", text("token", "JWT"))
+def jwt(token):
+    parts = required(token, "JWT").split(".")
+    if len(parts) != 3:
+        raise ToolError("A JWT has three dot-separated parts")
+    try:
+        head, claims = _b64json(parts[0]), _b64json(parts[1])
+    except (ValueError, binascii.Error):
+        raise ToolError("The JWT header or claims cannot be read") from None
+    out = "Header\n" + json.dumps(head, indent=2, ensure_ascii=False) + "\n\nClaims\n" + json.dumps(claims, indent=2, ensure_ascii=False)
+    times = [(k, time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(claims[k]))) for k in ("iat", "nbf", "exp") if isinstance(claims.get(k), (int, float))]
+    if times:
+        out += "\n\nTimes\n" + table(times)
+    if isinstance(claims.get("exp"), (int, float)):
+        out += "\n\n" + ("EXPIRED" if claims["exp"] < time.time() else f"Still valid for {int((claims['exp'] - time.time()) // 60)} minutes")
+    if str(head.get("alg", "")).lower() == "none":
+        out += "\n\nWarning: alg=none, this token is not signed"
+    return out + "\n\nThe signature was not checked: the claims can be forged if the receiver does not check it either"
+
+
+HIDDEN = {0x200B: "zero width space", 0x200C: "ZWNJ", 0x200D: "ZWJ", 0x2060: "word joiner", 0xFEFF: "BOM",
+          0x202E: "right-to-left override (RLO)", 0x202D: "LRO", 0x2066: "LRI", 0x2067: "RLI", 0x2068: "FSI", 0x202A: "LRE", 0x202B: "RLE"}
+
+
+@tool("unicode", "glyphs", "Unicode inspector", "encoding", "Hidden and deceptive characters: invisible, direction overrides, look-alikes",
+      text("data", "Text"))
+def unicode_(data):
+    s = required(data, "text")
+    rows, hidden, scripts = [], [], set()
+    for c in s[:400]:
+        k = ord(c)
+        name = unicodedata.name(c, HIDDEN.get(k, "unknown"))
+        if c.isalpha():
+            scripts.add(name.split()[0])
+        flag = ""
+        if k in HIDDEN or unicodedata.category(c) in ("Cf", "Co", "Cn"):
+            flag = "HIDDEN"
+            hidden.append(f"U+{k:04X} {HIDDEN.get(k, name)}")
+        elif k > 127 and c.isalpha() and name.split()[0] in ("CYRILLIC", "GREEK"):
+            flag = "look-alike?"
+        rows.append((repr(c) if not c.isprintable() else c, f"U+{k:04X}", unicodedata.category(c), name[:50], flag))
+    out = table(rows, ("char", "code", "cat", "name", ""))
+    if hidden:
+        out += "\n\nHidden characters: " + ", ".join(hidden)
+    if len(scripts & {"LATIN", "CYRILLIC", "GREEK"}) > 1:
+        out += "\n\nWarning: Latin mixed with Cyrillic or Greek letters, a common phishing trick (like аpple.com)"
+    return out
+
+
+@tool("html-entities", "entities", "HTML entities", "encoding", "< > & \" and back", text("data", "Text"), choice("mode", "Mode", "encode", "decode"))
+def html_entities(data, mode):
+    return html.escape(data) if mode == "encode" else html.unescape(data)

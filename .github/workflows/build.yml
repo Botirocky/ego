@@ -1,0 +1,46 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync
+      - run: uv run pytest -q
+      - run: uv run ego --list
+
+  windows-exe:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync
+      - run: >
+          uv run --with pyinstaller pyinstaller --noconfirm --onefile --name ego
+          --icon packaging/ego.ico
+          --collect-all textual --collect-submodules ego --collect-data ego
+          --collect-submodules dns --hidden-import psutil
+          src/ego/__main__.py
+      - run: dist/ego.exe --list
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ego-windows
+          path: dist/ego.exe
+      - if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/ego.exe

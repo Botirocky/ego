@@ -1,0 +1,366 @@
+Screen {
+    background: $background;
+    color: $foreground;
+}
+
+* {
+    scrollbar-size-vertical: 1;
+    scrollbar-size-horizontal: 1;
+    scrollbar-background: $background;
+    scrollbar-background-hover: $background;
+    scrollbar-background-active: $background;
+    scrollbar-color: $ego-line;
+    scrollbar-color-hover: $ego-muted;
+    scrollbar-color-active: $accent;
+    scrollbar-corner-color: $background;
+}
+
+.label {
+    color: $ego-muted;
+    padding: 0 1;
+}
+
+#header {
+    height: 3;
+    padding: 1 2 0 2;
+    border-bottom: solid $ego-line;
+}
+
+#mark {
+    width: 1fr;
+}
+
+#header-info {
+    width: auto;
+}
+
+#body {
+    height: 1fr;
+}
+
+#nav {
+    width: 28;
+    padding: 1 1;
+    border-right: solid $ego-line;
+    background: $background;
+}
+
+#nav .label {
+    margin-bottom: 1;
+}
+
+#categories {
+    background: transparent;
+    height: auto;
+}
+
+#categories ListItem {
+    layout: horizontal;
+    height: 1;
+    padding: 0 1;
+    margin-bottom: 1;
+    background: transparent;
+    color: $ego-dim;
+    border-left: blank;
+}
+
+#categories ListItem Static {
+    width: 1fr;
+}
+
+#categories ListItem .count {
+    width: auto;
+}
+
+#categories > ListItem.-highlight {
+    background: $ego-raised;
+    color: $foreground;
+    border-left: outer $accent;
+}
+
+#categories:focus > ListItem.-highlight {
+    background: $ego-raised;
+}
+
+#content {
+    width: 1fr;
+    padding: 1 2;
+}
+
+#home {
+    height: 1fr;
+    align: left middle;
+}
+
+#eye {
+    width: 70;
+    height: auto;
+    margin-right: 4;
+}
+
+#home-side {
+    width: 1fr;
+    height: auto;
+}
+
+#big-mark {
+    margin-bottom: 1;
+}
+
+#tagline {
+    color: $ego-dim;
+    margin-bottom: 2;
+}
+
+#counts {
+    margin-bottom: 2;
+}
+
+#recent {
+    height: auto;
+    margin-top: 1;
+    margin-bottom: 2;
+}
+
+#recent .card {
+    height: 4;
+    margin-bottom: 1;
+}
+
+#keys {
+    color: $ego-muted;
+}
+
+#grid-title {
+    margin-bottom: 1;
+    padding: 0 1;
+}
+
+#grid {
+    grid-size: 3;
+    grid-gutter: 1 2;
+    grid-rows: 6;
+    height: auto;
+}
+
+.card {
+    height: 6;
+    padding: 0 1;
+    border: round $ego-line;
+    background: transparent;
+}
+
+.card:hover {
+    border: round $ego-muted;
+}
+
+.card:focus {
+    border: round $accent;
+    background: $ego-raised;
+}
+
+StatusBar {
+    dock: bottom;
+    height: 1;
+    padding: 0 2;
+    background: $surface;
+}
+
+#sb-left {
+    width: 1fr;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
+
+#sb-right {
+    width: auto;
+}
+
+#work {
+    height: 1fr;
+}
+
+#form {
+    width: 2fr;
+    max-width: 72;
+    padding: 1 2;
+    border-right: solid $ego-line;
+}
+
+#t-name {
+    margin-bottom: 0;
+}
+
+#t-summary {
+    margin-bottom: 1;
+}
+
+.field-label {
+    color: $ego-dim;
+    margin-top: 1;
+}
+
+#form Input, #form Select {
+    border: round $ego-line;
+    background: $surface;
+}
+
+#form Input:focus, #form Select:focus, #form TextArea:focus {
+    border: round $accent;
+}
+
+.text-field {
+    height: 8;
+    border: round $ego-line;
+    background: $surface;
+}
+
+.path-row {
+    height: auto;
+}
+
+.path-row Input {
+    width: 1fr;
+}
+
+.browse {
+    min-width: 10;
+    margin-left: 1;
+}
+
+Button {
+    border: round $ego-line;
+    background: $surface;
+    color: $ego-dim;
+    height: 3;
+}
+
+Button:hover {
+    background: $ego-raised;
+    color: $foreground;
+}
+
+Button:focus {
+    border: round $accent;
+    text-style: none;
+}
+
+#run {
+    margin-top: 2;
+    width: 100%;
+    background: $foreground;
+    color: $background;
+    border: round $foreground;
+}
+
+#run:hover {
+    background: $ego-dim;
+    border: round $ego-dim;
+}
+
+#run:focus {
+    border: round $accent;
+}
+
+#result-box {
+    width: 3fr;
+    padding: 1 2;
+}
+
+#result-head {
+    height: 1;
+    margin-bottom: 1;
+}
+
+#result-head .label {
+    width: auto;
+    padding-left: 0;
+}
+
+#result-state {
+    width: 1fr;
+    content-align: right middle;
+}
+
+#result {
+    border: round $ego-line;
+    background: $surface;
+    padding: 0 1;
+}
+
+#out {
+    width: auto;
+}
+
+Search, Browser {
+    align: center top;
+    background: $background 60%;
+}
+
+#search {
+    width: 76;
+    height: auto;
+    max-height: 26;
+    margin-top: 4;
+    border: round $ego-line;
+    background: $panel;
+    padding: 1;
+}
+
+#s-input {
+    border: round $ego-line;
+    background: $surface;
+    margin-bottom: 1;
+}
+
+#s-input:focus {
+    border: round $accent;
+}
+
+#s-list {
+    height: auto;
+    max-height: 18;
+    background: transparent;
+    border: none;
+}
+
+#s-list > .option-list--option-highlighted {
+    background: $ego-raised;
+}
+
+#browser {
+    width: 90;
+    height: 30;
+    margin-top: 3;
+    border: round $ego-line;
+    background: $panel;
+    padding: 1;
+}
+
+#tree {
+    height: 1fr;
+    background: transparent;
+}
+
+#boot {
+    align: center middle;
+    height: 1fr;
+}
+
+#boot-eye, #boot-mark, #boot-line {
+    width: auto;
+    height: auto;
+}
+
+#boot-mark {
+    margin-top: 1;
+}
+
+#boot-line {
+    margin-top: 1;
+}
+
+Toast {
+    background: $panel;
+    border-left: outer $accent;
+}
