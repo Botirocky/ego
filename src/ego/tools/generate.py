@@ -174,3 +174,27 @@ def dice(roll, times):
         a, b = sorted((int(m.group(1)), int(m.group(2))))
         return "\n".join(str(a + secrets.randbelow(b - a + 1)) for _ in range(t))
     raise ToolError("Use dice notation like 3d6+2 or a range like 1-100")
+
+
+@tool("check-digit", "audit", "IBAN and card number check", "generate", "Validate an IBAN or a Luhn number (cards, IMEI) and show the check digit",
+      line("value", "IBAN, card number or IMEI"))
+def check_digit(value):
+    v = re.sub(r"[\s-]", "", required(value, "number")).upper()
+    if re.fullmatch(r"[A-Z]{2}\d{2}[A-Z0-9]{10,30}", v):
+        n = int("".join(str(int(c, 36)) for c in v[4:] + v[:4]))
+        ok = n % 97 == 1
+        grouped = " ".join(v[i:i + 4] for i in range(0, len(v), 4))
+        return table([("type", "IBAN"), ("country", v[:2]), ("check digits", v[2:4]), ("length", len(v)),
+                      ("formatted", grouped), ("result", "VALID" if ok else "INVALID checksum")])
+    if not v.isdigit():
+        raise ToolError("Expected digits (card, IMEI) or an IBAN starting with a country code")
+
+    def luhn_sum(digits):
+        return sum(d if i % 2 == 0 else (d * 2 - 9 if d * 2 > 9 else d * 2) for i, d in enumerate(map(int, reversed(digits))))
+
+    ok = luhn_sum(v) % 10 == 0
+    expected = (10 - luhn_sum(v[:-1] + "0") % 10) % 10
+    brand = next((b for p, b in (("4", "Visa"), ("5", "Mastercard"), ("2", "Mastercard"), ("34", "Amex"), ("37", "Amex"), ("6", "Discover/other"))
+                  if v.startswith(p)), "unknown") if len(v) in (13, 15, 16, 19) else ("IMEI" if len(v) == 15 else "unknown")
+    return table([("type", "Luhn number"), ("length", len(v)), ("looks like", brand), ("check digit", f"{v[-1]} (expected {expected})"),
+                  ("result", "VALID" if ok else "INVALID checksum")])

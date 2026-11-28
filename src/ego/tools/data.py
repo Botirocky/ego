@@ -1,9 +1,12 @@
+import configparser
 import csv
 import difflib
 import io
 import json
+import re
 import statistics
 import tomllib
+from datetime import date
 from xml.dom import minidom
 from xml.parsers.expat import ExpatError
 
@@ -312,3 +315,105 @@ def csv_markdown(data):
     out = ["| " + " | ".join(cols) + " |", "|" + "|".join("---" for _ in cols) + "|"]
     out += ["| " + " | ".join(cell(r.get(c)) for c in cols) + " |" for r in rows]
     return "\n".join(out)
+
+
+@tool("chmod", "permit", "Permission calculator", "data", "Octal and rwx permissions both ways, with what each class may do",
+      line("value", "Mode (755, 0644 or rwxr-xr-x)"))
+def chmod(value):
+    v = required(value, "mode")
+    if re.fullmatch(r"0?[0-7]{3,4}", v):
+        n = int(v, 8)
+    elif re.fullmatch(r"[r-][w-][xsS-][r-][w-][xsS-][r-][w-][xtT-]", v):
+        n = 0
+        for i, c in enumerate(v):
+            if c != "-":
+                n |= 1 << (8 - i)
+        n |= (0o4000 if v[2] in "sS" else 0) | (0o2000 if v[5] in "sS" else 0) | (0o1000 if v[8] in "tT" else 0)
+        for i, c in ((2, "S"), (5, "S"), (8, "T")):
+            if v[i] == c:
+                n &= ~(1 << (8 - i))
+    else:
+        raise ToolError("Expected octal like 755 or symbolic like rwxr-xr-x")
+    sym = "".join(c if n & (1 << (8 - i)) else "-" for i, c in enumerate("rwxrwxrwx"))
+    for bit, i, on, off in ((0o4000, 2, "s", "S"), (0o2000, 5, "s", "S"), (0o1000, 8, "t", "T")):
+        if n & bit:
+            sym = sym[:i] + (on if sym[i] == "x" else off) + sym[i + 1:]
+    rows = [(who, ", ".join(w for w, b in (("read", 4), ("write", 2), ("execute", 1)) if (n >> shift) & b) or "nothing")
+            for who, shift in (("owner", 6), ("group", 3), ("others", 0))]
+    notes = [t for bit, t in ((0o4000, "setuid: runs as the file owner"), (0o2000, "setgid: runs as the group / inherits group"),
+                              (0o1000, "sticky: only owners may delete in this folder"), (0o002, "WARNING: anyone can write"))
+             if n & bit]
+    return table([("octal", f"{n:04o}"), ("symbolic", sym), ("command", f"chmod {n:04o} FILE")]) + "\n\n" + table(rows) + \
+        ("\n\n" + "\n".join(notes) if notes else "")
+
+
+def _num(x: float) -> str:
+    return f"{x:,.6f}".rstrip("0").rstrip(".") or "0"
+
+
+@tool("bytes", "scale", "Size converter", "data", "A size in every unit, decimal (kB) and binary (KiB)", line("value", "Size (1.5 GB, 4096, 2 TiB)"))
+def bytes_(value):
+    m = re.fullmatch(r"\s*([\d.]+)\s*([kmgtp]?)(i?)(b?)\s*", required(value, "size"), re.I)
+    if not m:
+        raise ToolError("Expected a number with an optional unit, like 1.5 GB or 512 MiB")
+    n = float(m[1]) if m[1].count(".") <= 1 and m[1] != "." else None
+    if n is None:
+        raise ToolError("Not a number")
+    if m[2]:
+        n *= (1024 if m[3] else 1000) ** ("kmgtp".index(m[2].lower()) + 1)
+    rows = [("bytes", f"{n:,.0f}"), ("bits", f"{n * 8:,.0f}")]
+    for i, u in enumerate("KMGTP", 1):
+        rows.append((f"{u}B / {u}iB", f"{_num(n / 1000 ** i)}  /  {_num(n / 1024 ** i)}"))
+    return table(rows)
+
+
+@tool("date-span", "span", "Date difference", "data", "Days, weeks and weekdays between two dates",
+      line("a", "From (YYYY-MM-DD, empty = today)"), line("b", "To (YYYY-MM-DD, empty = today)"))
+def date_span(a, b):
+    def parse(s):
+        try:
+            return date.fromisoformat(s.strip()) if s.strip() else date.today()
+        except ValueError:
+            raise ToolError(f"Not a date: {s} (use YYYY-MM-DD)") from None
+
+    x, y = parse(a), parse(b)
+    days = (y - x).days
+    lo, hi = sorted((x, y))
+    full, rest = divmod((hi - lo).days, 7)
+    workdays = full * 5 + sum(1 for i in range(rest) if (lo.weekday() + i) % 7 < 5)
+    months = (hi.year - lo.year) * 12 + hi.month - lo.month - (hi.day < lo.day)
+    return table([("from", f"{x} ({x.strftime('%A')})"), ("to", f"{y} ({y.strftime('%A')})"), ("days", days),
+                  ("weeks", f"{abs(days) / 7:.1f}"), ("whole months", months), ("workdays (Mon–Fri)", workdays),
+                  ("ISO week of 'to'", f"{y.isocalendar().year}-W{y.isocalendar().week:02d}")])
+
+
+@tool("ini", "dossier", "INI and .env viewer", "data", "Sections and keys of an INI or .env file, values masked when they look secret",
+      text("data", "INI or .env content"))
+def ini(data):
+    secret = re.compile(r"pass|secret|token|key|auth|cred|private", re.I)
+
+    def show(k, v):
+        return (v[:2] + "…" + f" ({len(v)} chars, masked)") if secret.search(k) and v else v
+
+    body = required(data, "content")
+    if not re.search(r"^\s*\[", body, re.M):
+        rows = []
+        for n, ln in enumerate(body.splitlines(), 1):
+            ln = ln.strip()
+            if not ln or ln.startswith("#"):
+                continue
+            k, eq, v = ln.removeprefix("export ").partition("=")
+            if not eq:
+                rows.append((n, "?", f"line has no '=': {ln[:40]}"))
+                continue
+            rows.append((n, k.strip(), show(k, v.strip().strip("'\""))))
+        return f"{len(rows)} entries\n\n" + table(rows, ("line", "key", "value"))
+    cp = configparser.ConfigParser(interpolation=None)
+    try:
+        cp.read_string(body)
+    except configparser.Error as e:
+        raise ToolError(f"Invalid INI: {e.message.splitlines()[0]}") from None
+    out = []
+    for s in cp.sections():
+        out.append(f"[{s}]\n" + table([(k, show(k, v)) for k, v in cp.items(s, raw=True)]))
+    return "\n\n".join(out) or "No sections"

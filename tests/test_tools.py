@@ -140,4 +140,31 @@ def test_dice_and_radix():
 def test_sensitive_tools_are_not_saved():
     from ego.app import SENSITIVE
 
-    assert {"password", "totp", "hmac", "jwt"} <= SENSITIVE
+    assert {"password", "totp", "hmac", "jwt", "ini", "check-digit"} <= SENSITIVE
+
+
+def test_new_tools_0_3(tmp_path):
+    assert "rwxr-xr-x" in go("chmod", value="755")
+    assert "0755" in go("chmod", value="rwxr-xr-x")
+    assert "setuid" in go("chmod", value="4755") and "rwsr-xr-x" in go("chmod", value="4755")
+    assert "1,500,000,000" in go("bytes", value="1.5 GB")
+    assert "1,073,741,824" in go("bytes", value="1 GiB")
+    assert "days                7" in go("date-span", a="2026-11-21", b="2026-11-28").replace("  ", "  ")
+    assert "workdays (Mon–Fri)  5" in go("date-span", a="2026-11-23", b="2026-11-30")
+    out = go("ini", data="USER=bob\nAPI_KEY=supersecretvalue\n")
+    assert "bob" in out and "supersecretvalue" not in out
+    assert "[db]" in go("ini", data="[db]\nhost=x\n")
+    assert go("sort-lines", data="a10\na2\nb", mode="natural", unique="keep") == "a2\na10\nb"
+    assert go("sort-lines", data="b\na\nb", mode="alphabetical", unique="remove") == "a\nb"
+    assert go("replace", data="a1 b2", find=r"\d", repl="#", mode="regex").endswith("a# b#")
+    assert max(map(len, go("wrap", data="word " * 50, width="20", indent="0").splitlines())) <= 20
+    assert go("base32", data=go("base32", data="ego", mode="encode", variant="base85"), mode="decode", variant="base85") == "ego"
+    assert "VALID" in go("check-digit", value="GB82 WEST 1234 5698 7654 32")
+    assert "INVALID" in go("check-digit", value="GB82 WEST 1234 5698 7654 33")
+    assert "VALID" in go("check-digit", value="4111 1111 1111 1111")
+    (tmp_path / "a.py").write_text("# c\n\nx = 1\n")
+    assert "Python" in go("code-lines", folder=str(tmp_path))
+    (tmp_path / "id_ed25519.pub").write_text("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA test@box\n")
+    assert "ed25519" in go("ssh-keys", folder=str(tmp_path))
+    with pytest.raises(ToolError):
+        go("git-repo", folder=str(tmp_path))

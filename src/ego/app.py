@@ -31,7 +31,7 @@ THEMES = [
 ]
 THEME_NAMES = {"ego-darkroom": "darkroom", "ego-violet": "violet", "ego-phosphor": "phosphor"}
 CATEGORY_NAME = dict(CATEGORIES)
-SENSITIVE = {"password", "password-strength", "passphrase", "token", "totp", "hmac", "jwt"}
+SENSITIVE = {"password", "password-strength", "passphrase", "token", "totp", "hmac", "jwt", "ini", "check-digit"}
 
 
 def short_path(p: Path) -> str:

@@ -1,6 +1,7 @@
 import json
 import random
 import re
+import textwrap
 import unicodedata
 from collections import Counter
 
@@ -111,3 +112,48 @@ def lorem(paragraphs):
             sentences.append(s.capitalize() + ".")
         out.append(" ".join(sentences))
     return "\n\n".join(out)
+
+
+@tool("sort-lines", "order", "Sort lines", "text", "Alphabetical, natural, numeric, by length, reversed or shuffled",
+      text("data", "Lines"), choice("mode", "Order", "alphabetical", "natural", "numeric", "length", "reverse", "shuffle"),
+      choice("unique", "Duplicates", "keep", "remove"))
+def sort_lines(data, mode, unique):
+    lines = data.splitlines()
+    if unique == "remove":
+        lines = list(dict.fromkeys(lines))
+
+    def num(s):
+        m = re.search(r"-?\d+(?:\.\d+)?", s)
+        return (0, float(m[0])) if m else (1, 0.0)
+
+    def nat(s):
+        return [(0, int(p), "") if p.isdigit() else (1, 0, p.lower()) for p in re.split(r"(\d+)", s)]
+
+    if mode == "shuffle":
+        random.SystemRandom().shuffle(lines)
+        return "\n".join(lines)
+    key = {"alphabetical": str.casefold, "natural": nat, "numeric": num, "length": len, "reverse": None}[mode]
+    return "\n".join(lines[::-1] if mode == "reverse" else sorted(lines, key=key))
+
+
+@tool("replace", "swap", "Find and replace", "text", "Plain or regex replace with a count of changes",
+      text("data", "Text"), line("find", "Find"), line("repl", "Replace with"), choice("mode", "Mode", "plain", "regex", "regex, ignore case"))
+def replace(data, find, repl, mode):
+    required(find, "find")
+    if mode == "plain":
+        n = data.count(find)
+        out = data.replace(find, repl)
+    else:
+        try:
+            out, n = re.subn(find, repl, data, flags=re.I if "ignore" in mode else 0)
+        except re.error as e:
+            raise ToolError(f"Invalid pattern or replacement: {e}") from None
+    return f"{n} replacements\n\n{out}"
+
+
+@tool("wrap", "fold", "Wrap text", "text", "Rewrap paragraphs to a width, optionally indented",
+      text("data", "Text"), line("width", "Width", "72"), line("indent", "Indent (spaces)", "0"))
+def wrap(data, width, indent):
+    w, pad = number(width, "Width", 10, 400), " " * number(indent, "Indent", 0, 40)
+    paras = re.split(r"\n\s*\n", data.strip())
+    return "\n\n".join(textwrap.fill(" ".join(p.split()), w, initial_indent=pad, subsequent_indent=pad) for p in paras)

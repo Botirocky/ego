@@ -137,3 +137,20 @@ def hmac_(message, key, algo):
 
     mac = hmac.new(required(key, "key").encode(), message.encode(), algo)
     return table([("hex", mac.hexdigest()), ("base64", base64.b64encode(mac.digest()).decode())])
+
+
+@tool("base32", "spectrum", "Base32, Base85, Ascii85", "encoding", "Encode or decode the other base encodings",
+      text("data", "Text"), choice("mode", "Mode", "encode", "decode"), choice("variant", "Variant", "base32", "base85", "ascii85", "base16"))
+def base32(data, mode, variant):
+    enc = {"base32": (base64.b32encode, base64.b32decode), "base85": (base64.b85encode, base64.b85decode),
+           "ascii85": (base64.a85encode, base64.a85decode), "base16": (base64.b16encode, lambda s: base64.b16decode(s, casefold=True))}[variant]
+    if mode == "encode":
+        return enc[0](data.encode()).decode()
+    try:
+        raw = enc[1](required(data, "data").strip().encode())
+    except (binascii.Error, ValueError) as e:
+        raise ToolError(f"Not valid {variant}: {e}") from None
+    try:
+        return raw.decode()
+    except UnicodeDecodeError:
+        return f"Binary result ({len(raw)} bytes), hex:\n{raw.hex(' ')}"

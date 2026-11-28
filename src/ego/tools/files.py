@@ -3,8 +3,10 @@ import math
 import mimetypes
 import os
 import re
+import shutil
 import stat
 import struct
+import subprocess
 import time
 import zipfile
 from collections import Counter, defaultdict
@@ -526,3 +528,68 @@ def text_encoding(path):
                   ("lines", len(lines)), ("indent", f"{tabs} with tabs, {spaces} with spaces" + (" (mixed)" if tabs and spaces else "")),
                   ("trailing whitespace", f"{trailing} lines"), ("ends with newline", "yes" if t.endswith("\n") else "no"),
                   ("null bytes", raw.count(b"\0"))])
+
+
+@tool("git-repo", "chronicle", "Git repository summary", "file", "Branch, remotes, commit count, top authors, recent commits and uncommitted work",
+      folder("folder", "Repository folder"))
+def git_repo(folder):
+    d = directory(folder)
+    if not shutil.which("git"):
+        raise ToolError("git is not installed")
+
+    def g(*args):
+        r = subprocess.run(["git", "-C", str(d), *args], capture_output=True, text=True, timeout=20)
+        if r.returncode:
+            raise ToolError(r.stderr.strip().splitlines()[0] if r.stderr.strip() else "git failed")
+        return r.stdout.strip()
+
+    g("rev-parse", "--git-dir")
+    branch = g("rev-parse", "--abbrev-ref", "HEAD")
+    try:
+        count = g("rev-list", "--count", "HEAD")
+    except ToolError:
+        return f"branch {branch}: no commits yet"
+    status = g("status", "--porcelain").splitlines()
+    rows = [("branch", branch), ("commits", count), ("first commit", g("log", "--reverse", "--format=%ad", "--date=short").splitlines()[0]),
+            ("last commit", g("log", "-1", "--format=%ad (%ar)", "--date=short")), ("tags", len(g("tag").splitlines())),
+            ("uncommitted", f"{len(status)} files" if status else "clean")]
+    remotes = sorted({ln.split()[0] + "  " + re.sub(r"//[^/@]+@", "//***@", ln.split()[1]) for ln in g("remote", "-v").splitlines()})
+    authors = [ln.strip().split("\t", 1)[::-1] for ln in g("shortlog", "-sn", "HEAD").splitlines()[:8]]
+    out = table(rows)
+    if remotes:
+        out += "\n\nRemotes\n" + "\n".join(remotes)
+    out += "\n\nAuthors\n" + table(authors) + "\n\nRecent\n" + g("log", "-10", "--format=%h  %ad  %s", "--date=short")
+    return out
+
+
+@tool("code-lines", "volume", "Lines of code", "file", "Files, lines, blank and comment lines per language in a folder",
+      folder("folder", "Folder"))
+def code_lines(folder):
+    langs = {".py": ("Python", "#"), ".rs": ("Rust", "//"), ".js": ("JavaScript", "//"), ".ts": ("TypeScript", "//"),
+             ".tsx": ("TypeScript", "//"), ".jsx": ("JavaScript", "//"), ".c": ("C", "//"), ".h": ("C", "//"), ".cpp": ("C++", "//"),
+             ".go": ("Go", "//"), ".rb": ("Ruby", "#"), ".php": ("PHP", "//"), ".java": ("Java", "//"), ".kt": ("Kotlin", "//"),
+             ".sh": ("Shell", "#"), ".lua": ("Lua", "--"), ".html": ("HTML", "<!--"), ".css": ("CSS", "/*"), ".scss": ("CSS", "//"),
+             ".sql": ("SQL", "--"), ".md": ("Markdown", ""), ".toml": ("TOML", "#"), ".yml": ("YAML", "#"), ".yaml": ("YAML", "#"),
+             ".json": ("JSON", ""), ".swift": ("Swift", "//"), ".cs": ("C#", "//"), ".zig": ("Zig", "//"), ".asm": ("Assembly", ";")}
+    skip = {".git", "node_modules", ".venv", "venv", "target", "dist", "build", "__pycache__", ".next", ".cache"}
+    stats = defaultdict(lambda: [0, 0, 0, 0])
+    for root, dirs, files in os.walk(directory(folder)):
+        dirs[:] = [x for x in dirs if x not in skip]
+        for name in files:
+            lang = langs.get(Path(name).suffix.lower())
+            if not lang:
+                continue
+            try:
+                lines = Path(root, name).read_text(errors="ignore").splitlines()
+            except OSError:
+                continue
+            s = stats[lang[0]]
+            s[0] += 1
+            s[1] += len(lines)
+            s[2] += sum(1 for ln in lines if not ln.strip())
+            s[3] += sum(1 for ln in lines if lang[1] and ln.lstrip().startswith(lang[1]))
+    if not stats:
+        return "No source files found"
+    rows = sorted(((k, *v, v[1] - v[2] - v[3]) for k, v in stats.items()), key=lambda r: -r[5])
+    total = [sum(r[i] for r in rows) for i in range(1, 6)]
+    return table(rows + [("total", *total)], ("language", "files", "lines", "blank", "comment", "code"))

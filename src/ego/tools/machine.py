@@ -1,3 +1,4 @@
+import base64
 import os
 import platform
 import re
@@ -284,3 +285,54 @@ def path_audit():
         rows.append((i, e, ", ".join(issues) or "ok"))
     bad = sum(1 for r in rows if r[2] != "ok")
     return f"{len(rows)} entries, {bad} with issues\n\n" + table(rows, ("#", "folder", "status"))
+
+
+@tool("ssh-keys", "keyring", "SSH key audit", "machine", "Your SSH keys: type, strength, passphrase, file permissions and authorized_keys",
+      folder("folder", "SSH folder", "~/.ssh"))
+def ssh_keys(folder):
+    d = directory(folder)
+    rows, warn = [], []
+    for p in sorted(d.iterdir()):
+        if not p.is_file():
+            continue
+        try:
+            head = p.read_text(errors="ignore")[:4000]
+        except OSError:
+            continue
+        mode = p.stat().st_mode & 0o777
+        if "PRIVATE KEY" in head:
+            kind = re.search(r"BEGIN (\w+ )?PRIVATE KEY", head)[0].removeprefix("BEGIN ").removesuffix(" PRIVATE KEY") or "PKCS8"
+            if "OPENSSH" in kind:
+                blob = base64.b64decode("".join(head.split("-----")[2].split()))[:200] if head.count("-----") >= 4 else b""
+                enc = b"none" not in blob[15:40]
+                algo = next((a for a in ("ed25519", "rsa", "ecdsa", "dss") if a.encode() in blob), "?")
+            else:
+                enc, algo = "ENCRYPTED" in head, kind.lower()
+            rows.append((p.name, "private", algo, "yes" if enc else "NO", f"{mode:03o}"))
+            if mode & 0o077 and os.name != "nt":
+                warn.append(f"{p.name}: readable by others ({mode:03o}), run chmod 600")
+            if algo in ("dss", "dsa"):
+                warn.append(f"{p.name}: DSA keys are obsolete")
+        elif p.suffix == ".pub" or p.name == "authorized_keys":
+            for ln in head.splitlines():
+                parts = ln.split()
+                if len(parts) >= 2 and parts[0].startswith(("ssh-", "ecdsa-", "sk-")):
+                    algo = parts[0].removeprefix("ssh-")
+                    bits = ""
+                    if parts[0] == "ssh-rsa":
+                        try:
+                            blob = base64.b64decode(parts[1])
+                            i = 4 + int.from_bytes(blob[:4])
+                            i += 4 + int.from_bytes(blob[i:i + 4])
+                            bits = (int.from_bytes(blob[i:i + 4]) - 1) * 8
+                            if bits < 3000:
+                                warn.append(f"{p.name}: RSA {bits} bits is weak, prefer ed25519")
+                        except (ValueError, IndexError):
+                            pass
+                    rows.append((p.name, "authorized" if p.name == "authorized_keys" else "public", f"{algo} {bits}".strip(),
+                                 "", parts[2][:30] if len(parts) > 2 else ""))
+    if not rows:
+        return f"No SSH keys in {d}"
+    if os.name != "nt" and d.stat().st_mode & 0o077:
+        warn.append(f"{d}: folder is open to others, run chmod 700")
+    return table(rows, ("file", "kind", "algorithm", "passphrase", "mode / comment")) + ("\n\n" + "\n".join(warn) if warn else "\n\nNo problems found")
