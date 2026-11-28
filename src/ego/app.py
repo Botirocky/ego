@@ -457,6 +457,9 @@ class Ego(App):
 
 def main():
     args = sys.argv[1:]
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     if "--help" in args or "-h" in args:
         print(f"ego {VERSION} · a terminal workshop for looking into your own files, data, domains and network\n\n"
               f"  ego             start\n  ego --no-intro  skip the boot animation\n  ego --list      list every tool\n\n"
