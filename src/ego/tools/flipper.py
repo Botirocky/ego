@@ -53,7 +53,7 @@ def flipper_info(port):
 
         drift = (datetime(*map(int, m.groups())) - datetime.now()).total_seconds()
         rows.append(("clock", f"{m.group(0)} ({'in sync' if abs(drift) < 5 else f'{drift:+.0f} s from this computer'})"))
-    rows.append(("uptime", up.removeprefix("Uptime:").strip() or "–"))
+    rows.append(("uptime", "– (an app is open on the Flipper)" if "cannot be run" in up else up.removeprefix("Uptime:").strip() or "–"))
     total = re.search(r"(\d+)KiB total", sd)
     free = re.search(r"(\d+)KiB free", sd)
     if total and free:
@@ -163,7 +163,7 @@ def flipper_log(seconds, level, port):
     with _connect(port) as f:
         f.timeout = secs + 8
         raw = f.log(secs, level)
-    lines = [x for x in raw.replace("\r", "").split("\n") if x.strip() and not x.startswith(("Current log level", "Use <log", "Press CTRL+C"))]
+    lines = [x for x in raw.replace("\r", "").split("\n") if x.strip() and x.strip() != f"log {level}" and not x.startswith(("Current log level", "Use <log", "Press CTRL+C"))]
     return f"{len(lines)} lines in {secs} s at {level}\n\n" + ("\n".join(lines[-2000:]) if lines else "(nothing was logged)")
 
 

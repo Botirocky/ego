@@ -413,3 +413,12 @@ def test_pdf_and_image_tools(tmp_path):
     Image.new("RGBA", (400, 200), (255, 0, 0, 128)).save(tmp_path / "i.png")
     out = go("image-convert", path=str(tmp_path / "i.png"), format="jpeg", max="100", quality="80")
     assert "100×50 JPEG" in out and Image.open(tmp_path / "i-100x50.jpg").size == (100, 50)
+
+
+def test_cli_json():
+    from ego.tool import cli
+
+    code, out = cli(["mask", "data=hi", "--json"])
+    assert code == 0 and json.loads(out) == {"tool": "base64", "ok": True, "result": "aGk="}
+    code, out = cli(["align", "data={nope", "--json"])
+    assert code == 1 and json.loads(out)["ok"] is False

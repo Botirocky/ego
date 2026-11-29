@@ -1,4 +1,5 @@
 import importlib
+import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -159,6 +160,8 @@ def cli(args: list[str], stdin=None) -> tuple[int, str]:
     if not t:
         return 2, f"No such tool: {args[0]} (see ego --list)"
     rest = args[1:]
+    as_json = "--json" in rest
+    rest = [a for a in rest if a != "--json"]
     if "--help" in rest or "-h" in rest:
         return 0, usage(t)
     names = {f.name for f in t.fields}
@@ -173,6 +176,7 @@ def cli(args: list[str], stdin=None) -> tuple[int, str]:
         if free:
             values[free[0].name] = stdin.read()
     try:
-        return 0, run(t, values)
+        out = run(t, values)
     except ToolError as e:
-        return 1, f"error: {e}"
+        return 1, json.dumps({"tool": t.id, "ok": False, "error": str(e)}, ensure_ascii=False) if as_json else f"error: {e}"
+    return 0, json.dumps({"tool": t.id, "ok": True, "result": out}, ensure_ascii=False) if as_json else out

@@ -39,7 +39,7 @@ from . import art
 from .state import OUTPUT, STATE, State, export, history, output_count, save_output
 from .tool import CATEGORIES, TOOLS, Tool, ToolError, cli, load, run
 
-VERSION = "0.12.0"
+VERSION = "0.13.0"
 NEUTRAL = dict(foreground="#e6e4e1", background="#0e0e0f", surface="#141415", panel="#1b1b1d", warning="#d6a548",
                error="#e0634f", success="#7fb98b", dark=True)
 THEMES = [
@@ -531,6 +531,9 @@ class ToolScreen(Screen):
         if self.t.id not in SENSITIVE:
             self.app.state.remember(self.t.id, values)
         self.query_one("#result-state", Static).update("[$accent]●[/] [$ego-muted]running…[/]")
+        started = time.perf_counter()
+        self.ticker = self.set_interval(1, lambda: self.query_one("#result-state", Static).update(
+            f"[$accent]●[/] [$ego-muted]running… {time.perf_counter() - started:.0f} s[/]"))
         self.execute(values)
 
     def action_copy(self):
@@ -581,6 +584,7 @@ class ToolScreen(Screen):
 
     def done(self, out: str, err: str | None, secs: float):
         self.busy = False
+        self.ticker.stop()
         state = self.query_one("#result-state", Static)
         if err:
             self.query_one("#out", Static).update(Text(err, style=self.app.theme_variables.get("error", "red")))
@@ -735,7 +739,7 @@ def main():
             stream.reconfigure(encoding="utf-8", errors="replace")
     if args and args[0] == "run":
         code, out = cli(args[1:], sys.stdin)
-        print(out, file=sys.stderr if code else sys.stdout)
+        print(out, file=sys.stderr if code and "--json" not in args else sys.stdout)
         sys.exit(code)
     if "--version" in args:
         print(f"ego {VERSION}")
@@ -744,7 +748,7 @@ def main():
         print(f"ego {VERSION} · a terminal workshop for looking into your own files, data, domains and network\n\n"
               f"  ego                          start\n  ego --no-intro               skip the boot animation\n  ego --list                   list every tool\n  ego --version                print the version\n"
               f"  ego run <tool> [field=value] run one tool without the interface (text fields also read stdin)\n"
-              f"  ego run <tool> --help        show the fields of a tool\n\n"
+              f"  ego run <tool> --help        show the fields of a tool\n  ego run <tool> ... --json    machine-readable result\n\n"
               f"Outputs are saved to {OUTPUT}")
         return
     if "--list" in args:

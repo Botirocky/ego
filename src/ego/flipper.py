@@ -83,7 +83,7 @@ class Flipper:
             raise ToolError("Invalid characters in the command")
         self.send(line.encode() + b"\r")
         self.until(EOL)
-        return self.until(PROMPT).decode(errors="replace").strip()
+        return re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", self.until(PROMPT).decode(errors="replace")).strip()
 
     def pairs(self, line: str) -> dict[str, str]:
         return {m.group(1): m.group(2).strip() for m in re.finditer(r"^\s*([\w.]+)\s*:\s*(.*?)\s*$", self.command(line), re.M)}

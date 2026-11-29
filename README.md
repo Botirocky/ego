@@ -39,6 +39,7 @@ Run a single tool without the interface, for scripts and pipes. Pick the tool by
     curl -s https://api.github.com | ego run align
     ego run seal domain=example.com
     ego run mask --help                  # the fields of a tool
+    ego run mask data=hello --json       # {"tool": "base64", "ok": true, "result": "aGVsbG8="}
 
 Exit code 0 on success, 1 when the tool reports an error, 2 for a wrong tool or argument. Nothing is saved to `~/ego/output/` in this mode.
 
