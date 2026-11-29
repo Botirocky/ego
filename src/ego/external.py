@@ -72,10 +72,12 @@ def need(name: str) -> str:
     return hit
 
 
-def call(name: str, args: list[str], timeout: int = 120, ok_codes: tuple[int, ...] = (0,), env: dict | None = None) -> str:
+def call(name: str, args: list[str], timeout: int = 120, ok_codes: tuple[int, ...] = (0,), env: dict | None = None,
+         input_text: str | None = None) -> str:
     exe = need(name)
     try:
-        r = subprocess.run([exe, *args], capture_output=True, text=True, errors="replace", timeout=timeout, stdin=subprocess.DEVNULL,
+        r = subprocess.run([exe, *args], capture_output=True, text=True, errors="replace", timeout=timeout,
+                           input=input_text, stdin=None if input_text is not None else subprocess.DEVNULL,
                            env={**os.environ, **(env or {})}, check=False)
     except subprocess.TimeoutExpired:
         raise ToolError(f"{name} did not finish within {timeout} s") from None

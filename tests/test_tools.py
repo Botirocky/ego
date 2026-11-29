@@ -614,3 +614,33 @@ def test_outside_programs(monkeypatch):
     monkeypatch.setattr(external, "manager", lambda: "winget")
     assert external.install_command(["nmap"])[-1] == "Insecure.Nmap"
     assert "missing" in go("armory", program="all missing", action="show")
+
+
+def test_media_wrappers(monkeypatch, tmp_path):
+    from ego.tools import media
+
+    f = tmp_path / "x.jpg"
+    f.write_bytes(b"\xff\xd8\xff")
+    exif = json.dumps([{"SourceFile": str(f), "IFD0:Artist": "Someone", "GPS:GPSLatitude": "47 deg", "File:FileSize": "3 B", "IFD0:Orientation": 1}])
+    listing = "Path = ../evil\nSize = 1\nPacked Size = 1\nEncrypted = -\n\nPath = tool.exe\nSize = 2\nPacked Size = 2\nEncrypted = +\n"
+    outputs = {"exiftool": exif, "7z": listing}
+    monkeypatch.setattr(media, "call", lambda name, args, **kw: outputs[name])
+    out = media.exiftool_meta(str(f), "privacy-relevant fields (GPS, author, device, dates)")
+    assert "Artist" in out and "GPSLatitude" in out and "Orientation" not in out and "where it was made" in out
+    out = media.archive_list(str(f))
+    assert "escape the target folder: ../evil" in out and "tool.exe" in out and "encrypted entries  1" in out
+
+
+def test_gpg_status_parsing(monkeypatch, tmp_path):
+    from ego.tools import media
+
+    f = tmp_path / "a.tar"
+    f.write_text("x")
+    (tmp_path / "a.tar.sig").write_text("s")
+    monkeypatch.setattr(media, "call", lambda name, args, **kw: "[GNUPG:] NEWSIG\n[GNUPG:] NO_PUBKEY ABCDEF0123456789\n")
+    assert "gpg --recv-keys ABCDEF0123456789" in media.gpg_verify(str(f), "")
+    monkeypatch.setattr(media, "call", lambda name, args, **kw: "[GNUPG:] BADSIG ABCDEF0123456789 Dev <d@x>\n")
+    assert "BAD signature" in media.gpg_verify(str(f), "")
+    (tmp_path / "k.pem").write_text("-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----\n")
+    with pytest.raises(ToolError, match="private key"):
+        media.certificate_file(str(tmp_path / "k.pem"))

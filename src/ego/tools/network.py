@@ -8,7 +8,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from itertools import combinations
 
-from ..tool import ToolError, choice, line, number, required, table, text, tool
+from ..tool import ToolError, choice, file, line, number, path, required, size, table, text, tool
 from .domain import fetch
 
 COMMON = {21: "ftp", 22: "ssh", 23: "telnet", 25: "smtp", 53: "dns", 80: "http", 110: "pop3", 111: "rpc", 135: "msrpc",
@@ -376,3 +376,44 @@ def http_timing(url):
         rows.append((name, f"{ms:8.1f} ms", "█" * max(1, round(ms / whole / 1000 * 40)) if whole else ""))
     return (f"{status} · {info[0][4][0]} · {total / 1024:.1f} KB\n\n" + table(rows) +
             f"\n\ntotal {whole * 1000:.1f} ms (one request, no redirects followed)")
+
+
+@tool("pcap", "sediment", "Packet capture summary", "network", "Protocols, top conversations, DNS lookups, web hosts and TLS names in a .pcap file, with tshark",
+      path("path", "Capture (.pcap, .pcapng)"))
+def pcap_summary(path):
+    from collections import Counter
+
+    from ..external import call
+
+    p = file(path)
+    phs = call("tshark", ["-r", str(p), "-q", "-z", "io,phs"], timeout=300)
+    proto = []
+    for ln in phs.splitlines():
+        m = re.match(r"^(\s*)(\S+)\s+frames:(\d+)\s+bytes:(\d+)", ln)
+        if m and len(m.group(1)) <= 8:
+            proto.append(("  " * (len(m.group(1)) // 2) + m.group(2), m.group(3), size(int(m.group(4)))))
+    conv = call("tshark", ["-r", str(p), "-q", "-z", "conv,ip"], timeout=300)
+    talks = []
+    for ln in conv.splitlines():
+        m = re.match(r"^(\S+)\s+<->\s+(\S+)\s+(\d+)\s+(\S+ \S+|\d+)\s+(\d+)\s+(\S+ \S+|\d+)\s+(\d+)\s+(\S+ \S+|\d+)", ln)
+        if m:
+            talks.append((m.group(1), m.group(2), m.group(7), m.group(8)))
+    fields = call("tshark", ["-r", str(p), "-T", "fields", "-E", "separator=\t", "-e", "dns.qry.name", "-e", "http.host",
+                             "-e", "tls.handshake.extensions_server_name", "-Y", "dns.flags.response==0 or http.request or tls.handshake.type==1"],
+                  timeout=300)
+    dns, http, sni = Counter(), Counter(), Counter()
+    for ln in fields.splitlines():
+        cols = (ln.split("\t") + ["", "", ""])[:3]
+        for counter, v in zip((dns, http, sni), cols, strict=True):
+            for x in filter(None, v.split(",")):
+                counter[x] += 1
+    out = "Protocols\n" + table(proto[:30], ("protocol", "frames", "bytes"))
+    if talks:
+        out += "\n\nTop conversations\n" + table(sorted(talks, key=lambda t: -int(t[2]))[:15], ("a", "b", "frames", "bytes"))
+    for title, c in (("DNS lookups", dns), ("Web hosts (plain HTTP)", http), ("TLS server names", sni)):
+        if c:
+            out += f"\n\n{title}\n" + table(c.most_common(20), ("name", "count"))
+    clear = sorted({r[0].strip() for r in proto} & {"telnet", "ftp", "pop", "imap", "smtp", "snmp", "rlogin", "tftp", "ldap", "irc", "vnc"})
+    if http or clear:
+        out += "\n\n! readable by anyone on the path: " + ", ".join((["plain HTTP"] if http else []) + clear)
+    return out
