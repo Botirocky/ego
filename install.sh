@@ -15,6 +15,9 @@ fi
 
 command -v uv >/dev/null || { echo "uv is required: https://docs.astral.sh/uv/" >&2; exit 1; }
 uv tool install --force --editable "$HERE"
+if [[ " $* " == *" --with-tools "* ]]; then
+    ego install --all || echo "some outside programs could not be installed: see 'ego install'" >&2
+fi
 mkdir -p "$APPS" "$ICONS"
 install -m 644 "$HERE/packaging/ego.png" "$ICONS/ego.png"
 
@@ -39,4 +42,5 @@ Categories=Utility;Development;Security;
 Keywords=json;exif;dns;tls;ports;hash;
 DESKTOP
 update-desktop-database "$APPS" 2>/dev/null || true
+[[ " $* " == *" --with-tools "* ]] || echo "outside programs for the security and media tools: 'ego install' shows them, ./install.sh --with-tools installs them"
 echo "ego installed: run 'ego' in a terminal or open it from the app menu (font size $FONT, change with EGO_FONT_SIZE=16 ./install.sh)"

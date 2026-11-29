@@ -360,3 +360,33 @@ def disks():
         raise ToolError("No readable disks found")
     out = table(rows, ("mount", "device", "type", "size", "used", "free", "use"))
     return out + ("\n\n" + "\n".join("! " + w for w in warn) if warn else "")
+
+
+def _programs():
+    from ..external import PROGRAMS
+
+    return PROGRAMS
+
+
+@tool("armory", "armory", "Outside programs", "machine",
+      "Which outside programs the security and media tools use (nmap, trivy, exiftool...), and installs the missing ones",
+      choice("program", "Program", "all missing", *_programs()), choice("action", "Action", "show", "install"))
+def armory(program, action):
+    from .. import external
+
+    rows = external.status()
+    mgr = external.manager() or "none found"
+    if action == "show":
+        out = table([(("installed" if w != "missing" else "missing"), n, what, w if w != "missing" else " ".join(external.install_command([n]) or ["-"]))
+                     for n, w, what in rows], ("state", "program", "used for", "path or install command"))
+        missing = sum(1 for r in rows if r[1] == "missing")
+        return f"{len(rows) - missing} of {len(rows)} installed · package manager: {mgr}\n\n{out}"
+    names = [n for n, w, _ in rows if w == "missing"] if program == "all missing" else [program]
+    if not names:
+        return "Everything is already installed"
+    ok, log = external.install(names, interactive=False)
+    still = [n for n in names if not external.find(n)]
+    result = "Installed: " + ", ".join(n for n in names if n not in still) if len(still) < len(names) else "Nothing was installed"
+    if still:
+        result += f"\nStill missing: {', '.join(still)} (a password prompt needs a polkit agent; otherwise run `ego install {' '.join(still)}` in a terminal)"
+    return f"{result}\n\n{log}"

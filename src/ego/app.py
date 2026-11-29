@@ -39,7 +39,7 @@ from . import art
 from .state import OUTPUT, STATE, State, export, history, output_count, save_output
 from .tool import CATEGORIES, TOOLS, Tool, ToolError, cli, load, run
 
-VERSION = "0.15.0"
+VERSION = "0.16.0"
 NEUTRAL = dict(foreground="#e6e4e1", background="#0e0e0f", surface="#141415", panel="#1b1b1d", warning="#d6a548",
                error="#e0634f", success="#7fb98b", dark=True)
 THEMES = [
@@ -52,7 +52,8 @@ THEMES = [
 ]
 THEME_NAMES = {"ego-darkroom": "darkroom", "ego-violet": "violet", "ego-phosphor": "phosphor"}
 CATEGORY_NAME = dict(CATEGORIES)
-SENSITIVE = {"wifi-qr", "password", "password-strength", "passphrase", "token", "totp", "hmac", "jwt", "ini", "check-digit", "flipper-file"}
+CATEGORY_KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "minus", "equals_sign"]
+SENSITIVE = {"gitleaks", "wifi-qr", "password", "password-strength", "passphrase", "token", "totp", "hmac", "jwt", "ini", "check-digit", "flipper-file"}
 
 
 def short_path(p: Path) -> str:
@@ -177,7 +178,7 @@ class Home(Horizontal):
 class MainScreen(Screen):
     BINDINGS = [Binding("ctrl+k", "search", "search"), Binding("f4", "theme", "theme"), Binding("q", "app.quit", "quit"),
                 Binding("h", "history", "history"), Binding("s", "settings", "settings"),
-                Binding("escape", "category(0)", show=False)] + [Binding(str((i + 1) % 10), f"category({i})", show=False) for i in range(len(CATEGORIES) + 1)]
+                Binding("escape", "category(0)", show=False)] + [Binding(k, f"category({i})", show=False) for i, k in enumerate(CATEGORY_KEYS[:len(CATEGORIES) + 1])]
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="header"):
@@ -732,6 +733,30 @@ def newer_release(current: str) -> str | None:
     return tag.lstrip("v") if tag and parts(tag) > parts(current) else None
 
 
+def install_cli(names: list[str]) -> int:
+    from . import external
+
+    if not names:
+        rows = external.status()
+        w = max(len(n) for n, _, _ in rows)
+        for n, where, what in rows:
+            print(f"{'✓' if where != 'missing' else '·'} {n:<{w}}  {what:<52} {where}")
+        print("\nego install <name> ... or ego install --all")
+        return 0
+    if names == ["--all"]:
+        names = [n for n, where, _ in external.status() if where == "missing"]
+        if not names:
+            print("everything is installed")
+            return 0
+    unknown = [n for n in names if n not in external.PROGRAMS]
+    if unknown:
+        print(f"unknown program: {', '.join(unknown)} (known: {', '.join(external.PROGRAMS)})", file=sys.stderr)
+        return 2
+    ok, log = external.install(names, interactive=True)
+    print(log)
+    return 0 if ok else 1
+
+
 def main():
     args = sys.argv[1:]
     for stream in (sys.stdout, sys.stderr):
@@ -741,6 +766,8 @@ def main():
         code, out = cli(args[1:], sys.stdin)
         print(out, file=sys.stderr if code and "--json" not in args else sys.stdout)
         sys.exit(code)
+    if args and args[0] == "install":
+        sys.exit(install_cli(args[1:]))
     if "--version" in args:
         print(f"ego {VERSION}")
         return
@@ -748,7 +775,9 @@ def main():
         print(f"ego {VERSION} · a terminal workshop for looking into your own files, data, domains and network\n\n"
               f"  ego                          start\n  ego --no-intro               skip the boot animation\n  ego --list                   list every tool\n  ego --version                print the version\n"
               f"  ego run <tool> [field=value] run one tool without the interface (text fields also read stdin)\n"
-              f"  ego run <tool> --help        show the fields of a tool\n  ego run <tool> ... --json    machine-readable result\n\n"
+              f"  ego run <tool> --help        show the fields of a tool\n  ego run <tool> ... --json    machine-readable result\n"
+              f"  ego install                  which outside programs (nmap, trivy, exiftool...) are installed\n"
+              f"  ego install <name> | --all   install them with your package manager\n\n"
               f"Outputs are saved to {OUTPUT}")
         return
     if "--list" in args:

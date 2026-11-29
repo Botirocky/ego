@@ -1,11 +1,11 @@
 # ego
 
-A terminal workshop for looking into your own files, data, domains and network. 145 tools in one searchable place, each with a codename, a form and a saved result.
+A terminal workshop for looking into your own files, data, domains, network and security. 160 tools in one searchable place, each with a codename, a form and a saved result.
 
 ![ego starting up: code rain, the eye, then a QR code made from the search](docs/ego.webp)
 
 - On start code rain falls across the screen, an eye develops out of the noise like a photo in a darkroom, and the wordmark drips into place. The eye then keeps watching from the home screen. Any key skips it
-- `ctrl+k` finds any tool by name, codename or task, `1`–`9` and `0` jump between categories, arrows move between cards, `f` marks a favorite, `h` opens the history of saved results, `s` opens the settings (boot animation, update notice, theme, results folder, reset progress), `ctrl+y` copies a result, `ctrl+t` sends it into another tool, `ctrl+s` saves it as .txt, .md or .json, and each tool remembers your last input
+- `ctrl+k` finds any tool by name, codename or task, `1`–`9`, `0` and `-` jump between categories, arrows move between cards, `f` marks a favorite, `h` opens the history of saved results, `s` opens the settings (boot animation, update notice, theme, results folder, reset progress), `ctrl+y` copies a result, `ctrl+t` sends it into another tool, `ctrl+s` saves it as .txt, .md or .json, and each tool remembers your last input
 - Once a day ego asks GitHub whether a newer release exists and says so; nothing else is sent, and it can be turned off in the settings
 - Every successful run is saved to `~/ego/output/<tool>/`, so nothing you found gets lost. Tools that handle secrets (passwords, tokens, TOTP, HMAC, JWT) never write their input or output to disk
 - Runs earn xp and levels, from intern to mirror; tools you have never tried give more
@@ -38,6 +38,17 @@ Run a single tool without the interface, for scripts and pipes. Pick the tool by
     ego run mask data=hello --json       # {"tool": "base64", "ok": true, "result": "aGVsbG8="}
 
 Exit code 0 on success, 1 when the tool reports an error, 2 for a wrong tool or argument. Nothing is saved to `~/ego/output/` in this mode.
+
+### Outside programs
+
+The security tools and a few file tools drive programs you may already have: nmap, testssl.sh, sslscan, ssh-audit, nuclei, nikto, ffuf, whatweb, wafw00f, trivy, gitleaks, Lynis, YARA, checksec and more. ego reads their machine output (XML, JSON) and turns it into one table. A missing program is never a crash: the tool says what to install.
+
+    ego install              # which programs are there, which are missing
+    ego install nmap trivy   # install them with pacman, apt, dnf, brew or winget
+    ego install --all        # everything that is missing
+    ./install.sh --with-tools
+
+The `armory` tool does the same from inside ego (it asks for your password through polkit).
 
 ## Tools
 
@@ -218,26 +229,48 @@ Exit code 0 on success, 1 when the tool reports an error, 2 for a wrong tool or 
 | 136 | `climate` | PATH audit | Missing, duplicate and writable folders in PATH, a common way to hijack commands |
 | 137 | `keyring` | SSH key audit | Your SSH keys: type, strength, passphrase, file permissions and authorized_keys |
 | 138 | `terrain` | Disks | Every mounted disk: size, used, free and a warning when one is nearly full |
+| 139 | `armory` | Outside programs | Which outside programs the security and media tools use (nmap, trivy, exiftool...), and installs the missing ones |
 
 ### flipper
 
 | # | codename | tool | what it does |
 |---|---|---|---|
-| 139 | `dolphin` | Flipper status | Firmware, hardware, battery and SD card of a Flipper Zero on USB |
-| 140 | `burrow` | Flipper files | Browse the Flipper's SD card: folders and files with sizes |
-| 141 | `stash` | Flipper backup | Copies a Flipper folder to this computer and checks every file with MD5 |
-| 142 | `hatchery` | Flipper apps | Installed apps (.fap) by category, with sizes |
-| 143 | `whisper` | Flipper log | Records what the Flipper logs for a few seconds, for chasing app or radio problems |
-| 144 | `parcel` | Flipper upload | Sends a file from this computer to the Flipper and verifies it with MD5 |
-| 145 | `scroll` | Flipper file reader | Explains .sub, .ir, .nfc, .rfid and .ibtn files, local or on the Flipper |
+| 140 | `dolphin` | Flipper status | Firmware, hardware, battery and SD card of a Flipper Zero on USB |
+| 141 | `burrow` | Flipper files | Browse the Flipper's SD card: folders and files with sizes |
+| 142 | `stash` | Flipper backup | Copies a Flipper folder to this computer and checks every file with MD5 |
+| 143 | `hatchery` | Flipper apps | Installed apps (.fap) by category, with sizes |
+| 144 | `whisper` | Flipper log | Records what the Flipper logs for a few seconds, for chasing app or radio problems |
+| 145 | `parcel` | Flipper upload | Sends a file from this computer to the Flipper and verifies it with MD5 |
+| 146 | `scroll` | Flipper file reader | Explains .sub, .ir, .nfc, .rfid and .ibtn files, local or on the Flipper |
 
 ### Flipper Zero
 
 Plug the Flipper in over USB (unlocked, no app running, qFlipper closed) and the flipper tools find it on their own; the port field is only for when you have more than one. They talk to the Flipper's own command line, so any firmware works (official, Momentum, Unleashed). Backups and uploads are checked file by file with MD5. The default backup mode keeps one mirror folder and only downloads new and changed files. USB moves about 130 KB/s, so a backup over 500 MB stops with an estimate instead of running for hours: use a card reader for the whole SD card. On Linux the serial port needs your user in the `uucp` (Arch) or `dialout` (Debian, Ubuntu) group. Nothing here transmits radio, infrared or BadUSB: ego reads, backs up and explains your files.
 
+### security
+
+| # | codename | tool | what it does |
+|---|---|---|---|
+| 147 | `sonar` | Port and service scan | Open ports, services and versions with nmap, read from its XML output |
+| 148 | `temper` | TLS audit | Protocols, ciphers, certificate and known TLS weaknesses of a server, graded with testssl.sh |
+| 149 | `cipher` | TLS ciphers | Quick list of protocols and ciphers a server accepts, weak ones marked, with sslscan |
+| 150 | `handshake` | SSH audit | Key exchange, host keys, ciphers and MACs of an SSH server with what to remove, via ssh-audit |
+| 151 | `sweep` | Vulnerability templates | Known vulnerabilities, exposures and misconfigurations of a website with nuclei templates (no DoS, fuzzing or brute force) |
+| 152 | `probe` | Web server check | Outdated server software, risky files and missing hardening on a web server, with nikto (DoS tests off) |
+| 153 | `tunnel` | Hidden paths | Forgotten files and folders on your website (backups, .git, admin panels) with ffuf |
+| 154 | `badge` | Web technologies | Server, framework, CMS, libraries and their versions behind a website, with whatweb |
+| 155 | `shield` | Firewall detection | Whether a website sits behind a web application firewall or CDN, and which one |
+| 156 | `triage` | Vulnerable dependencies | Known CVEs in a project's dependencies, plus leaked secrets and risky Dockerfile or Terraform settings, with trivy |
+| 157 | `informant` | Secrets in git history | Passwords, keys and tokens ever committed to a repository, even if deleted since, with gitleaks (values redacted) |
+| 158 | `inspection` | Hardening audit | How well this Linux machine is hardened: warnings, suggestions and a score, with Lynis |
+| 159 | `omen` | YARA scan | Match files against YARA rules, e.g. malware signatures you downloaded or wrote |
+| 160 | `armor` | Binary hardening | Which exploit mitigations a program was built with: RELRO, canary, NX, PIE, FORTIFY, CFI |
+
+The scanners in this category only run after you confirm that the target is yours or that you have written permission to test it. Targets are checked before they reach the scanner (one host or a network up to /24, no option injection), DoS, fuzzing, brute force and default-login templates are switched off, and request rates are kept low. The local tools (trivy, gitleaks, Lynis, YARA, checksec) look at your own projects and machine.
+
 ## Scope
 
-ego looks at things you own: your files, your machine, your devices, your domains, plus public facts about servers, games, groups and repositories. The port check and the network tools are meant for your own network. There are no tools for tracking people, cracking passwords or attacking other systems, and none will be added.
+ego looks at things you own: your files, your machine, your devices, your domains, plus public facts about servers, games, groups and repositories. The network and security tools are meant for your own systems or ones you are authorized to test. There are no tools for tracking people, cracking passwords, brute-forcing logins, exploiting or flooding systems, and none will be added.
 
 ## Contributing
 

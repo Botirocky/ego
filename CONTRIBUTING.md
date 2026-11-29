@@ -13,7 +13,7 @@ You need Python 3.12+ and [uv](https://docs.astral.sh/uv/).
 
 ## Add a tool
 
-1. Pick the file in `src/ego/tools/` that matches the category: `data`, `text`, `files` (category `file`), `domain`, `network`, `encoding`, `generate`, `machine` or `flipper`.
+1. Pick the file in `src/ego/tools/` that matches the category: `data`, `text`, `files` (category `file`), `domain`, `network`, `encoding`, `generate`, `machine`, `flipper` or `security`.
 2. Write one decorated function. The decorator takes an id, a one-word codename, a name, the category, a one-line summary, and the form fields:
 
 ```python
@@ -37,7 +37,8 @@ The codename must be unique: the test suite checks it.
 
 ## Rules
 
-- **Scope.** ego looks at things you own: your files, your machine, your devices, your domains, and public facts about servers and projects. No tools for tracking people, cracking passwords, or attacking other systems. Pull requests that add them are closed.
+- **Scope.** ego looks at things you own: your files, your machine, your devices, your domains, and public facts about servers and projects. Scanners go into `security`, take the permission field (`choice(*PERMISSION)`) and validate the target with `_host()` or `_url()`. No tools for tracking people, cracking passwords, brute-forcing logins, exploiting or flooding systems. Pull requests that add them are closed.
+- **Outside programs.** Wrap a command-line program through `ego.external`: add it to `PROGRAMS` with its package names, then use `call(name, args)`. Prefer its JSON or XML output over scraping text.
 - **Secrets stay local.** A tool that handles passwords, tokens or keys goes into `SENSITIVE` in `src/ego/app.py`, so its input and output are never written to disk.
 - **No new dependency for a few lines.** The standard library, `pillow`, `pypdf`, `qrcode`, `dnspython`, `psutil`, `zxing-cpp` and `pyserial` are already there. Ask in the issue first if you need something else.
 - **Linux and Windows.** CI runs the tests on both and builds `ego.exe`. Use `pathlib` and avoid shell commands where Python can do the job.

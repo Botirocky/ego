@@ -561,3 +561,56 @@ def test_dependencies_and_license(tmp_path):
 
 def test_disks():
     assert "mount" in go("disks")
+
+
+NMAP_XML = """<?xml version="1.0"?><nmaprun><host><address addr="10.0.0.5" addrtype="ipv4"/><hostnames><hostname name="box.lan"/></hostnames>
+<ports><port protocol="tcp" portid="22"><state state="open"/><service name="ssh" product="OpenSSH" version="9.9"/></port>
+<port protocol="tcp" portid="80"><state state="open"/><service name="http"/></port></ports></host>
+<runstats><finished elapsed="1.50"/></runstats></nmaprun>"""
+
+
+def test_security_needs_permission_and_safe_targets(monkeypatch):
+    from ego.tools import security
+
+    calls = []
+    monkeypatch.setattr(security, "call", lambda name, args, **kw: calls.append((name, args)) or NMAP_XML)
+    with pytest.raises(ToolError, match="permission"):
+        go("nmap", target="10.0.0.5", profile="quick: top 100 ports", allowed="no")
+    for bad in ("-oN /tmp/x", "10.0.0.0/16", "bad host!"):
+        with pytest.raises(ToolError):
+            go("nmap", target=bad, profile="quick: top 100 ports", allowed="yes")
+    out = go("nmap", target="10.0.0.5", profile="standard: top 1000 ports with versions", allowed="yes")
+    assert "22/tcp" in out and "OpenSSH 9.9" in out and "box.lan" in out and "2 open ports on 1 host" in out
+    assert calls[-1][1][-1] == "10.0.0.5" and "-sV" in calls[-1][1]
+    with pytest.raises(ToolError):
+        go("nuclei", url="-u evil", severity="medium and up", depth="fast: templates for the detected technology", allowed="yes")
+
+
+def test_security_parsers(monkeypatch, tmp_path):
+    from ego.tools import security
+
+    nuclei = '{"template-id":"generic-env","info":{"name":"Env File","severity":"high"},"matched-at":"http://x/.env"}\n'
+    trivy = json.dumps({"Results": [{"Target": "requirements.txt", "Vulnerabilities": [
+        {"VulnerabilityID": "CVE-1", "PkgName": "requests", "InstalledVersion": "2.19.0", "FixedVersion": "2.20.0", "Severity": "HIGH", "Title": "t"}]}]})
+    outputs = {"nuclei": nuclei, "trivy": trivy}
+    monkeypatch.setattr(security, "call", lambda name, args, **kw: outputs[name])
+    out = go("nuclei", url="example.com", severity="medium and up", depth="fast: templates for the detected technology", allowed="yes")
+    assert "1 high" in out and "generic-env" in out
+    out = go("trivy", folder=str(tmp_path), scan="vulnerabilities")
+    assert "CVE-1" in out and "2.20.0" in out
+    outputs["trivy"] = json.dumps({"ArtifactName": "."})
+    assert "lock files" in go("trivy", folder=str(tmp_path), scan="vulnerabilities")
+
+
+def test_outside_programs(monkeypatch):
+    from ego import external
+
+    monkeypatch.setattr(external, "find", lambda name: None)
+    monkeypatch.setattr(external, "manager", lambda: "pacman")
+    with pytest.raises(ToolError, match="ego install nmap"):
+        external.need("nmap")
+    cmd = external.install_command(["exiftool", "tesseract"], "pkexec")
+    assert cmd[-3:] == ["perl-image-exiftool", "tesseract", "tesseract-data-eng"] and "--needed" in cmd
+    monkeypatch.setattr(external, "manager", lambda: "winget")
+    assert external.install_command(["nmap"])[-1] == "Insecure.Nmap"
+    assert "missing" in go("armory", program="all missing", action="show")
