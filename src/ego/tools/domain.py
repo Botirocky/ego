@@ -5,14 +5,14 @@ import ssl as ssl_lib
 import time
 import urllib.error
 import urllib.request
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from ..tool import ToolError, choice, line, required, table, text, tool
 
 UA = "ego/0.1 (+https://github.com/Botirocky/ego)"
 DOMAIN = re.compile(r"^(?=.{1,253}$)(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+$")
-TRACKING = re.compile(r"^(utm_\w+|fbclid|gclid|dclid|gbraid|wbraid|msclkid|mc_eid|mc_cid|igshid|yclid|_hsenc|_hsmi|mkt_tok|ref_src|twclid|ttclid|si)$", re.I)
+TRACKING = re.compile(r"^(utm_\w+|fbclid|gclid|dclid|gbraid|wbraid|msclkid|mc_eid|mc_cid|igshid|yclid|_hsenc|_hsmi|mkt_tok|ref_src|twclid|ttclid|si)$", re.IGNORECASE)
 
 
 def _domain(value: str) -> str:
@@ -76,8 +76,8 @@ def tls(domain, port):
         raise ToolError(f"The certificate is NOT trusted: {e.verify_message}") from None
     except (OSError, ValueError) as e:
         raise ToolError(f"Could not open a TLS connection: {e}") from None
-    expires = datetime.fromtimestamp(ssl_lib.cert_time_to_seconds(c["notAfter"]), timezone.utc)
-    days = (expires - datetime.now(timezone.utc)).days
+    expires = datetime.fromtimestamp(ssl_lib.cert_time_to_seconds(c["notAfter"]), UTC)
+    days = (expires - datetime.now(UTC)).days
     subject = dict(x[0] for x in c["subject"])
     issuer = dict(x[0] for x in c["issuer"])
     san = [v for k, v in c.get("subjectAltName", ()) if k == "DNS"]
@@ -220,8 +220,8 @@ def website(url):
     code, final, headers, data = fetch(u, max_bytes=1_500_000)
     ms = (time.perf_counter() - t0) * 1000
     h = data.decode(errors="replace")
-    title = re.search(r"<title[^>]*>(.*?)</title>", h, re.S | re.I)
-    desc = re.search(r'<meta[^>]+name=["\']description["\'][^>]+content=["\']([^"\']*)', h, re.I)
+    title = re.search(r"<title[^>]*>(.*?)</title>", h, re.DOTALL | re.IGNORECASE)
+    desc = re.search(r'<meta[^>]+name=["\']description["\'][^>]+content=["\']([^"\']*)', h, re.IGNORECASE)
     hints = [n for n, m in (("WordPress", "wp-content"), ("Next.js", "__NEXT_DATA__"), ("React", "data-reactroot"), ("Vue", "data-v-"),
                             ("Cloudflare", "cf-ray"), ("Google Analytics", "googletagmanager"), ("Shopify", "cdn.shopify"),
                             ("Bootstrap", "bootstrap"), ("jQuery", "jquery")) if m in h or m in str(headers).lower()]
@@ -297,7 +297,7 @@ def security_txt(domain):
             exp = re.search(r"(?im)^expires:\s*(\S+)", body)
             if exp:
                 try:
-                    if datetime.fromisoformat(exp.group(1).replace("Z", "+00:00")) < datetime.now(timezone.utc):
+                    if datetime.fromisoformat(exp.group(1).replace("Z", "+00:00")) < datetime.now(UTC):
                         out += "\n\nThis security.txt has expired"
                 except ValueError:
                     pass
@@ -344,7 +344,7 @@ def punycode(domain):
     return out
 
 
-FANG = re.compile(r"\b(?:https?://)?(?:[\w-]+\.)+[a-z]{2,}(?:/[^\s<>\"']*)?|\b\d{1,3}(?:\.\d{1,3}){3}\b|\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+", re.I)
+FANG = re.compile(r"\b(?:https?://)?(?:[\w-]+\.)+[a-z]{2,}(?:/[^\s<>\"']*)?|\b\d{1,3}(?:\.\d{1,3}){3}\b|\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+", re.IGNORECASE)
 
 
 @tool("defang", "muzzle", "Defang and refang", "domain", "Make URLs, IPs and emails unclickable for reports, or restore them",
@@ -354,11 +354,11 @@ def defang(data, mode):
     if mode == "refang":
         for a, b in ((r"h[xX]{2}p", "http"), (r"\[(://|:)\]", r"\1"), (r"\[\.\]|\(\.\)|\{\.\}|\[dot\]|\(dot\)", "."),
                      (r"\[@\]|\[at\]|\(at\)", "@")):
-            s = re.sub(a, b, s, flags=re.I)
+            s = re.sub(a, b, s, flags=re.IGNORECASE)
         return s
 
     def one(m):
-        x = re.sub(r"^http", "hxxp", m.group(), flags=re.I).replace("://", "[://]", 1)
+        x = re.sub(r"^http", "hxxp", m.group(), flags=re.IGNORECASE).replace("://", "[://]", 1)
         return x.replace(".", "[.]").replace("@", "[@]")
 
     return FANG.sub(one, s)
@@ -368,7 +368,7 @@ REDIRECTS = {"google.": ("q", "url"), "l.facebook.com": ("u",), "lm.facebook.com
              "safelinks.protection.outlook.com": ("url",), "youtube.com": ("q",), "t.umblr.com": ("z",), "out.reddit.com": ("url",),
              "steamcommunity.com": ("url",), "slack-redir.net": ("url",)}
 EXTRA_TRACKING = re.compile(r"^(_ga|_gl|_ke|oly_enc_id|oly_anon_id|vero_id|vero_conv|s_cid|rb_clickid|epik|pk_\w+|mtm_\w+|hsa_\w+|"
-                            r"__s|wickedid|spm|scm|share_id|feature|xmt|trk|trkCampaign|sc_cid|cvid|ocid)$", re.I)
+                            r"__s|wickedid|spm|scm|share_id|feature|xmt|trk|trkCampaign|sc_cid|cvid|ocid)$", re.IGNORECASE)
 
 
 def _clean_url(u: str) -> tuple[str, list[str]]:
@@ -408,7 +408,7 @@ def url_clean(data):
 
 
 def _auth(value: str) -> dict:
-    return {k.lower(): v.lower() for k, v in re.findall(r"\b(spf|dkim|dmarc|arc)=(\w+)", value, re.I)}
+    return {k.lower(): v.lower() for k, v in re.findall(r"\b(spf|dkim|dmarc|arc)=(\w+)", value, re.IGNORECASE)}
 
 
 def _dom(addr: str) -> str:
@@ -502,14 +502,14 @@ def _iso(value) -> str:
 @tool("discord-invite", "summons", "Discord invite", "domain", "Public server info behind an invite: name, members online, channel, expiry",
       line("code", "Invite code or link"), network=True)
 def discord_invite(code):
-    c = re.sub(r"^(https?://)?(www\.)?(discord(app)?\.(gg|com|io|me)/(invite/)?)", "", required(code, "invite"), flags=re.I).strip("/ ")
+    c = re.sub(r"^(https?://)?(www\.)?(discord(app)?\.(gg|com|io|me)/(invite/)?)", "", required(code, "invite"), flags=re.IGNORECASE).strip("/ ")
     if not re.fullmatch(r"[\w-]{2,40}", c):
         raise ToolError("That does not look like an invite code")
     j = _api(f"https://discord.com/api/v10/invites/{c}?with_counts=true&with_expiration=true", "Invite")
     g, ch = j.get("guild") or {}, j.get("channel") or {}
     created = "–"
     if g.get("id", "").isdigit():
-        created = datetime.fromtimestamp(((int(g["id"]) >> 22) + 1420070400000) / 1000, timezone.utc).strftime("%Y-%m-%d")
+        created = datetime.fromtimestamp(((int(g["id"]) >> 22) + 1420070400000) / 1000, UTC).strftime("%Y-%m-%d")
     rows = [("server", g.get("name", "–")), ("server id", g.get("id", "–")), ("created", created),
             ("description", (g.get("description") or "–")[:100]), ("members", f"{j.get('approximate_member_count', 0):,}"),
             ("online", f"{j.get('approximate_presence_count', 0):,}"), ("channel", f"#{ch.get('name', '?')}"),
@@ -565,7 +565,7 @@ def roblox_group(id):
 @tool("github-repo", "forge", "GitHub repository", "domain", "Stars, forks, language, license, last push and latest release",
       line("repo", "owner/repo or link"), network=True)
 def github_repo(repo):
-    s = re.sub(r"^(https?://)?(www\.)?github\.com/", "", required(repo, "repository"), flags=re.I).removesuffix(".git").strip("/")
+    s = re.sub(r"^(https?://)?(www\.)?github\.com/", "", required(repo, "repository"), flags=re.IGNORECASE).removesuffix(".git").strip("/")
     parts = s.split("/")
     if len(parts) < 2 or not all(re.fullmatch(r"[\w.-]+", p) for p in parts[:2]):
         raise ToolError("Expected owner/repo or a github.com link")

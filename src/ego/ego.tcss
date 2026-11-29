@@ -397,3 +397,39 @@ Toast {
     background: $panel;
     border-left: outer $accent;
 }
+
+#settings {
+    padding: 1 4;
+}
+
+.setting {
+    height: auto;
+    margin-bottom: 1;
+}
+
+.setting Switch {
+    margin-right: 2;
+}
+
+.setting-text {
+    width: 1fr;
+    height: auto;
+}
+
+#s-theme {
+    width: 40;
+    margin-bottom: 1;
+}
+
+#s-paths {
+    height: auto;
+    margin-bottom: 1;
+}
+
+.setting-buttons {
+    height: auto;
+}
+
+.setting-buttons Button {
+    margin-right: 2;
+}

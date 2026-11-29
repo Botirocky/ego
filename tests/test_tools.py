@@ -67,7 +67,7 @@ def test_network_math():
 def test_encoding():
     assert go("base64", data="ego", mode="encode", variant="standard") == "ZWdv"
     assert go("base64", data="ZWdv", mode="decode", variant="standard") == "ego"
-    assert "HIDDEN" in go("unicode", data="a​b")
+    assert "HIDDEN" in go("unicode", data="a\u200bb")
     assert "alg=none" in go("jwt", token="eyJhbGciOiJub25lIn0.eyJzdWIiOiIxIn0.")
 
 
@@ -256,3 +256,31 @@ def test_new_offline_paths(monkeypatch):
     monkeypatch.setattr("urllib.request.urlopen", lambda *a, **k: Answer("v0.10.0"))
     assert app.newer_release("0.9.3") == "0.10.0"
     assert app.newer_release("0.10.0") is None
+
+
+def test_every_tool_screen_opens(tmp_path, monkeypatch):
+    import asyncio
+
+    from ego import app as A
+
+    monkeypatch.setattr(A, "OUTPUT", tmp_path / "out")
+    monkeypatch.setattr(A.ToolScreen, "execute", lambda self, values: None)
+    monkeypatch.setattr(A.Ego, "check_update", lambda self: None)
+    monkeypatch.setattr(A, "State", lambda: State(tmp_path / "state.json"))
+
+    async def walk():
+        ego = A.Ego(intro=False)
+        async with ego.run_test(size=(140, 45)) as pilot:
+            for t in TOOLS.values():
+                ego.push_screen(A.ToolScreen(t))
+                await pilot.pause()
+                assert ego.screen.query_one("#out")
+                ego.pop_screen()
+            await pilot.press("s")
+            await pilot.pause()
+            assert isinstance(ego.screen, A.SettingsScreen)
+            await pilot.press("space")
+            await pilot.pause()
+            assert ego.state.data["intro"] is False
+
+    asyncio.run(walk())

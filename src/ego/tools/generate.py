@@ -6,7 +6,7 @@ import secrets
 import string
 import time
 import uuid as uuid_lib
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from ..state import OUTPUT
 from ..tool import ToolError, choice, line, number, required, table, text, tool
@@ -103,7 +103,7 @@ def timestamp(value):
         except ValueError:
             raise ToolError("Unknown format: Unix time (1700000000) or a date (2026-11-28 12:00)") from None
         t = (dt if dt.tzinfo else dt.astimezone()).timestamp()
-    utc, local = datetime.fromtimestamp(t, timezone.utc), datetime.fromtimestamp(t).astimezone()
+    utc, local = datetime.fromtimestamp(t, UTC), datetime.fromtimestamp(t).astimezone()
     d = time.time() - t
     rel = f"{abs(d) / 86400:.1f} days" if abs(d) > 86400 else f"{abs(d) / 3600:.1f} hours" if abs(d) > 3600 else f"{abs(d):.0f} s"
     return table([("unix", int(t)), ("unix ms", int(t * 1000)), ("UTC", utc.isoformat(timespec="seconds")),

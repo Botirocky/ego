@@ -12,7 +12,20 @@ import zipfile
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from ..tool import ToolError, choice, directory, file, folder, line, number, path, required, size, table, tool
+from ..tool import (
+    ToolError,
+    choice,
+    directory,
+    file,
+    folder,
+    line,
+    number,
+    path,
+    required,
+    size,
+    table,
+    tool,
+)
 
 MAGIC = [
     (b"\x7fELF", "ELF executable/library"), (b"MZ", "Windows PE (exe/dll)"), (b"%PDF", "PDF"),

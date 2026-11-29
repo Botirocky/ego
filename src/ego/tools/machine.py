@@ -234,9 +234,9 @@ def battery():
 def temperatures():
     import psutil
 
-    temps = getattr(psutil, "sensors_temperatures", lambda: {})()
+    temps = getattr(psutil, "sensors_temperatures", dict)()
     rows = [(chip, s.label or chip, f"{s.current:.0f} °C", f"{s.high:.0f} °C" if s.high else "–") for chip, items in temps.items() for s in items]
-    fans = getattr(psutil, "sensors_fans", lambda: {})()
+    fans = getattr(psutil, "sensors_fans", dict)()
     rows += [(chip, f.label or "fan", f"{f.current} rpm", "–") for chip, items in fans.items() for f in items]
     if not rows:
         return "No sensors readable on this system (Windows hides them from normal programs)"

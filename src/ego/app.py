@@ -1,6 +1,8 @@
 import getpass
+import os
 import re
 import socket
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -9,17 +11,35 @@ from rich.text import Text
 from textual import on, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.containers import Grid, Horizontal, ScrollableContainer, Vertical, VerticalScroll
+from textual.containers import (
+    Grid,
+    Horizontal,
+    ScrollableContainer,
+    Vertical,
+    VerticalScroll,
+)
 from textual.screen import ModalScreen, Screen
 from textual.theme import Theme
-from textual.widgets import Button, DirectoryTree, Input, Label, ListItem, ListView, OptionList, Select, Static, TextArea
+from textual.widgets import (
+    Button,
+    DirectoryTree,
+    Input,
+    Label,
+    ListItem,
+    ListView,
+    OptionList,
+    Select,
+    Static,
+    Switch,
+    TextArea,
+)
 from textual.widgets.option_list import Option
 
 from . import art
-from .state import OUTPUT, State, history, output_count, save_output
+from .state import OUTPUT, STATE, State, history, output_count, save_output
 from .tool import CATEGORIES, TOOLS, Tool, ToolError, cli, load, run
 
-VERSION = "0.7.0"
+VERSION = "0.8.0"
 NEUTRAL = dict(foreground="#e6e4e1", background="#0e0e0f", surface="#141415", panel="#1b1b1d", warning="#d6a548",
                error="#e0634f", success="#7fb98b", dark=True)
 THEMES = [
@@ -130,7 +150,7 @@ class Home(Horizontal):
             yield Label("recent", classes="label")
             yield Vertical(id="recent")
             yield Static("   ".join(f"[$ego-dim on $panel] {k} [/] [$ego-muted]{m}[/]" for k, m in
-                                    (("ctrl k", "search"), ("1–9", "category"), ("f", "favorite"), ("h", "history"), ("f4", "theme"), ("q", "quit"))), id="keys")
+                                    (("ctrl k", "search"), ("1–9", "category"), ("f", "favorite"), ("h", "history"), ("s", "settings"), ("f4", "theme"), ("q", "quit"))), id="keys")
 
     def on_mount(self):
         self.refresh_home()
@@ -156,7 +176,7 @@ class Home(Horizontal):
 
 class MainScreen(Screen):
     BINDINGS = [Binding("ctrl+k", "search", "search"), Binding("f4", "theme", "theme"), Binding("q", "app.quit", "quit"),
-                Binding("h", "history", "history"),
+                Binding("h", "history", "history"), Binding("s", "settings", "settings"),
                 Binding("escape", "category(0)", show=False)] + [Binding(str(i + 1), f"category({i})", show=False) for i in range(len(CATEGORIES) + 1)]
 
     def compose(self) -> ComposeResult:
@@ -234,6 +254,75 @@ class MainScreen(Screen):
 
     def action_history(self):
         self.app.push_screen(HistoryScreen())
+
+    def action_settings(self):
+        self.app.push_screen(SettingsScreen())
+
+
+class SettingsScreen(Screen):
+    BINDINGS = [Binding("escape", "app.pop_screen", "back")]
+
+    def compose(self) -> ComposeResult:
+        d = self.app.state.data
+        with Horizontal(id="header"):
+            yield Static(art.wordmark() + "  [$ego-muted]› settings[/]", id="mark")
+            yield Static("[$ego-muted]esc back · space toggles[/]", id="header-info")
+        with VerticalScroll(id="settings"):
+            for key, label, hint, on_ in (
+                    ("intro", "boot animation", "code rain, the eye and the dripping wordmark on start", d["intro"]),
+                    ("update_check", "update notice", "once a day, ask GitHub whether a newer release exists", d.get("update_check", True))):
+                with Horizontal(classes="setting"):
+                    yield Switch(on_, id=f"s-{key}")
+                    yield Static(f"[$foreground]{label}[/]\n[$ego-muted]{hint}[/]", classes="setting-text")
+            yield Label("theme", classes="field-label")
+            yield Select([(THEME_NAMES[t.name], t.name) for t in THEMES], value=self.app.theme if self.app.theme in THEME_NAMES else THEMES[0].name,
+                         allow_blank=False, id="s-theme")
+            yield Label("where things are", classes="field-label")
+            yield Static(f"[$ego-muted]results:[/] {short_path(OUTPUT)}\n[$ego-muted]state:[/] {short_path(STATE)}", id="s-paths")
+            with Horizontal(classes="setting-buttons"):
+                yield Button("open results folder", id="s-open")
+                yield Button("reset progress", id="s-reset")
+        yield StatusBar()
+
+    def on_mount(self):
+        self.query_one(StatusBar).hint("settings are saved right away")
+        self.query_one("#s-intro", Switch).focus()
+
+    @on(Switch.Changed)
+    def toggled(self, ev: Switch.Changed):
+        self.app.state.data[ev.switch.id[2:]] = ev.value
+        self.app.state.save()
+
+    @on(Select.Changed, "#s-theme")
+    def themed(self, ev: Select.Changed):
+        if ev.value != self.app.theme:
+            self.app.theme = ev.value
+            self.app.state.data["theme"] = ev.value
+            self.app.state.save()
+
+    @on(Button.Pressed, "#s-open")
+    def open_folder(self):
+        OUTPUT.mkdir(parents=True, exist_ok=True)
+        try:
+            if sys.platform == "win32":
+                os.startfile(OUTPUT)
+            else:
+                subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(OUTPUT)],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError as e:
+            self.app.notify(f"could not open it: {e}", severity="error")
+
+    @on(Button.Pressed, "#s-reset")
+    def reset(self, ev: Button.Pressed):
+        if ev.button.label.plain != "press again to reset":
+            ev.button.label = "press again to reset"
+            return
+        d = self.app.state.data
+        d.update(xp=0, runs=0, discovered=[], recent=[])
+        self.app.state.save()
+        ev.button.label = "reset progress"
+        self.query_one(StatusBar).refresh_state()
+        self.app.notify("xp, level and discoveries reset; results and favorites kept", timeout=3)
 
 
 class HistoryScreen(Screen):
@@ -529,7 +618,7 @@ class Ego(App):
         self.push_screen(MainScreen())
         if self.intro:
             self.push_screen(Boot())
-        if time.time() - self.state.data.get("update_checked", 0) > 86400:
+        if self.state.data.get("update_check", True) and time.time() - self.state.data.get("update_checked", 0) > 86400:
             self.check_update()
 
     @work(thread=True, exit_on_error=False)

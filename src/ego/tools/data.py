@@ -6,7 +6,7 @@ import json
 import re
 import statistics
 import tomllib
-from datetime import date
+from datetime import UTC, date
 from xml.dom import minidom
 from xml.parsers.expat import ExpatError
 
@@ -353,7 +353,7 @@ def _num(x: float) -> str:
 
 @tool("bytes", "scale", "Size converter", "data", "A size in every unit, decimal (kB) and binary (KiB)", line("value", "Size (1.5 GB, 4096, 2 TiB)"))
 def bytes_(value):
-    m = re.fullmatch(r"\s*([\d.]+)\s*([kmgtp]?)(i?)(b?)\s*", required(value, "size"), re.I)
+    m = re.fullmatch(r"\s*([\d.]+)\s*([kmgtp]?)(i?)(b?)\s*", required(value, "size"), re.IGNORECASE)
     if not m:
         raise ToolError("Expected a number with an optional unit, like 1.5 GB or 512 MiB")
     n = float(m[1]) if m[1].count(".") <= 1 and m[1] != "." else None
@@ -390,13 +390,13 @@ def date_span(a, b):
 @tool("ini", "dossier", "INI and .env viewer", "data", "Sections and keys of an INI or .env file, values masked when they look secret",
       text("data", "INI or .env content"))
 def ini(data):
-    secret = re.compile(r"pass|secret|token|key|auth|cred|private", re.I)
+    secret = re.compile(r"pass|secret|token|key|auth|cred|private", re.IGNORECASE)
 
     def show(k, v):
         return (v[:2] + "…" + f" ({len(v)} chars, masked)") if secret.search(k) and v else v
 
     body = required(data, "content")
-    if not re.search(r"^\s*\[", body, re.M):
+    if not re.search(r"^\s*\[", body, re.MULTILINE):
         rows = []
         for n, ln in enumerate(body.splitlines(), 1):
             ln = ln.strip()
@@ -426,7 +426,7 @@ SNOWFLAKE = {"discord": (1420070400000, ("worker", "process")), "x / twitter": (
 @tool("snowflake", "flake", "Snowflake decoder", "data", "When a Discord, X or Instagram ID was created, and what else is packed into it",
       line("id", "Snowflake ID"), choice("platform", "Platform", "discord", "x / twitter", "instagram"))
 def snowflake(id, platform):
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     s = required(id, "ID")
     m = re.search(r"\d{15,20}", s)
@@ -440,8 +440,8 @@ def snowflake(id, platform):
     else:
         ms = (n >> 22) + epoch
         extra = [(parts[0], (n >> 17) & 0x1F), (parts[1], (n >> 12) & 0x1F), ("increment", n & 0xFFF)]
-    when = datetime.fromtimestamp(ms / 1000, timezone.utc)
-    age = datetime.now(timezone.utc) - when
+    when = datetime.fromtimestamp(ms / 1000, UTC)
+    age = datetime.now(UTC) - when
     rows = [("id", n), ("created (UTC)", when.strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]),
             ("created (local)", when.astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")), ("unix ms", ms),
             ("age", f"{age.days // 365} years {age.days % 365} days" if age.days >= 0 else "in the future: wrong platform?")] + extra

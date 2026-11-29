@@ -12,16 +12,13 @@ MORSE = {"a": ".-", "b": "-...", "c": "-.-.", "d": "-..", "e": ".", "f": "..-.",
          "u": "..-", "v": "...-", "w": ".--", "x": "-..-", "y": "-.--", "z": "--..", "0": "-----", "1": ".----", "2": "..---",
          "3": "...--", "4": "....-", "5": ".....", "6": "-....", "7": "--...", "8": "---..", "9": "----.", ".": ".-.-.-",
          ",": "--..--", "?": "..--..", "!": "-.-.--", "/": "-..-.", "@": ".--.-.", "-": "-....-", "(": "-.--.", ")": "-.--.-"}
-LOREM = ("lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor incididunt ut labore et dolore magna aliqua ut "
-         "enim ad minim veniam quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat duis aute irure dolor "
-         "in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur excepteur sint occaecat cupidatat non "
-         "proident sunt in culpa qui officia deserunt mollit anim id est laborum").split()
+LOREM = ["lorem", "ipsum", "dolor", "sit", "amet", "consectetur", "adipiscing", "elit", "sed", "do", "eiusmod", "tempor", "incididunt", "ut", "labore", "et", "dolore", "magna", "aliqua", "ut", "enim", "ad", "minim", "veniam", "quis", "nostrud", "exercitation", "ullamco", "laboris", "nisi", "ut", "aliquip", "ex", "ea", "commodo", "consequat", "duis", "aute", "irure", "dolor", "in", "reprehenderit", "in", "voluptate", "velit", "esse", "cillum", "dolore", "eu", "fugiat", "nulla", "pariatur", "excepteur", "sint", "occaecat", "cupidatat", "non", "proident", "sunt", "in", "culpa", "qui", "officia", "deserunt", "mollit", "anim", "id", "est", "laborum"]
 
 
 @tool("regex", "sieve", "Regex tester", "text", "Every match with its groups and position",
       line("pattern", "Pattern"), text("data", "Text"), choice("flags", "Flags", "none", "ignore case", "multiline", "both"))
 def regex(pattern, data, flags):
-    f = {"none": 0, "ignore case": re.I, "multiline": re.M, "both": re.I | re.M}[flags]
+    f = {"none": 0, "ignore case": re.IGNORECASE, "multiline": re.MULTILINE, "both": re.IGNORECASE | re.MULTILINE}[flags]
     try:
         rx = re.compile(required(pattern, "pattern"), f)
     except re.error as e:
@@ -145,7 +142,7 @@ def replace(data, find, repl, mode):
         out = data.replace(find, repl)
     else:
         try:
-            out, n = re.subn(find, repl, data, flags=re.I if "ignore" in mode else 0)
+            out, n = re.subn(find, repl, data, flags=re.IGNORECASE if "ignore" in mode else 0)
         except re.error as e:
             raise ToolError(f"Invalid pattern or replacement: {e}") from None
     return f"{n} replacements\n\n{out}"
