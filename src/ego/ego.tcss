@@ -363,9 +363,21 @@ Search, Browser {
     background: transparent;
 }
 
-#boot {
+Boot {
+    layers: rain top;
     align: center middle;
-    height: 1fr;
+}
+
+#boot-rain {
+    layer: rain;
+    width: 100%;
+    height: 100%;
+}
+
+#boot {
+    layer: top;
+    width: auto;
+    height: auto;
 }
 
 #boot-eye, #boot-mark, #boot-line {

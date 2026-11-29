@@ -192,3 +192,15 @@ def test_cli_run(monkeypatch):
     assert "field" in cli(["align", "--help"])[1]
     pyproject = tomllib.loads((Path(__file__).parent.parent / "pyproject.toml").read_text())
     assert app.VERSION == pyproject["project"]["version"]
+
+
+def test_rain_and_drip_keep_their_width():
+    from rich.cells import cell_len
+
+    def plain(s):
+        return re.sub(r"\[/?[^\]]*\]", "", s)
+
+    for f in (0, 17, 60):
+        lines = plain(art.rain(80, 20, f)).split("\n")
+        assert len(lines) == 20 and all(cell_len(x) == 80 for x in lines)
+    assert "┃" in plain(art.drip(60))

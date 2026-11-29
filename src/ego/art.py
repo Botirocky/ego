@@ -81,3 +81,54 @@ def big_wordmark() -> str:
     mirrored = [" " + " ".join(LETTERS[c][i][::-1] for c in "oge") for i in range(3)]
     right = [" ".join(LETTERS[c][i] for c in "ego") + " " for i in range(3)]
     return "\n".join(f"[$ego-muted]{mirrored[i]}[/][$accent]│[/] [$foreground]{right[i]}[/]" for i in range(3))
+
+
+RAIN = "01ɘ:.=*+<>|╱╲ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉ"
+
+
+def rain(w: int, h: int, frame: int, density: float = 1.0, seed: int = 3) -> str:
+    r = random.Random(seed)
+    cols = []
+    for x in range(w):
+        on = x % 2 == 0 and r.random() < 0.85
+        cols.append((on, 0.45 + r.random() * 0.9, r.random() * h * 2, 5 + int(r.random() * h * 0.6), r.random()))
+    lines = []
+    for y in range(h):
+        parts, cur, buf = [], None, ""
+        for x in range(w):
+            on, speed, offset, length, gate = cols[x]
+            dist = (frame * speed + offset) % (h + length * 2) - y
+            if on and gate < density and 0 <= dist < length:
+                c = RAIN[(x * 31 + y * 17 + int(frame * speed) // 3 * 7) % len(RAIN)]
+                s = "$foreground" if dist < 1 else "$accent" if dist < 3 else "$ego-dim" if dist < length * 0.5 else "$ego-muted"
+            else:
+                c, s = " ", ""
+            if s != cur:
+                if buf:
+                    parts.append(f"[{cur}]{buf}[/]" if cur else buf)
+                cur, buf = s, ""
+            buf += c
+        if buf:
+            parts.append(f"[{cur}]{buf}[/]" if cur else buf)
+        lines.append("".join(parts))
+    return "\n".join(lines)
+
+
+def drip(frame: int, rows: int = 4, seed: int = 11) -> str:
+    r = random.Random(seed)
+    top = big_wordmark()
+    plain = [" " + " ".join(LETTERS[c][2][::-1] for c in "oge") + "│ " + " ".join(LETTERS[c][2] for c in "ego") + " "]
+    split = plain[0].index("│")
+    drops = [(x, r.randint(0, 14), r.randint(1, rows)) for x, c in enumerate(plain[0]) if c == "▀" and r.random() < 0.32]
+    grid = [[" "] * len(plain[0]) for _ in range(rows + 1)]
+    for x, delay, depth in drops:
+        n = max(0, min(depth, (frame - delay) // 3))
+        for y in range(n):
+            grid[y][x] = "┃"
+        if n:
+            grid[n][x] = "▾" if n < depth else "•"
+    out = []
+    for row in grid:
+        left, right = "".join(row[:split]), "".join(row[split + 1:])
+        out.append(f"[$ego-muted]{left}[/] [$accent]{right}[/]".rstrip())
+    return top + "\n" + "\n".join(out)

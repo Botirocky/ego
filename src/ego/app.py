@@ -18,7 +18,7 @@ from . import art
 from .state import OUTPUT, State, history, output_count, save_output
 from .tool import CATEGORIES, TOOLS, Tool, ToolError, cli, load, run
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 NEUTRAL = dict(foreground="#e6e4e1", background="#0e0e0f", surface="#141415", panel="#1b1b1d", warning="#d6a548",
                error="#e0634f", success="#7fb98b", dark=True)
 THEMES = [
@@ -468,6 +468,7 @@ class ToolScreen(Screen):
 
 class Boot(Screen):
     def compose(self) -> ComposeResult:
+        yield Static(id="boot-rain")
         with Vertical(id="boot"):
             yield Static(id="boot-eye")
             yield Static(id="boot-mark")
@@ -480,13 +481,18 @@ class Boot(Screen):
 
     def step(self):
         self.frame += 1
-        revealed = max(0.0, min(1.0, (self.frame - 6) / 22))
-        self.query_one("#boot-eye", Static).update(art.render(self.grid, revealed, self.frame))
-        if self.frame == 30:
-            self.query_one("#boot-mark", Static).update(art.big_wordmark())
-        if self.frame == 34:
+        f = self.frame
+        density = 1.0 if f < 18 else max(0.0, 1 - (f - 18) / 26)
+        w, h = self.size
+        self.query_one("#boot-rain", Static).update(art.rain(w, h, f, density) if density else "")
+        if f >= 10:
+            revealed = max(0.0, min(1.0, (f - 16) / 22))
+            self.query_one("#boot-eye", Static).update(art.render(self.grid, revealed, f))
+        if f >= 40:
+            self.query_one("#boot-mark", Static).update(art.drip(f - 40))
+        if f == 46:
             self.query_one("#boot-line", Static).update(f"[$ego-muted]{len(TOOLS)} tools developed · look inward[/]")
-        if self.frame >= 56:
+        if f >= 90:
             self.finish()
 
     def finish(self):
