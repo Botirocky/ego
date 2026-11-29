@@ -266,3 +266,28 @@ def hidden_chars(data):
     if hidden:
         out += f"\n\nHidden message in tag characters:\n{hidden}"
     return out + "\n\nCleaned\n" + "".join(cleaned)[:-1]
+
+
+NATO = {"a": "Alfa", "b": "Bravo", "c": "Charlie", "d": "Delta", "e": "Echo", "f": "Foxtrot", "g": "Golf", "h": "Hotel", "i": "India",
+        "j": "Juliett", "k": "Kilo", "l": "Lima", "m": "Mike", "n": "November", "o": "Oscar", "p": "Papa", "q": "Quebec", "r": "Romeo",
+        "s": "Sierra", "t": "Tango", "u": "Uniform", "v": "Victor", "w": "Whiskey", "x": "X-ray", "y": "Yankee", "z": "Zulu", "0": "Zero",
+        "1": "One", "2": "Two", "3": "Three", "4": "Four", "5": "Five", "6": "Six", "7": "Seven", "8": "Eight", "9": "Niner", "-": "Dash",
+        ".": "Stop", "@": "At", "_": "Underscore", "/": "Slash"}
+
+
+@tool("nato", "callsign", "Phonetic alphabet", "text", "Spell text the NATO way (Alfa, Bravo…) for phone calls and serial numbers, and back",
+      line("data", "Text or words to decode"))
+def nato(data):
+    s = required(data, "text")
+    back = {v.lower(): k for k, v in NATO.items()} | {"alpha": "a", "juliet": "j", "xray": "x", "nine": "9"}
+    words = re.split(r"[\s,]+", s.strip().lower())
+    if len(words) > 1 and all(w in back for w in words if w):
+        return "".join(back[w] for w in words if w)
+    out = []
+    for ch in s:
+        if ch.isspace():
+            out.append("(space)")
+        else:
+            name = NATO.get(ch.lower())
+            out.append((name.upper() if ch.isupper() else name) if name else f"“{ch}”")
+    return " ".join(out)

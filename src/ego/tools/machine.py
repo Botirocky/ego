@@ -1,9 +1,11 @@
 import base64
+import json
 import os
 import platform
 import re
 import socket
 import time
+from collections import Counter
 from pathlib import Path
 
 from ..tool import ToolError, choice, directory, folder, size, table, tool
@@ -390,3 +392,128 @@ def armory(program, action):
     if still:
         result += f"\nStill missing: {', '.join(still)} (a password prompt needs a polkit agent; otherwise run `ego install {' '.join(still)}` in a terminal)"
     return f"{result}\n\n{log}"
+
+
+@tool("wifi", "airwaves", "Wi-Fi around you", "machine", "Nearby Wi-Fi networks with signal, channel and security; open and outdated ones flagged")
+def wifi_scan():
+    import shutil
+    import subprocess
+
+    if platform.system() == "Windows":
+        r = subprocess.run(["netsh", "wlan", "show", "networks", "mode=bssid"], capture_output=True, text=True, errors="replace", check=False)
+        rows, cur = [], {}
+        for ln in r.stdout.splitlines():
+            k, _, v = (x.strip() for x in ln.partition(":"))
+            if k.startswith("SSID") and "BSSID" not in k:
+                cur = {"ssid": v or "(hidden)"}
+            elif k == "Authentication":
+                cur["sec"] = v
+            elif k == "Signal":
+                cur["signal"] = v
+            elif k == "Channel":
+                rows.append((cur.get("ssid", "?"), cur.get("signal", "?"), v, cur.get("sec", "?")))
+        if not rows:
+            raise ToolError("No networks found (is Wi-Fi on and location access allowed for apps?)")
+    else:
+        if not shutil.which("nmcli"):
+            raise ToolError("This needs NetworkManager (nmcli)")
+        radio = subprocess.run(["nmcli", "radio", "wifi"], capture_output=True, text=True, check=False).stdout.strip()
+        if radio != "enabled":
+            raise ToolError("The Wi-Fi radio is off: nmcli radio wifi on")
+        r = subprocess.run(["nmcli", "-t", "-f", "SSID,SIGNAL,CHAN,SECURITY,IN-USE", "dev", "wifi", "list", "--rescan", "auto"],
+                           capture_output=True, text=True, errors="replace", timeout=30, check=False)
+        rows = []
+        for ln in r.stdout.splitlines():
+            parts = re.split(r"(?<!\\):", ln)
+            if len(parts) >= 4:
+                ssid = parts[0].replace("\\:", ":") or "(hidden)"
+                rows.append((("● " if parts[4:5] == ["*"] else "") + ssid, parts[1] + "%", parts[2], parts[3] or "OPEN"))
+        if not rows:
+            raise ToolError("No networks found")
+    flagged = []
+    for ssid, _, _, sec in rows:
+        s = sec.upper()
+        if s in ("", "--", "OPEN", "NONE") or "OPEN" in s and "WPA" not in s:
+            flagged.append(f"{ssid}: open, anyone can read the traffic")
+        elif "WEP" in s or ("WPA1" in s or s.strip() == "WPA") and "WPA2" not in s:
+            flagged.append(f"{ssid}: {sec} is broken")
+    rows.sort(key=lambda r: -int(re.sub(r"\D", "", r[1]) or 0))
+    out = f"{len(rows)} networks\n\n" + table(rows, ("network", "signal", "channel", "security"))
+    chans = Counter(r[2] for r in rows)
+    if chans:
+        busy = ", ".join(f"{c} ({n})" for c, n in chans.most_common(3))
+        out += f"\n\nBusiest channels: {busy}"
+    if flagged:
+        out += "\n\n" + "\n".join("! " + f for f in flagged[:10])
+    return out
+
+
+@tool("usb", "tether", "USB devices", "machine", "Everything plugged in over USB: maker, product, speed and the driver it uses")
+def usb_devices():
+    base = Path("/sys/bus/usb/devices")
+    if not base.is_dir():
+        import subprocess
+
+        r = subprocess.run(["powershell", "-NoProfile", "-Command",
+                            "Get-PnpDevice -PresentOnly | Where-Object InstanceId -like 'USB*' | Select-Object Status,Class,FriendlyName | ConvertTo-Json"],
+                           capture_output=True, text=True, errors="replace", timeout=30, check=False)
+        try:
+            items = json.loads(r.stdout or "[]")
+        except json.JSONDecodeError:
+            raise ToolError("Could not list USB devices") from None
+        items = items if isinstance(items, list) else [items]
+        return table([(i.get("FriendlyName"), i.get("Class"), i.get("Status")) for i in items], ("device", "class", "status"))
+    speeds = {"1.5": "USB 1 low", "12": "USB 1 full", "480": "USB 2", "5000": "USB 3", "10000": "USB 3.1", "20000": "USB 3.2"}
+    rows = []
+    for d in sorted(base.iterdir()):
+        if ":" in d.name or not (d / "idVendor").is_file() or d.name.startswith("usb"):
+            continue
+
+        def rd(n, d=d):
+            try:
+                return (d / n).read_text().strip()
+            except OSError:
+                return ""
+
+        drivers = sorted({p.resolve().name for p in d.glob("*:*/driver")})
+        rows.append((d.name, f"{rd('idVendor')}:{rd('idProduct')}", rd("manufacturer")[:24], rd("product")[:34] or "(no name)",
+                     speeds.get(rd("speed"), rd("speed") + " Mb/s"), ", ".join(drivers)[:30]))
+    if not rows:
+        return "No USB devices plugged in"
+    out = table(rows, ("port", "id", "maker", "product", "speed", "driver"))
+    hid = [r[3] for r in rows if "usbhid" in r[5]]
+    if len(hid) > 3:
+        out += f"\n\n{len(hid)} keyboards/mice/HID devices: an unexpected one can be a BadUSB stick"
+    return out
+
+
+@tool("failed-services", "casualties", "Failed services", "machine", "systemd services that crashed or failed to start, and this boot's error messages")
+def failed_services():
+    import shutil
+    import subprocess
+
+    if not shutil.which("systemctl"):
+        raise ToolError("This needs systemd (Linux)")
+    rows = []
+    for scope in ([], ["--user"]):
+        r = subprocess.run(["systemctl", *scope, "--failed", "--no-legend", "--plain", "--no-pager"], capture_output=True, text=True,
+                           errors="replace", timeout=20, check=False)
+        for ln in r.stdout.splitlines():
+            parts = ln.split(None, 4)
+            if len(parts) >= 4:
+                unit = re.sub(r"\\x([0-9a-fA-F]{2})", lambda m: chr(int(m.group(1), 16)), parts[0])
+                rows.append(("user" if scope else "system", unit, parts[2], parts[4][:60] if len(parts) > 4 else ""))
+    errs = []
+    if shutil.which("journalctl"):
+        r = subprocess.run(["journalctl", "-b", "-p", "err", "--no-pager", "-o", "short", "-n", "200", "-q"], capture_output=True, text=True,
+                           errors="replace", timeout=30, check=False)
+        seen = Counter()
+        for ln in r.stdout.splitlines():
+            m = re.match(r"^\S+ \d+ [\d:]+ \S+ ([^:\[]+)(?:\[\d+\])?: (.*)$", ln)
+            if m:
+                seen[(m.group(1)[:24], re.sub(r"\d+", "#", m.group(2))[:80])] += 1
+        errs = [(src, n, msg) for (src, msg), n in seen.most_common(15)]
+    out = (f"{len(rows)} failed units\n\n" + table(rows, ("scope", "unit", "state", "description"))) if rows else "No failed services"
+    if errs:
+        out += "\n\nErrors logged since boot\n" + table(errs, ("from", "times", "message"))
+    return out

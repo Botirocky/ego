@@ -48,6 +48,9 @@ PROGRAMS = {p.name: p for p in [
     Program("aapt", "Android package manifest reader", ("aapt", "aapt2"), "android-sdk-build-tools", "aapt", "", ""),
     Program("apkid", "Android packer and obfuscator detection", ("apkid",), "apkid", "", "", ""),
     Program("apkleaks", "secrets and URLs inside Android apps", ("apkleaks",), "apkleaks", "", "", ""),
+    Program("clamscan", "virus scanner (ClamAV)", ("clamscan",), "clamav", "clamav", "clamav", "clamav"),
+    Program("ffmpeg", "audio and video processing", ("ffmpeg",), "ffmpeg", "ffmpeg", "ffmpeg-free", "ffmpeg", "Gyan.FFmpeg"),
+    Program("wpscan", "WordPress scanner", ("wpscan",), "wpscan", "", "", "wpscan"),
     Program("tshark", "packet capture analysis", ("tshark",), "wireshark-cli", "tshark", "wireshark-cli", "wireshark", "WiresharkFoundation.Wireshark"),
 ]}
 

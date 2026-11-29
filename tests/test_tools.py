@@ -687,3 +687,49 @@ def test_public_security_lookups(monkeypatch):
     for tid, extra in (("smb-shares", {}), ("snmp", {"community": "public"})):
         with pytest.raises(ToolError, match="permission"):
             go(tid, target="10.0.0.1", allowed="no", **extra)
+
+
+def test_nato_and_classic_ciphers():
+    assert go("nato", data="Ab-1") == "ALFA Bravo Dash One"
+    assert go("nato", data="echo golf oscar") == "ego"
+    assert go("classic-cipher", data="Hello", cipher="atbash", key="") == "Svool"
+    enc = go("classic-cipher", data="Attack at dawn", cipher="vigenere encode", key="lemon")
+    assert enc == "Lxfopv ef rnhr"
+    assert go("classic-cipher", data=enc, cipher="vigenere decode", key="lemon") == "Attack at dawn"
+    assert go("classic-cipher", data=go("classic-cipher", data="x{y}", cipher="rot47", key=""), cipher="rot47", key="") == "x{y}"
+    hidden = bytes(b ^ 0x2A for b in b"the flag is here").hex()
+    assert "0x2a" in go("classic-cipher", data=hidden, cipher="xor: try every single byte", key="").splitlines()[4]
+    assert "hex:  " in go("classic-cipher", data="hi", cipher="xor with key", key="k")
+    with pytest.raises(ToolError):
+        go("classic-cipher", data="x", cipher="vigenere encode", key="123")
+
+
+def test_scanner_wrappers_parse(monkeypatch, tmp_path):
+    from ego.tools import media, security
+
+    clam = "/x/eicar.com: Win.Test.EICAR_HDB-1 FOUND\n\n----------- SCAN SUMMARY -----------\nKnown viruses: 8700000\nScanned files: 3\nInfected files: 1\n"
+    wp = json.dumps({"version": {"number": "6.4.1", "status": "outdated", "vulnerabilities": [{"title": "WP < 6.4.2 - RCE"}]},
+                     "main_theme": {"slug": "astra", "version": {"number": "4.0"}},
+                     "plugins": {"akismet": {"version": {"number": "5.0"}, "outdated": True, "vulnerabilities": []}},
+                     "interesting_findings": [{"type": "readme", "to_s": "readme.html"}]})
+    keys = "pub:u:255:22:4EB7F1FA241ECE03:1795970000:::u:::scSC::::::ed25519:::0:\nfpr:::::::::0C46C35A70ACFE5B9B1AD5E64EB7F1FA241ECE03:\nuid:u::::1795970000::X::ego test <t@example.com>::::::::::0:\n"
+    outputs = {"clamscan": clam, "wpscan": wp, "gpg": keys}
+    monkeypatch.setattr(security, "call", lambda name, args, **kw: outputs[name])
+    monkeypatch.setattr(media, "call", lambda name, args, **kw: outputs[name])
+    assert "1 infected" in go("clamav", target=str(tmp_path)) and "EICAR" in go("clamav", target=str(tmp_path))
+    out = go("wordpress", url="example.com", allowed="yes")
+    assert "6.4.1 (outdated)" in out and "akismet" in out and "RCE" in out and "readme.html" in out
+    key = tmp_path / "k.asc"
+    key.write_text("-----BEGIN PGP PUBLIC KEY BLOCK-----")
+    out = go("pgp-key", path=str(key))
+    assert "EdDSA" in out and "ego test" in out and "0C46C35A" in out
+
+
+@pytest.mark.skipif(__import__("shutil").which("ffmpeg") is None, reason="needs ffmpeg")
+def test_loudness(tmp_path):
+    import subprocess
+
+    wav = tmp_path / "a.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=f=440:d=2", str(wav)], check=True)
+    out = go("loudness", path=str(wav), silence="-50 dB")
+    assert "LUFS" in out and "vs Spotify" in out

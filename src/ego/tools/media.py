@@ -1,11 +1,12 @@
 import json
 import re
+import subprocess
 import tempfile
 from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 
-from ..external import call
+from ..external import call, need
 from ..tool import ToolError, choice, file, path, size, table, tool
 from .files import _free_name
 
@@ -256,3 +257,78 @@ def archive_list(path):
     if exe:
         out += "\n\nprograms and scripts inside: " + ", ".join(exe[:15])
     return out
+
+
+@tool("loudness", "decibel", "Audio loudness", "file",
+      "Integrated loudness (LUFS), range and true peak by EBU R128, how far from streaming targets, and the silent parts, with ffmpeg",
+      path("path", "Audio or video file"), choice("silence", "Silence threshold", "-50 dB", "-40 dB", "-60 dB"))
+def loudness(path, silence):
+    p = file(path)
+    thr = silence.split()[0]
+    exe = need("ffmpeg")
+    try:
+        r = subprocess.run([exe, "-hide_banner", "-nostats", "-i", str(p), "-af", f"ebur128=peak=true,silencedetect=noise={thr}dB:d=1",
+                            "-f", "null", "-"], capture_output=True, text=True, errors="replace", timeout=1800, stdin=subprocess.DEVNULL, check=False)
+    except subprocess.TimeoutExpired:
+        raise ToolError("ffmpeg took longer than 30 minutes") from None
+    log = r.stderr
+    if "Summary:" not in log:
+        raise ToolError("ffmpeg could not measure this file (no audio stream?)")
+    summary = log[log.rindex("Summary:"):]
+
+    def grab(label):
+        m = re.search(label + r":\s+(-?[\d.]+|-inf)", summary)
+        return float(m.group(1)) if m and m.group(1) != "-inf" else None
+
+    i, lra, tp = grab(r"\bI"), grab(r"\bLRA"), grab(r"Peak")
+    rows = [("integrated loudness", f"{i} LUFS" if i is not None else "silent"), ("loudness range", f"{lra} LU" if lra is not None else "?"),
+            ("true peak", f"{tp} dBTP" if tp is not None else "?")]
+    if i is not None:
+        for name, target in (("Spotify / YouTube", -14), ("Apple Music", -16), ("broadcast EBU R128", -23)):
+            rows.append((f"vs {name} ({target})", f"{i - target:+.1f} dB"))
+    if tp is not None and tp > -1:
+        rows.append(("warning", "true peak above -1 dBTP: may clip after MP3/AAC encoding"))
+    starts = [float(x) for x in re.findall(r"silence_start: (-?[\d.]+)", log)]
+    ends = re.findall(r"silence_end: ([\d.]+) \| silence_duration: ([\d.]+)", log)
+    gaps = [(f"{s // 60:.0f}:{s % 60:04.1f}", f"{float(d):.1f} s") for s, (_, d) in zip(starts, ends, strict=False)]
+    out = table(rows)
+    if gaps:
+        out += f"\n\n{len(gaps)} silent parts below {thr} dB\n" + table(gaps[:40], ("starts", "length"))
+    return out
+
+
+@tool("pgp-key", "emblem", "PGP key inspector", "file", "Who a PGP public key belongs to, its algorithm, size, expiry and fingerprint, without importing it",
+      path("path", "Public key (.asc, .gpg, .pub)"))
+def pgp_key(path):
+    p = file(path, 5_000_000)
+    if b"PRIVATE KEY BLOCK" in p.read_bytes()[:4096]:
+        raise ToolError("This is a private key: ego only reads public keys")
+    raw = call("gpg", ["--batch", "--no-tty", "--with-colons", "--with-fingerprint", "--import-options", "show-only", "--import", str(p)],
+               timeout=30, env={"LANG": "C", "LC_ALL": "C"})
+    algos = {"1": "RSA", "16": "ElGamal", "17": "DSA", "18": "ECDH", "19": "ECDSA", "22": "EdDSA"}
+    caps = {"e": "encrypt", "s": "sign", "c": "certify", "a": "auth"}
+    keys, rows = 0, []
+    for ln in raw.splitlines():
+        f = ln.split(":")
+        if f[0] in ("pub", "sub"):
+            keys += f[0] == "pub"
+            created = datetime.fromtimestamp(int(f[5]), UTC).strftime("%Y-%m-%d") if f[5].isdigit() else f[5]
+            exp = datetime.fromtimestamp(int(f[6]), UTC) if f[6].isdigit() else None
+            state = {"r": "REVOKED", "e": "EXPIRED"}.get(f[1], "")
+            size_ = f"{algos.get(f[3], f[3])} {f[2]}" + (f" {f[16]}" if len(f) > 16 and f[16] else "")
+            weak = " (weak)" if f[3] in ("1", "17") and f[2].isdigit() and int(f[2]) < 2048 else ""
+            rows.append(("primary key" if f[0] == "pub" else "subkey", size_ + weak, ", ".join(caps[c] for c in f[11] if c in caps),
+                         created, (exp.strftime("%Y-%m-%d") if exp else "never") + (f" {state}" if state else "")))
+        elif f[0] == "fpr" and rows and len(rows[-1]) == 5:
+            rows[-1] = (*rows[-1], f[9])
+        elif f[0] == "uid":
+            rows.append(("user id", f[9][:70], "", "", "REVOKED" if f[1] == "r" else ""))
+    if not keys:
+        raise ToolError("No public key found in this file")
+    out = []
+    for r in rows:
+        if r[0] == "user id":
+            out.append(("user id", r[1], "", "", r[4], ""))
+        else:
+            out.append(tuple(r) + (("",) if len(r) == 5 else ()))
+    return f"{keys} key{'s' if keys > 1 else ''}\n\n" + table(out, ("part", "algorithm / name", "can", "created", "expires", "fingerprint"))

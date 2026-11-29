@@ -3,6 +3,7 @@ import binascii
 import hashlib
 import html
 import json
+import re
 import time
 import unicodedata
 from urllib.parse import quote, unquote
@@ -179,3 +180,61 @@ def quoted_printable(data, mode):
         except UnicodeDecodeError:
             continue
     return raw.decode("latin-1")
+
+
+def _vigenere(s: str, key: str, sign: int) -> str:
+    k = [ord(c) - 97 for c in key.lower() if c.isalpha()]
+    if not k:
+        raise ToolError("The Vigenère key needs letters")
+    out, i = [], 0
+    for ch in s:
+        if ch.isalpha() and ch.isascii():
+            base = 65 if ch.isupper() else 97
+            out.append(chr((ord(ch) - base + sign * k[i % len(k)]) % 26 + base))
+            i += 1
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def _xor_input(s: str) -> bytes:
+    t = s.strip()
+    if re.fullmatch(r"(?:[0-9a-fA-F]{2}\s*)+", t):
+        return bytes.fromhex(re.sub(r"\s", "", t))
+    try:
+        if re.fullmatch(r"[A-Za-z0-9+/=\s]+", t) and len(t) % 4 == 0:
+            return base64.b64decode(t, validate=False)
+    except binascii.Error:
+        pass
+    return s.encode()
+
+
+@tool("classic-cipher", "codex", "Classic ciphers", "encoding", "Atbash, ROT47, Vigenère and XOR both ways, plus single-byte XOR solving for puzzles and CTFs",
+      text("data", "Text (XOR also takes hex or Base64)"),
+      choice("cipher", "Cipher", "atbash", "rot47", "vigenere encode", "vigenere decode", "xor with key", "xor: try every single byte"),
+      line("key", "Key (Vigenère word, XOR text or hex)", ""))
+def classic_cipher(data, cipher, key):
+    s = data if cipher.startswith("xor") else required(data, "text")
+    if cipher == "atbash":
+        return "".join(chr(25 - (ord(c) - (65 if c.isupper() else 97)) + (65 if c.isupper() else 97)) if c.isascii() and c.isalpha() else c for c in s)
+    if cipher == "rot47":
+        return "".join(chr(33 + (ord(c) - 33 + 47) % 94) if 33 <= ord(c) <= 126 else c for c in s)
+    if cipher.startswith("vigenere"):
+        return _vigenere(s, required(key, "key"), 1 if cipher.endswith("encode") else -1)
+    raw = _xor_input(required(data, "data"))
+    if cipher == "xor with key":
+        k = required(key, "key")
+        kb = bytes.fromhex(k[2:]) if k.lower().startswith("0x") else k.encode()
+        out = bytes(b ^ kb[i % len(kb)] for i, b in enumerate(raw))
+        shown = out.decode("utf-8") if all(32 <= b < 127 or b in (9, 10, 13) for b in out) else None
+        return (f"text: {shown}\n" if shown else "") + f"hex:  {out.hex()}\nb64:  {base64.b64encode(out).decode()}"
+    scored = []
+    for k in range(256):
+        out = bytes(b ^ k for b in raw)
+        printable = sum(32 <= b < 127 or b in (9, 10, 13) for b in out) / max(1, len(out))
+        letters = sum(chr(b).lower() in "etaoin shrdlu" for b in out) / max(1, len(out))
+        scored.append((printable * 2 + letters, k, out))
+    scored.sort(reverse=True)
+    rows = [(f"0x{k:02x}", f"{sc:.2f}", "".join(c if 32 <= ord(c) < 127 or ord(c) > 160 else "·" for c in out.decode("latin-1")[:70]))
+            for sc, k, out in scored[:8]]
+    return "Best guesses, most readable first\n\n" + table(rows, ("key", "score", "result"))

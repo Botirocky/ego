@@ -825,3 +825,59 @@ def pwned_password(password):
     if count:
         return f"FOUND in {count:,} breaches. Do not use this password anywhere; change it wherever you used it."
     return "Not found in any known breach. That alone does not make it strong: check it with the password strength tool too."
+
+
+@tool("clamav", "antidote", "Virus scan", "security", "Scans a file or folder for known malware with ClamAV; nothing is uploaded anywhere",
+      path("target", "File or folder"))
+def clamav_scan(target):
+    t = Path(required(target, "file or folder")).expanduser()
+    if not t.exists():
+        raise ToolError(f"No such file or folder: {t}")
+    try:
+        raw = call("clamscan", ["-r", "-i", "--stdout", "--max-filesize=200M", "--max-scansize=400M", str(t)], timeout=3600, ok_codes=(0, 1))
+    except ToolError as e:
+        if "database" in str(e).lower():
+            raise ToolError("ClamAV has no virus definitions yet: run sudo freshclam once") from None
+        raise
+    hits = [ln.rsplit(": ", 1) for ln in raw.splitlines() if ln.endswith(" FOUND")]
+    summary = dict(ln.split(": ", 1) for ln in raw.splitlines() if ": " in ln and not ln.endswith(" FOUND") and not ln.startswith("/"))
+    head = table([(k, v) for k, v in summary.items() if k in ("Known viruses", "Engine version", "Scanned files", "Infected files", "Data scanned", "Time")])
+    if not hits:
+        return "Clean: no known malware\n\n" + head
+    rows = [(h[0], h[1].removesuffix(" FOUND")) for h in hits]
+    return f"! {len(rows)} infected files\n\n" + table(rows, ("file", "malware")) + "\n\n" + head
+
+
+@tool("wordpress", "pulpit", "WordPress check", "security", "WordPress version, theme, plugins, exposed backups and readme files of your site, with WPScan (passive, no user enumeration)",
+      line("url", "WordPress site"), choice(*PERMISSION), network=True)
+def wordpress_scan(url, allowed):
+    _allowed(allowed)
+    u = _url(url)
+    args = ["--url", u, "--format", "json", "--no-banner", "--plugins-detection", "passive", "--enumerate", "vp,vt,tt,cb,dbe"]
+    if os.environ.get("WPSCAN_API_TOKEN"):
+        args += ["--api-token", os.environ["WPSCAN_API_TOKEN"]]
+    raw = call("wpscan", args, timeout=1800, ok_codes=tuple(range(10)))
+    try:
+        doc = json.loads(raw[raw.find("{"):])
+    except (json.JSONDecodeError, ValueError):
+        raise ToolError("WPScan returned no readable result") from None
+    if doc.get("scan_aborted"):
+        raise ToolError(f"WPScan stopped: {doc['scan_aborted'][:200]}")
+    ver = doc.get("version") or {}
+    theme = doc.get("main_theme") or {}
+    rows = [("WordPress", f"{ver.get('number', 'unknown')} ({ver.get('status', '?')})"),
+            ("theme", f"{theme.get('slug', '?')} {((theme.get('version') or {}).get('number') or '')}".strip())]
+    plugins = [(slug, (p.get("version") or {}).get("number") or "?", "outdated" if p.get("outdated") else "", len(p.get("vulnerabilities") or []))
+               for slug, p in (doc.get("plugins") or {}).items()]
+    found = [(f.get("type", ""), f.get("to_s", "")[:100]) for f in doc.get("interesting_findings") or []]
+    vulns = [(v.get("title", "")[:90],) for v in (ver.get("vulnerabilities") or [])]
+    out = table(rows)
+    if plugins:
+        out += f"\n\n{len(plugins)} plugins\n" + table(plugins, ("plugin", "version", "", "known vulns"))
+    if found:
+        out += "\n\nInteresting findings\n" + table(found, ("kind", "finding"))
+    if vulns:
+        out += "\n\nCore vulnerabilities\n" + table(vulns, ("title",))
+    if not any(p[3] for p in plugins) and not vulns:
+        out += "\n\nVulnerability data needs a free WPScan API token (WPSCAN_API_TOKEN in the environment)."
+    return out
