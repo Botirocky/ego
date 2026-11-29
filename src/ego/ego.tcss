@@ -433,3 +433,15 @@ Toast {
 .setting-buttons Button {
     margin-right: 2;
 }
+
+SaveAs {
+    align: center middle;
+}
+
+#save-as {
+    width: 90;
+    height: auto;
+    padding: 1 2;
+    background: $panel;
+    border: round $ego-line;
+}

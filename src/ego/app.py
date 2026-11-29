@@ -36,10 +36,10 @@ from textual.widgets import (
 from textual.widgets.option_list import Option
 
 from . import art
-from .state import OUTPUT, STATE, State, history, output_count, save_output
+from .state import OUTPUT, STATE, State, export, history, output_count, save_output
 from .tool import CATEGORIES, TOOLS, Tool, ToolError, cli, load, run
 
-VERSION = "0.8.0"
+VERSION = "0.9.0"
 NEUTRAL = dict(foreground="#e6e4e1", background="#0e0e0f", surface="#141415", panel="#1b1b1d", warning="#d6a548",
                error="#e0634f", success="#7fb98b", dark=True)
 THEMES = [
@@ -373,9 +373,13 @@ class HistoryScreen(Screen):
 class Search(ModalScreen[str | None]):
     BINDINGS = [Binding("escape", "dismiss(None)", show=False), Binding("down", "down", show=False), Binding("up", "up", show=False)]
 
+    def __init__(self, takes_text: bool = False):
+        super().__init__()
+        self.takes_text = takes_text
+
     def compose(self) -> ComposeResult:
         with Vertical(id="search"):
-            yield Input(placeholder="tool, codename or task", id="s-input")
+            yield Input(placeholder="send the result to… (tools with a text field)" if self.takes_text else "tool, codename or task", id="s-input")
             yield OptionList(id="s-list")
 
     def on_mount(self):
@@ -390,6 +394,8 @@ class Search(ModalScreen[str | None]):
         ol = self.query_one("#s-list", OptionList)
         ol.clear_options()
         for t in TOOLS.values():
+            if self.takes_text and not any(f.kind == "text" for f in t.fields):
+                continue
             hay = f"{t.id} {t.codename} {t.name} {t.summary} {CATEGORY_NAME[t.category]}".lower()
             if all(w in hay for w in words):
                 ol.add_option(Option(Text.from_markup(f"[dim]{t.number:02d}[/] [bold]{t.codename}[/]  {t.name}  [dim]{CATEGORY_NAME[t.category]}[/]"), id=t.id))
@@ -446,19 +452,25 @@ class Browser(ModalScreen[str | None]):
 
 class ToolScreen(Screen):
     BINDINGS = [Binding("escape", "app.pop_screen", "back"), Binding("f5", "run", "run", priority=True),
-                Binding("ctrl+r", "run", show=False, priority=True), Binding("ctrl+y", "copy", "copy", priority=True)]
+                Binding("ctrl+r", "run", show=False, priority=True), Binding("ctrl+y", "copy", "copy", priority=True),
+                Binding("ctrl+t", "send", "send to", priority=True), Binding("ctrl+s", "export", "save as", priority=True)]
 
-    def __init__(self, t: Tool):
+    def __init__(self, t: Tool, prefill: str | None = None):
         super().__init__()
         self.t = t
         self.busy = False
+        self.prefill = prefill
 
     def compose(self) -> ComposeResult:
         t = self.t
-        last = self.app.state.data["inputs"].get(t.id, {})
+        last = dict(self.app.state.data["inputs"].get(t.id, {}))
+        if self.prefill is not None:
+            target = next((f for f in t.fields if f.kind == "text"), None)
+            if target:
+                last[target.name] = self.prefill
         with Horizontal(id="header"):
             yield Static(art.wordmark() + f"  [$ego-muted]› {CATEGORY_NAME[t.category]} › {t.number:02d}[/] [$accent]{t.codename}[/]", id="mark")
-            yield Static("[$ego-muted]esc back · f5 run · ctrl+y copy[/]", id="header-info")
+            yield Static("[$ego-muted]esc back · f5 run · ctrl+y copy · ctrl+t send to · ctrl+s save as[/]", id="header-info")
         with Horizontal(id="work"):
             with VerticalScroll(id="form"):
                 yield Static(f"[$foreground]{t.name}[/]", id="t-name")
@@ -528,6 +540,34 @@ class ToolScreen(Screen):
         else:
             self.app.notify("run the tool first", timeout=1.5)
 
+    def action_send(self):
+        if not getattr(self, "last_out", ""):
+            self.app.notify("run the tool first", timeout=1.5)
+            return
+        out = self.last_out
+        self.app.push_screen(Search(takes_text=True), lambda tid: tid and self.app.push_screen(ToolScreen(TOOLS[tid], prefill=out)))
+
+    def action_export(self):
+        if not getattr(self, "last_out", ""):
+            self.app.notify("run the tool first", timeout=1.5)
+            return
+        default = Path.home() / "ego" / f"{self.t.codename}-{time.strftime('%Y%m%d-%H%M%S')}.txt"
+        self.app.push_screen(SaveAs(str(default)), self.save_as)
+
+    def save_as(self, target: str | None):
+        if not target:
+            return
+        values = None if self.t.id in SENSITIVE else self.values()
+        try:
+            p = export(Path(target), self.t.id, self.t.name, self.last_out, values)
+        except FileExistsError as e:
+            self.app.notify(f"{e}, pick another name", severity="warning", timeout=3)
+            return
+        except OSError as e:
+            self.app.notify(f"could not save: {e}", severity="error", timeout=4)
+            return
+        self.app.notify(f"saved to {short_path(p)}", timeout=3)
+
     @work(thread=True)
     def execute(self, values: dict[str, str]):
         t0 = time.perf_counter()
@@ -548,12 +588,46 @@ class ToolScreen(Screen):
             return
         self.last_out = out
         path = None if self.t.id in SENSITIVE else save_output(self.t.id, out)
+        before = self.app.state.level()[0]
         xp = self.app.state.ran(self.t.id)
+        after = self.app.state.level()[0]
+        if after != before:
+            self.app.notify(f"level up: {after}", title="ego", timeout=4)
         self.query_one("#out", Static).update(Text(out))
         self.query_one("#result", ScrollableContainer).scroll_home(animate=False)
         where = short_path(path) if path else "not saved, contains secrets"
         state.update(f"[$success]●[/] [$ego-muted]done · {secs:.2f} s · +{xp} xp · {where}[/]")
         self.query_one(StatusBar).refresh_state()
+
+
+class SaveAs(ModalScreen[str | None]):
+    BINDINGS = [Binding("escape", "dismiss(None)", show=False)]
+
+    def __init__(self, default: str):
+        super().__init__()
+        self.default = default
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="save-as"):
+            yield Label("save the result as  [dim].txt plain · .md with the input · .json for scripts[/]", classes="field-label")
+            yield Input(self.default, id="sa-path")
+            with Horizontal(classes="setting-buttons"):
+                yield Button("save", id="sa-save", variant="primary")
+                yield Button("cancel", id="sa-cancel")
+
+    def on_mount(self):
+        box = self.query_one("#sa-path", Input)
+        box.focus()
+        box.cursor_position = len(box.value)
+
+    @on(Input.Submitted, "#sa-path")
+    @on(Button.Pressed, "#sa-save")
+    def save(self):
+        self.dismiss(self.query_one("#sa-path", Input).value.strip() or None)
+
+    @on(Button.Pressed, "#sa-cancel")
+    def cancel(self):
+        self.dismiss(None)
 
 
 class Boot(Screen):

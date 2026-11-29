@@ -79,3 +79,21 @@ def history(limit: int = 200) -> list[Path]:
     if not OUTPUT.exists():
         return []
     return sorted(OUTPUT.rglob("*.txt"), key=lambda p: p.stat().st_mtime, reverse=True)[:limit]
+
+
+def export(path: Path, tool_id: str, name: str, out: str, values: dict[str, str] | None) -> Path:
+    path = Path(path).expanduser()
+    if path.exists():
+        raise FileExistsError(f"{path} already exists")
+    suffix = path.suffix.lower()
+    if suffix == ".json":
+        body = json.dumps({"tool": tool_id, "name": name, "time": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                           "input": values, "result": out}, ensure_ascii=False, indent=2)
+    elif suffix == ".md":
+        rows = "".join(f"- **{k}**: `{v[:200]}`\n" for k, v in (values or {}).items() if v and "\n" not in v)
+        body = f"# {name}\n\n{time.strftime('%Y-%m-%d %H:%M')}\n\n{rows}\n```\n{out}\n```"
+    else:
+        body = out
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(body + "\n", encoding="utf-8")
+    return path

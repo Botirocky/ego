@@ -9,7 +9,7 @@ A terminal workshop for looking into your own files, data, domains and network. 
 ```
 
 - On start code rain falls across the screen, an eye develops out of the noise like a photo in a darkroom, and the wordmark drips into place. The eye then keeps watching from the home screen. Any key skips it
-- `ctrl+k` finds any tool by name, codename or task, `1`–`9` jump between categories, arrows move between cards, `f` marks a favorite, `h` opens the history of saved results, `s` opens the settings (boot animation, update notice, theme, results folder, reset progress), `ctrl+y` copies a result, and each tool remembers your last input
+- `ctrl+k` finds any tool by name, codename or task, `1`–`9` jump between categories, arrows move between cards, `f` marks a favorite, `h` opens the history of saved results, `s` opens the settings (boot animation, update notice, theme, results folder, reset progress), `ctrl+y` copies a result, `ctrl+t` sends it into another tool, `ctrl+s` saves it as .txt, .md or .json, and each tool remembers your last input
 - Once a day ego asks GitHub whether a newer release exists and says so; nothing else is sent, and it can be turned off in the settings
 - Every successful run is saved to `~/ego/output/<tool>/`, so nothing you found gets lost. Tools that handle secrets (passwords, tokens, TOTP, HMAC, JWT) never write their input or output to disk
 - Runs earn xp and levels, from intern to mirror; tools you have never tried give more

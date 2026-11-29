@@ -284,3 +284,53 @@ def test_every_tool_screen_opens(tmp_path, monkeypatch):
             assert ego.state.data["intro"] is False
 
     asyncio.run(walk())
+
+
+def test_export_formats(tmp_path):
+    from ego.state import export
+
+    assert export(tmp_path / "a.txt", "base64", "Base64", "aGk=", {"data": "hi"}).read_text() == "aGk=\n"
+    j = json.loads(export(tmp_path / "a.json", "base64", "Base64", "aGk=", {"data": "hi"}).read_text())
+    assert j["result"] == "aGk=" and j["input"] == {"data": "hi"}
+    assert "```\naGk=\n```" in export(tmp_path / "a.md", "base64", "Base64", "aGk=", None).read_text()
+    with pytest.raises(FileExistsError):
+        export(tmp_path / "a.txt", "base64", "Base64", "x", None)
+
+
+def test_send_to_and_save_as(tmp_path, monkeypatch):
+    import asyncio
+
+    from ego import app as A
+
+    monkeypatch.setattr(A, "OUTPUT", tmp_path / "out")
+    monkeypatch.setattr("ego.state.OUTPUT", tmp_path / "out")
+    monkeypatch.setattr(A.Ego, "check_update", lambda self: None)
+    monkeypatch.setattr(A, "State", lambda: State(tmp_path / "state.json"))
+
+    async def flow():
+        ego = A.Ego(intro=False)
+        async with ego.run_test(size=(140, 45)) as pilot:
+            ego.push_screen(A.ToolScreen(TOOLS["base64"], prefill="https://a.example.com"))
+            await pilot.pause()
+            await pilot.press("f5")
+            for _ in range(20):
+                await pilot.pause(0.05)
+                if getattr(ego.screen, "last_out", ""):
+                    break
+            assert ego.screen.last_out == "aHR0cHM6Ly9hLmV4YW1wbGUuY29t"
+            await pilot.press("ctrl+t")
+            await pilot.pause()
+            await pilot.press(*"muzzle", "enter")
+            await pilot.pause()
+            assert ego.screen.t.id == "defang"
+            assert ego.screen.query_one("#f-data").text == "aHR0cHM6Ly9hLmV4YW1wbGUuY29t"
+            ego.pop_screen()
+            await pilot.pause()
+            await pilot.press("ctrl+s")
+            await pilot.pause()
+            ego.screen.query_one("#sa-path").value = str(tmp_path / "r.json")
+            await pilot.press("enter")
+            await pilot.pause()
+            assert json.loads((tmp_path / "r.json").read_text())["result"] == "aHR0cHM6Ly9hLmV4YW1wbGUuY29t"
+
+    asyncio.run(flow())
