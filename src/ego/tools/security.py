@@ -19,6 +19,7 @@ from ..tool import (
     path,
     required,
     table,
+    text,
     tool,
 )
 
@@ -881,3 +882,138 @@ def wordpress_scan(url, allowed):
     if not any(p[3] for p in plugins) and not vulns:
         out += "\n\nVulnerability data needs a free WPScan API token (WPSCAN_API_TOKEN in the environment)."
     return out
+
+
+@tool("docker-audit", "harbor", "Container audit", "security",
+      "Running containers that are privileged, run as root, use the host network, mount the Docker socket or publish ports to everyone",
+      line("host", "Docker host (empty = this machine, or ssh://user@server)", ""))
+def docker_audit(host):
+    h = host.strip()
+    if h and not re.fullmatch(r"(ssh://[\w.@-]+(:\d+)?|tcp://[\w.-]+:\d+|unix:///[\w./-]+)", h):
+        raise ToolError("Host looks like ssh://user@server, tcp://host:2375 or unix:///run/docker.sock")
+    base = ["-H", h] if h else []
+    try:
+        ids = call("docker", [*base, "ps", "-q"], timeout=60).split()
+    except ToolError as e:
+        if "connect" in str(e).lower() or "daemon" in str(e).lower():
+            raise ToolError("Docker is not running here (or your user may not use it): start it, or give an ssh:// host") from None
+        raise
+    if not ids:
+        return "No running containers"
+    doc = json.loads(call("docker", [*base, "inspect", *ids], timeout=120))
+    rows, issues = [], Counter()
+    for c in doc:
+        hc, cfg = c.get("HostConfig", {}), c.get("Config", {})
+        name = c.get("Name", "").lstrip("/")
+        notes = []
+        if hc.get("Privileged"):
+            notes.append("PRIVILEGED")
+        if (cfg.get("User") or "root") in ("", "root", "0", "0:0"):
+            notes.append("root")
+        if hc.get("NetworkMode") == "host":
+            notes.append("host network")
+        if hc.get("PidMode") == "host":
+            notes.append("host PID")
+        caps = [x for x in hc.get("CapAdd") or [] if x in ("SYS_ADMIN", "NET_ADMIN", "SYS_PTRACE", "ALL", "SYS_MODULE", "DAC_READ_SEARCH")]
+        if caps:
+            notes.append("caps " + ",".join(caps))
+        mounts = [m.get("Source", "") for m in c.get("Mounts", [])]
+        if any(m.endswith("docker.sock") for m in mounts):
+            notes.append("DOCKER SOCKET (root on the host)")
+        if any(m in ("/", "/etc", "/root", "/var/run", "/proc", "/sys") for m in mounts):
+            notes.append("mounts a host system folder")
+        public = sorted({f"{b.get('HostPort')}" for p, bs in (hc.get("PortBindings") or {}).items() for b in bs or []
+                         if b.get("HostIp") in ("", "0.0.0.0", "::")})
+        if public:
+            notes.append("ports on all interfaces: " + ",".join(public[:6]))
+        if (hc.get("RestartPolicy") or {}).get("Name") in ("", "no"):
+            notes.append("no restart policy")
+        for n in notes:
+            issues[n.split(":")[0].split(" (")[0]] += 1
+        rows.append((name[:28], cfg.get("Image", "")[:34], ", ".join(notes) or "ok"))
+    rows.sort(key=lambda r: (r[2] == "ok", -sum(w in r[2] for w in ("PRIVILEGED", "SOCKET", "host")), r[0]))
+    summary = ", ".join(f"{n} {k}" for k, n in issues.most_common()) or "nothing risky"
+    return f"{len(rows)} running containers · {summary}\n\n" + table(rows, ("container", "image", "findings"))
+
+
+SSHD_RULES = [
+    ("permitrootlogin", lambda v: v in ("no", "prohibit-password", "without-password"), "prohibit-password", "root can log in with a password"),
+    ("passwordauthentication", lambda v: v == "no", "no", "passwords can be guessed: use keys"),
+    ("kbdinteractiveauthentication", lambda v: v == "no", "no", "keyboard-interactive is another password path"),
+    ("permitemptypasswords", lambda v: v == "no", "no", "accounts without a password could log in"),
+    ("x11forwarding", lambda v: v == "no", "no", "X11 forwarding widens the attack surface"),
+    ("maxauthtries", lambda v: v.isdigit() and int(v) <= 4, "3", "many guesses per connection"),
+    ("pubkeyauthentication", lambda v: v == "yes", "yes", "keys are the safe way in"),
+    ("allowagentforwarding", lambda v: v == "no", "no", "a root user on the server can use your forwarded agent"),
+    ("logingracetime", lambda v: v.rstrip("s").isdigit() and int(v.rstrip("s")) <= 60, "30", "slow logins tie up connections"),
+]
+SSHD_DEFAULTS = {"permitrootlogin": "prohibit-password", "passwordauthentication": "yes", "kbdinteractiveauthentication": "yes",
+                 "permitemptypasswords": "no", "x11forwarding": "no", "maxauthtries": "6", "pubkeyauthentication": "yes",
+                 "allowagentforwarding": "yes", "logingracetime": "120", "port": "22"}
+
+
+@tool("sshd-config", "gatehouse", "SSH server settings", "security", "The SSH server settings of this machine (or a pasted sshd_config) against a hardened baseline",
+      text("data", "sshd_config text (empty = read /etc/ssh/sshd_config)"))
+def sshd_config(data):
+    from pathlib import Path as P
+
+    if data.strip():
+        texts = [data]
+    else:
+        main = P("/etc/ssh/sshd_config")
+        if not main.is_file():
+            raise ToolError("No /etc/ssh/sshd_config here: paste the file's text")
+        texts = [main.read_text(errors="replace")]
+        for inc in sorted(P("/etc/ssh/sshd_config.d").glob("*.conf")) if P("/etc/ssh/sshd_config.d").is_dir() else []:
+            try:
+                texts.insert(0, inc.read_text(errors="replace"))
+            except OSError:
+                continue
+    conf = {}
+    for t in texts:
+        for ln in t.splitlines():
+            ln = ln.split("#", 1)[0].strip()
+            if not ln or ln.lower().startswith("match "):
+                if ln.lower().startswith("match "):
+                    break
+                continue
+            k, _, v = ln.partition(" ")
+            conf.setdefault(k.lower(), v.strip().lower())
+    rows, weak = [], 0
+    for key, ok, want, why in SSHD_RULES:
+        v = conf.get(key, SSHD_DEFAULTS.get(key, ""))
+        good = ok(v)
+        weak += not good
+        rows.append((key, v + ("" if key in conf else " (default)"), "ok" if good else f"WEAK → {want}", "" if good else why))
+    extra = [("port", conf.get("port", "22")), ("allowed users", conf.get("allowusers") or conf.get("allowgroups") or "everyone")]
+    return (f"{len(SSHD_RULES) - weak} of {len(SSHD_RULES)} settings hardened\n\n" + table(rows, ("setting", "value", "", "why"))
+            + "\n\n" + table(extra) + "\n\nFirst file wins in sshd_config.d; test changes with sudo sshd -t before reloading.")
+
+
+@tool("package-cves", "advisory", "Vulnerable packages", "security", "Installed system packages with known vulnerabilities and whether an update fixes them (arch-audit or debsecan)")
+def package_cves():
+    from .. import external
+
+    if external.find("arch-audit"):
+        raw = call("arch-audit", ["-c"], timeout=300, ok_codes=(0, 1))
+        rows = []
+        for m in re.finditer(r"Package (\S+) is affected by ([^\n]+?)\. (\w+) risk!(?: Update to (\S+?) from [\w-]+ repos!| Update to (\S+?)!)?", raw):
+            cves = m.group(2).split(", ")
+            rows.append((m.group(3), m.group(1), m.group(4) or m.group(5) or "no fix yet", f"{len(cves)} · {', '.join(cves[:3])}"))
+    elif external.find("debsecan"):
+        raw = call("debsecan", ["--format", "detail"], timeout=300)
+        rows = []
+        for m in re.finditer(r"^(CVE-\S+|TEMP-\S+) (.*?)\n\s+installed: (\S+) (\S+)\n(?:\s+\(.*\)\n)?\s+fixed in: (\S+)", raw, re.MULTILINE):
+            rows.append(("?", m.group(3), m.group(5), m.group(1)))
+        if not rows:
+            rows = [("?", ln.split()[1], "", ln.split()[0]) for ln in raw.splitlines() if ln.startswith("CVE-") and len(ln.split()) > 1]
+    else:
+        external.need("arch-audit" if external.manager() == "pacman" else "debsecan")
+        return ""
+    if not rows:
+        return "No installed package has a known vulnerability"
+    order = {"Critical": 0, "High": 1, "Medium": 2, "Low": 3}
+    rows.sort(key=lambda r: (order.get(r[0], 4), r[1]))
+    fixable = sum(1 for r in rows if r[2] not in ("no fix yet", ""))
+    return (f"{len(rows)} vulnerable packages, {fixable} fixed by an update\n\n" + table(rows, ("risk", "package", "fixed in", "CVEs"))
+            + ("\n\nUpdate the system to install the fixes." if fixable else ""))

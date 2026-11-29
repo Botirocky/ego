@@ -51,6 +51,9 @@ PROGRAMS = {p.name: p for p in [
     Program("clamscan", "virus scanner (ClamAV)", ("clamscan",), "clamav", "clamav", "clamav", "clamav"),
     Program("ffmpeg", "audio and video processing", ("ffmpeg",), "ffmpeg", "ffmpeg", "ffmpeg-free", "ffmpeg", "Gyan.FFmpeg"),
     Program("wpscan", "WordPress scanner", ("wpscan",), "wpscan", "", "", "wpscan"),
+    Program("docker", "containers", ("docker", "podman"), "docker", "docker.io", "moby-engine", "docker", "Docker.DockerDesktop"),
+    Program("arch-audit", "known vulnerabilities in installed Arch packages", ("arch-audit",), "arch-audit"),
+    Program("debsecan", "known vulnerabilities in installed Debian packages", ("debsecan",), "", "debsecan"),
     Program("tshark", "packet capture analysis", ("tshark",), "wireshark-cli", "tshark", "wireshark-cli", "wireshark", "WiresharkFoundation.Wireshark"),
 ]}
 
