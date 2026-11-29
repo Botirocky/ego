@@ -33,6 +33,18 @@ def test_csv_round_trip():
     assert json.loads(go("csv-json", data=csv_text)) == [{"a": "1", "b": "2"}, {"a": "3", "b": ""}]
 
 
+def test_markdown_table_to_csv():
+    csv_text = 'name,note,size\nAda,a|b,3\nBob,"x, y",'
+    assert go("markdown-csv", data=go("csv-markdown", data=csv_text)) == csv_text
+    table = "| a | b |\n|:--|--:|\n| one \\| two | 2 |\n| 3 |"
+    assert go("markdown-csv", data=table) == "a,b\none | two,2\n3,"
+    assert go("markdown-csv", data="a | b\n--- | ---\n1 | 2") == "a,b\n1,2"
+    with pytest.raises(ToolError):
+        go("markdown-csv", data="just a sentence")
+    with pytest.raises(ToolError):
+        go("markdown-csv", data="| a |\n|---|\n| 1 | 2 |")
+
+
 def test_xml_bomb_is_refused():
     with pytest.raises(ToolError):
         go("xml-format", data='<!DOCTYPE x [<!ENTITY a "aaaa">]><x>&a;</x>')
