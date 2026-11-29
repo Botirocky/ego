@@ -133,3 +133,45 @@ def load() -> dict[str, Tool]:
 
 def run(t: Tool, values: dict[str, str]) -> str:
     return t.fn(**{f.name: values.get(f.name, f.default) for f in t.fields})
+
+
+def find(key: str) -> Tool | None:
+    tools = load()
+    key = key.strip().lower()
+    for t in tools.values():
+        if key in (t.id, t.codename) or (key.isdigit() and int(key) == t.number):
+            return t
+    return None
+
+
+def usage(t: Tool) -> str:
+    rows = [(f.name, f.kind, f.label + (f" ({' | '.join(f.choices)})" if f.choices else ""),
+             f.default or "") for f in t.fields]
+    head = f"{t.number:02d} {t.codename} · {t.name}\n{t.summary}\n\n"
+    return head + (table(rows, ("field", "kind", "meaning", "default")) if rows else "no fields")
+
+
+def cli(args: list[str], stdin=None) -> tuple[int, str]:
+    if not args:
+        return 2, "usage: ego run <tool> [field=value ...]   (tool = codename, id or number)"
+    t = find(args[0])
+    if not t:
+        return 2, f"No such tool: {args[0]} (see ego --list)"
+    rest = args[1:]
+    if "--help" in rest or "-h" in rest:
+        return 0, usage(t)
+    names = {f.name for f in t.fields}
+    values = {}
+    for a in rest:
+        k, eq, v = a.partition("=")
+        if not eq or k not in names:
+            return 2, f"Unknown argument: {a}\n\n{usage(t)}"
+        values[k] = v
+    if stdin is not None and not stdin.isatty():
+        free = [f for f in t.fields if f.kind == "text" and f.name not in values]
+        if free:
+            values[free[0].name] = stdin.read()
+    try:
+        return 0, run(t, values)
+    except ToolError as e:
+        return 1, f"error: {e}"

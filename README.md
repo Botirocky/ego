@@ -31,6 +31,15 @@ From source anywhere: `uv run ego`.
     ego --no-intro  skip the boot animation
     ego --list      list every tool
 
+Run a single tool without the interface, for scripts and pipes. Pick the tool by codename, id or number; text fields read stdin when it is piped:
+
+    ego run mask data=hello              # aGVsbG8=
+    curl -s https://api.github.com | ego run align
+    ego run seal domain=example.com
+    ego run mask --help                  # the fields of a tool
+
+Exit code 0 on success, 1 when the tool reports an error, 2 for a wrong tool or argument. Nothing is saved to `~/ego/output/` in this mode.
+
 ## Tools
 
 ### data

@@ -168,3 +168,27 @@ def test_new_tools_0_3(tmp_path):
     assert "ed25519" in go("ssh-keys", folder=str(tmp_path))
     with pytest.raises(ToolError):
         go("git-repo", folder=str(tmp_path))
+
+
+def test_cli_run(monkeypatch):
+    import io
+    import tomllib
+    from pathlib import Path
+
+    from ego import app
+    from ego.tool import cli
+
+    class Pipe(io.StringIO):
+        def isatty(self):
+            return False
+
+    assert cli(["mask", "data=hi"]) == (0, "aGk=")
+    code, out = cli(["json-format", "indent=2"], Pipe('{"a":1}'))
+    assert code == 0 and json.loads(out) == {"a": 1}
+    code, out = cli(["align", "data={nope"])
+    assert code == 1 and out.startswith("error:")
+    assert cli(["nope"])[0] == 2
+    assert cli(["1", "bogus=1"])[0] == 2
+    assert "field" in cli(["align", "--help"])[1]
+    pyproject = tomllib.loads((Path(__file__).parent.parent / "pyproject.toml").read_text())
+    assert app.VERSION == pyproject["project"]["version"]

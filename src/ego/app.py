@@ -16,9 +16,9 @@ from textual.widgets.option_list import Option
 
 from . import art
 from .state import OUTPUT, State, history, output_count, save_output
-from .tool import CATEGORIES, TOOLS, Tool, ToolError, load, run
+from .tool import CATEGORIES, TOOLS, Tool, ToolError, cli, load, run
 
-VERSION = "0.2.0"
+VERSION = "0.4.0"
 NEUTRAL = dict(foreground="#e6e4e1", background="#0e0e0f", surface="#141415", panel="#1b1b1d", warning="#d6a548",
                error="#e0634f", success="#7fb98b", dark=True)
 THEMES = [
@@ -536,14 +536,22 @@ def main():
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
+    if args and args[0] == "run":
+        code, out = cli(args[1:], sys.stdin)
+        print(out, file=sys.stderr if code else sys.stdout)
+        sys.exit(code)
     if "--help" in args or "-h" in args:
         print(f"ego {VERSION} · a terminal workshop for looking into your own files, data, domains and network\n\n"
-              f"  ego             start\n  ego --no-intro  skip the boot animation\n  ego --list      list every tool\n\n"
+              f"  ego                          start\n  ego --no-intro               skip the boot animation\n  ego --list                   list every tool\n"
+              f"  ego run <tool> [field=value] run one tool without the interface (text fields also read stdin)\n"
+              f"  ego run <tool> --help        show the fields of a tool\n\n"
               f"Outputs are saved to {OUTPUT}")
         return
     if "--list" in args:
-        for t in load().values():
-            print(f"{t.number:02d}  {t.codename:<12} {t.name:<26} {CATEGORY_NAME[t.category]}")
+        tools = load().values()
+        w = max(len(t.name) for t in tools)
+        for t in tools:
+            print(f"{t.number:>3}  {t.codename:<12} {t.name:<{w}}  {CATEGORY_NAME[t.category]}")
         return
     Ego(intro=False if "--no-intro" in args else None).run()
 
