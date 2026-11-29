@@ -236,6 +236,12 @@ def website(url):
       line("domain", "Domain"), network=True)
 def subdomains(domain):
     d = _domain(domain)
+    names = _ct_names(d)
+    rows = sorted(names.items())
+    return f"{len(rows)} names under {d}\n\n" + table(rows, ("name", "latest certificate"))
+
+
+def _ct_names(d: str) -> dict[str, str]:
     code, _, _, data = fetch(f"https://crt.sh/?q=%25.{d}&output=json", max_bytes=20_000_000, timeout=45)
     if code != 200:
         raise ToolError(f"crt.sh answered {code}, try again in a minute")
@@ -249,8 +255,7 @@ def subdomains(domain):
             n = n.strip().lstrip("*.")
             if n.endswith(d):
                 names[n] = max(names.get(n, ""), e.get("not_before", "")[:10])
-    rows = sorted(names.items())
-    return f"{len(rows)} names under {d}\n\n" + table(rows, ("name", "latest certificate"))
+    return names
 
 
 @tool("redirects", "detour", "Redirect chain", "domain", "Every hop a link takes before it lands, with status codes", line("url", "URL"), network=True)
@@ -666,3 +671,147 @@ def dnssec(domain):
     if any(a in (5, 7) for a in algos):
         verdict += " · weak SHA-1 algorithm, roll to 13 (ECDSA P-256)"
     return f"{d}: {verdict}\n\n" + table(rows)
+
+
+KEYBOARD = {c: n for row in ("qwertyuiop", "asdfghjkl", "zxcvbnm") for i, c in enumerate(row) for n in [row[max(0, i - 1):i] + row[i + 1:i + 2]]}
+HOMOGLYPH = {"o": "0", "0": "o", "l": "1", "1": "l", "i": "l", "m": "rn", "rn": "m", "w": "vv", "vv": "w", "e": "3", "a": "4", "s": "5", "g": "q", "cl": "d"}
+TLDS = ("com", "net", "org", "co", "io", "info", "biz", "eu", "hu", "app", "online", "site", "shop", "xyz")
+
+
+def _typos(name: str, tld: str) -> set[str]:
+    out = set()
+    for i in range(len(name)):
+        out.add(name[:i] + name[i + 1:])
+        out.add(name[:i] + name[i] + name[i:])
+        if i < len(name) - 1:
+            out.add(name[:i] + name[i + 1] + name[i] + name[i + 2:])
+        for k in KEYBOARD.get(name[i], ""):
+            out.add(name[:i] + k + name[i + 1:])
+            out.add(name[:i] + k + name[i:])
+        if i:
+            out.add(name[:i] + "-" + name[i:])
+    for a, b in HOMOGLYPH.items():
+        if a in name:
+            out.add(name.replace(a, b, 1))
+    for c in "aeiou":
+        out.add(name + c)
+    out.add(name + "s")
+    domains = {f"{n}.{tld}" for n in out if n and n != name and not n.startswith("-") and not n.endswith("-") and len(n) < 64}
+    domains |= {f"{name}.{t}" for t in TLDS if t != tld}
+    domains |= {f"{name}{w}.{tld}" for w in ("-login", "-secure", "-support", "-account", "online", "app")}
+    return domains
+
+
+@tool("typosquat", "doppelganger", "Look-alike domains", "domain",
+      "Registered domains that differ from yours by a typo, a swapped letter, a look-alike character or another ending, with mail servers flagged",
+      line("domain", "Your domain"), network=True)
+def typosquat(domain):
+    from concurrent.futures import ThreadPoolExecutor
+
+    import dns.exception
+    import dns.resolver
+
+    d = _domain(domain)
+    name, _, tld = d.partition(".")
+    if not tld:
+        raise ToolError("Give a full domain like example.com")
+    cands = sorted(_typos(name, tld))[:600]
+    r = dns.resolver.Resolver()
+    r.lifetime = 4
+
+    def probe(c):
+        try:
+            a = [x.to_text() for x in r.resolve(c, "A")]
+        except dns.resolver.NXDOMAIN:
+            return c, [], False
+        except dns.exception.DNSException:
+            a = []
+        try:
+            mx = bool(r.resolve(c, "MX"))
+        except dns.exception.DNSException:
+            mx = False
+        return c, a, mx
+
+    with ThreadPoolExecutor(32) as pool:
+        hits = [(c, a, mx) for c, a, mx in pool.map(probe, cands) if a or mx]
+    own = set(records(d, "A"))
+    rows = []
+    for c, a, mx in hits:
+        note = "points to your servers" if own and set(a) & own else ""
+        if mx and not note:
+            note = "HAS MAIL SERVERS: can send phishing as you"
+        rows.append((c, ", ".join(a[:2]) or "-", "yes" if mx else "", note))
+    rows.sort(key=lambda r: (not r[3].startswith("HAS"), r[0]))
+    head = f"{len(cands)} variations checked, {len(rows)} registered"
+    return head + ("\n\n" + table(rows, ("domain", "address", "mail", "note")) if rows else "")
+
+
+TAKEOVER = [
+    ("github.io", "There isn't a GitHub Pages site here"), ("herokuapp.com", "No such app"), ("herokudns.com", "No such app"),
+    ("s3.amazonaws.com", "NoSuchBucket"), ("amazonaws.com", "NoSuchBucket"), ("myshopify.com", "Sorry, this shop is currently unavailable"),
+    ("surge.sh", "project not found"), ("bitbucket.io", "Repository not found"), ("ghost.io", "Domain error"),
+    ("pantheonsite.io", "The gods are wise"), ("readthedocs.io", "unknown to Read the Docs"), ("wordpress.com", "Do you want to register"),
+    ("zendesk.com", "Help Center Closed"), ("netlify.app", "Not Found - Request ID"), ("azurewebsites.net", "404 Web Site not found"),
+    ("cloudapp.net", ""), ("trafficmanager.net", ""), ("blob.core.windows.net", "The specified resource does not exist"),
+    ("helpscoutdocs.com", "No settings were found"), ("uservoice.com", "This UserVoice subdomain is currently available"),
+    ("webflow.io", "The page you are looking for doesn't exist"), ("fly.dev", ""), ("cargocollective.com", "404 Not Found"),
+    ("strikinglydns.com", "page not found"), ("tumblr.com", "There's nothing here"), ("smartjobboard.com", "This job board website is either expired"),
+]
+
+
+@tool("takeover", "squatter", "Subdomain takeover", "domain",
+      "Subdomains whose CNAME points to a deleted cloud service (GitHub Pages, Heroku, S3, Azure...) that someone else could claim",
+      line("domain", "Your domain"), text("extra", "More subdomains, one per line (optional)"), network=True)
+def takeover(domain, extra):
+    from concurrent.futures import ThreadPoolExecutor
+
+    import dns.exception
+    import dns.resolver
+
+    d = _domain(domain)
+    ct_error = ""
+    try:
+        names = set(_ct_names(d))
+    except ToolError as e:
+        names, ct_error = set(), str(e)
+    names |= {x.strip().lower() for x in extra.splitlines() if x.strip().lower().endswith(d)}
+    names.discard(d)
+    if not names:
+        raise ToolError(f"No subdomains to check ({ct_error or 'none in Certificate Transparency'}): add them by hand")
+    names = sorted(names)[:300]
+    r = dns.resolver.Resolver()
+    r.lifetime = 4
+
+    def check(n):
+        try:
+            target = r.resolve(n, "CNAME")[0].target.to_text().rstrip(".")
+        except dns.exception.DNSException:
+            return None
+        try:
+            r.resolve(target, "A")
+            dangling = False
+        except dns.resolver.NXDOMAIN:
+            dangling = True
+        except dns.exception.DNSException:
+            dangling = False
+        service = next(((svc, fp) for svc, fp in TAKEOVER if target.endswith(svc)), None)
+        verdict = "DANGLING: the CNAME target does not exist" if dangling else ""
+        if service and not dangling and service[1]:
+            try:
+                _, _, _, body = fetch(f"http://{n}/", max_bytes=200_000, timeout=6)
+                if service[1].lower() in body.decode(errors="ignore").lower():
+                    verdict = f"TAKEOVER LIKELY: {service[0]} says “{service[1]}”"
+            except ToolError:
+                pass
+        return n, target, service[0] if service else "", verdict
+
+    with ThreadPoolExecutor(16) as pool:
+        rows = [x for x in pool.map(check, names) if x]
+    risky = [x for x in rows if x[3]]
+    out = f"{len(names)} subdomains, {len(rows)} with a CNAME, {len(risky)} at risk"
+    if rows:
+        rows.sort(key=lambda x: (not x[3], x[0]))
+        out += "\n\n" + table(rows, ("subdomain", "points to", "service", "verdict"))
+    if risky:
+        out += "\n\nRemove the DNS record or claim the resource again before someone else does."
+    return out

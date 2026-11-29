@@ -1059,3 +1059,85 @@ def license_detect(folder):
     if spdx_found and decl and not any(d in spdx_found or any(s in d for s in spdx_found) for d in decl):
         rows.append(("warning", "the LICENSE file and the declared license disagree"))
     return table(rows)
+
+
+@tool("office", "memo", "Office document inspector", "file",
+      "Macros, remote templates, DDE fields, embedded objects, hidden sheets, tracked changes and author details of Word, Excel and PowerPoint files",
+      path("path", "Document (.docx, .xlsm, .doc...)"))
+def office_inspect(path):
+    p = file(path, 300_000_000)
+    head = p.read_bytes()[:8]
+    if head.startswith(b"\xd0\xcf\x11\xe0"):
+        data = p.read_bytes()
+        macros = any(m in data for m in (b"_VBA_PROJECT", b"V\x00B\x00A\x00", b"Macros"))
+        auto = [k.decode() for k in (b"AutoOpen", b"Document_Open", b"Workbook_Open", b"Auto_Open", b"AutoExec") if k in data]
+        rows = [("format", "legacy Office (OLE, .doc/.xls/.ppt)"), ("macros", "YES" if macros else "no")]
+        if auto:
+            rows.append(("runs on open", ", ".join(auto)))
+        if b"DDEAUTO" in data or b"DDE " in data:
+            rows.append(("DDE", "field that can launch programs"))
+        return table(rows) + ("\n\n! macros in a legacy file: do not enable content unless you trust the sender" if macros else "")
+    if not zipfile.is_zipfile(p):
+        raise ToolError("Not an Office document (expected .docx/.xlsx/.pptx or a legacy .doc/.xls)")
+    with zipfile.ZipFile(p) as z:
+        names = z.namelist()
+
+        def read(n):
+            try:
+                return z.read(n).decode("utf-8", errors="replace")
+            except KeyError:
+                return ""
+
+        core, app = read("docProps/core.xml"), read("docProps/app.xml")
+        kind = "Word" if any(n.startswith("word/") for n in names) else "Excel" if any(n.startswith("xl/") for n in names) else \
+            "PowerPoint" if any(n.startswith("ppt/") for n in names) else "?"
+        rows = [("type", kind)]
+        for tag, label in (("dc:creator", "author"), ("cp:lastModifiedBy", "last saved by"), ("dcterms:created", "created"),
+                           ("dcterms:modified", "modified"), ("dc:title", "title")):
+            m = re.search(rf"<{tag}[^>]*>([^<]*)</{tag}>", core)
+            if m and m.group(1):
+                rows.append((label, m.group(1)[:60]))
+        for tag, label in (("Application", "made with"), ("Company", "company"), ("TotalTime", "editing minutes")):
+            m = re.search(rf"<{tag}>([^<]*)</{tag}>", app)
+            if m and m.group(1):
+                rows.append((label, m.group(1)[:60]))
+        warn = []
+        vba = [n for n in names if n.lower().endswith("vbaproject.bin")]
+        if vba:
+            blob = z.read(vba[0])
+            auto = [k.decode() for k in (b"AutoOpen", b"Document_Open", b"Workbook_Open", b"Auto_Open", b"AutoExec") if k in blob]
+            warn.append("contains VBA macros" + (f" that run on open ({', '.join(auto)})" if auto else ""))
+        external = []
+        for n in names:
+            if n.endswith(".rels"):
+                for m in re.finditer(r'<Relationship [^>]*Target="([^"]+)"[^>]*TargetMode="External"|<Relationship [^>]*TargetMode="External"[^>]*Target="([^"]+)"',
+                                     read(n)):
+                    target = m.group(1) or m.group(2)
+                    typ = re.search(r'Type="[^"]*/([^"/]+)"', m.group(0))
+                    external.append((typ.group(1) if typ else "link", target[:90]))
+        templ = [e for e in external if e[0] in ("attachedTemplate", "oleObject", "frame", "subDocument")]
+        if templ:
+            warn.append("loads a remote template or object when opened (template injection)")
+        embedded = [n for n in names if "/embeddings/" in n or n.endswith((".bin",)) and "vbaProject" not in n and "printerSettings" not in n]
+        if embedded:
+            rows.append(("embedded objects", ", ".join(Path(n).name for n in embedded[:6])))
+        body = read("word/document.xml") + read("xl/workbook.xml")
+        if re.search(r"DDEAUTO|\bDDE\b", body):
+            warn.append("DDE field that can launch programs")
+        hidden = re.findall(r'<sheet [^>]*name="([^"]+)"[^>]*state="(hidden|veryHidden)"', read("xl/workbook.xml"))
+        if hidden:
+            rows.append(("hidden sheets", ", ".join(f"{n} ({s})" for n, s in hidden)))
+            if any(s == "veryHidden" for _, s in hidden):
+                warn.append("very hidden sheet (only visible through code)")
+        ins, dels = len(re.findall(r"<w:ins ", body)), len(re.findall(r"<w:del ", body))
+        if ins or dels:
+            rows.append(("tracked changes", f"{ins} insertions, {dels} deletions still in the file"))
+        comments = [n for n in names if re.search(r"comments\d*\.xml$", n)]
+        if comments:
+            rows.append(("comments", f"{sum(read(n).count('<w:comment ') + read(n).count('<comment ') for n in comments)}"))
+    out = table(rows)
+    if external:
+        out += "\n\nExternal links\n" + table(external[:20], ("kind", "target"))
+    if warn:
+        out += "\n\n" + "\n".join("! " + w for w in warn)
+    return out

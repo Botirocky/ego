@@ -238,3 +238,90 @@ def classic_cipher(data, cipher, key):
     rows = [(f"0x{k:02x}", f"{sc:.2f}", "".join(c if 32 <= ord(c) < 127 or ord(c) > 160 else "·" for c in out.decode("latin-1")[:70]))
             for sc, k, out in scored[:8]]
     return "Best guesses, most readable first\n\n" + table(rows, ("key", "score", "result"))
+
+
+def _printable(b: bytes) -> str | None:
+    for enc in ("utf-8", "utf-16-le"):
+        try:
+            t = b.decode(enc)
+        except UnicodeDecodeError:
+            continue
+        if t and sum(c.isprintable() or c in "\r\n\t" for c in t) / len(t) > 0.9:
+            return t
+    return None
+
+
+def _layers(s: str) -> list[tuple[str, str]]:
+    import gzip
+    import zlib
+    from urllib.parse import unquote as _unq
+
+    found = []
+    for m in re.finditer(r"(?i)-e(?:nc(?:odedcommand)?|c)?\s+([A-Za-z0-9+/=]{16,})", s):
+        try:
+            found.append(("PowerShell -EncodedCommand", base64.b64decode(m.group(1)).decode("utf-16-le")))
+        except (binascii.Error, UnicodeDecodeError, ValueError):
+            pass
+    for m in re.finditer(r"[A-Za-z0-9+/]{40,}={0,2}", s):
+        try:
+            raw = base64.b64decode(m.group(0) + "=" * (-len(m.group(0)) % 4))
+        except (binascii.Error, ValueError):
+            continue
+        if raw[:2] == b"\x1f\x8b":
+            try:
+                raw = gzip.decompress(raw)
+                label = "Base64 + gzip"
+            except (OSError, EOFError, zlib.error):
+                continue
+        else:
+            try:
+                raw, label = zlib.decompress(raw, -15), "Base64 + deflate"
+            except zlib.error:
+                label = "Base64"
+        t = _printable(raw)
+        if t and not any(t == f[1] for f in found):
+            found.append((label, t))
+    for m in re.finditer(r"(?:\\x[0-9a-fA-F]{2}){8,}|(?<![0-9a-fA-F])(?:[0-9a-fA-F]{2}){20,}(?![0-9a-fA-F])", s):
+        raw = bytes.fromhex(m.group(0).replace("\\x", ""))
+        if t := _printable(raw):
+            found.append(("hex", t))
+    for m in re.finditer(r"(?:fromCharCode\(|\[char\]\s*|chr\(|Chr\()\s*([\d\s,+x\[\]char()Chr]+)", s):
+        nums = [int(n, 16) if n.lower().startswith("0x") else int(n) for n in re.findall(r"0x[0-9a-fA-F]+|\d+", m.group(1))]
+        if len(nums) >= 4 and all(0 < n < 0x110000 for n in nums):
+            found.append(("character codes", "".join(map(chr, nums))))
+    if re.search(r"(?:%[0-9a-fA-F]{2}){6,}", s):
+        found.append(("URL encoding", _unq(s)))
+    return found
+
+
+@tool("deobfuscate", "unravel", "Script unraveller", "encoding",
+      "Peels Base64, gzip, hex, char codes and PowerShell -EncodedCommand off a suspicious script, layer by layer, and lists the URLs and IPs inside",
+      text("data", "Script or command line"))
+def deobfuscate(data):
+    s = required(data, "script")
+    seen, out, queue = {s}, [], [(0, s)]
+    while queue and len(out) < 30:
+        depth, cur = queue.pop(0)
+        for label, decoded in _layers(cur):
+            if decoded in seen or depth >= 6:
+                continue
+            seen.add(decoded)
+            out.append((depth + 1, label, decoded))
+            queue.append((depth + 1, decoded))
+    everything = "\n".join(seen)
+    urls = sorted(set(re.findall(r"https?://[^\s'\"<>)]+", everything)))
+    ips = sorted({ip for ip in re.findall(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", everything) if all(int(x) < 256 for x in ip.split("."))})
+    risky = [w for w in ("Invoke-Expression", "IEX", "DownloadString", "DownloadFile", "Invoke-WebRequest", "FromBase64String", "Start-Process",
+                         "WScript.Shell", "eval(", "exec(", "curl ", "wget ", "/dev/tcp/", "bash -i", "nc -e", "certutil", "bitsadmin", "regsvr32",
+                         "mshta", "rundll32") if w.lower() in everything.lower()]
+    if not out and not urls and not risky:
+        return "Nothing encoded found"
+    parts = []
+    for depth, label, decoded in out:
+        parts.append(f"layer {depth} · {label}\n{decoded[:1500]}")
+    if urls or ips:
+        defang = [u.replace("http", "hxxp", 1).replace(".", "[.]") for u in urls]
+        parts.append("Indicators (defanged)\n" + "\n".join(defang + [ip.replace(".", "[.]") for ip in ips]))
+    if risky:
+        parts.append("Risky calls: " + ", ".join(risky))
+    return "\n\n".join(parts)

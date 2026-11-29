@@ -8,7 +8,19 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from itertools import combinations
 
-from ..tool import ToolError, choice, file, line, number, path, required, size, table, text, tool
+from ..tool import (
+    ToolError,
+    choice,
+    file,
+    line,
+    number,
+    path,
+    required,
+    size,
+    table,
+    text,
+    tool,
+)
 from .domain import fetch
 
 COMMON = {21: "ftp", 22: "ssh", 23: "telnet", 25: "smtp", 53: "dns", 80: "http", 110: "pop3", 111: "rpc", 135: "msrpc",
@@ -417,3 +429,100 @@ def pcap_summary(path):
     if http or clear:
         out += "\n\n! readable by anyone on the path: " + ", ".join((["plain HTTP"] if http else []) + clear)
     return out
+
+
+DNSBLS = [("zen.spamhaus.org", "Spamhaus ZEN"), ("bl.spamcop.net", "SpamCop"), ("b.barracudacentral.org", "Barracuda"),
+          ("psbl.surriel.com", "PSBL"), ("dnsbl-1.uceprotect.net", "UCEPROTECT 1"), ("ix.dnsbl.manitu.net", "NiX Spam"),
+          ("dnsbl.dronebl.org", "DroneBL"), ("all.s5h.net", "s5h"), ("bl.mailspike.net", "Mailspike")]
+
+
+@tool("blocklists", "pillory", "IP blocklists", "network",
+      "Whether an IP (your mail server, your home IP) is on spam blocklists (DNSBL), is a Tor exit or in Spamhaus DROP",
+      line("target", "IP address or host name"), network=True)
+def blocklists(target):
+    from concurrent.futures import ThreadPoolExecutor
+
+    import dns.exception
+    import dns.resolver
+
+    t = required(target, "IP or host")
+    try:
+        ip = ipaddress.ip_address(t)
+    except ValueError:
+        try:
+            ip = ipaddress.ip_address(socket.gethostbyname(t))
+        except OSError:
+            raise ToolError(f"Cannot resolve {t}") from None
+    if ip.version != 4:
+        raise ToolError("Blocklists are checked for IPv4 addresses")
+    if not ip.is_global:
+        raise ToolError(f"{ip} is a private address: blocklists only list public ones")
+    rev = ".".join(reversed(str(ip).split(".")))
+    r = dns.resolver.Resolver()
+    r.lifetime = 5
+
+    def query(entry):
+        zone, label = entry
+        try:
+            ans = [a.to_text() for a in r.resolve(f"{rev}.{zone}", "A")]
+        except (dns.resolver.NXDOMAIN, dns.resolver.NoAnswer):
+            return label, "clean"
+        except dns.exception.DNSException:
+            return label, "no answer"
+        if any(a.startswith("127.255.255.") for a in ans) or "127.0.0.1" in ans:
+            return label, "refused (lists block public DNS resolvers)"
+        return label, "LISTED " + ", ".join(ans)
+
+    with ThreadPoolExecutor(len(DNSBLS)) as pool:
+        rows = list(pool.map(query, DNSBLS))
+    status, _, _, body = fetch("https://check.torproject.org/torbulkexitlist", max_bytes=5_000_000, timeout=15)
+    tor = str(ip) in body.decode(errors="ignore").split() if status == 200 else None
+    rows.append(("Tor exit node", "unknown" if tor is None else "YES" if tor else "no"))
+    status, _, _, body = fetch("https://www.spamhaus.org/drop/drop_v4.json", max_bytes=5_000_000, timeout=15)
+    drop = None
+    if status == 200:
+        drop = False
+        for ln in body.decode(errors="ignore").splitlines():
+            try:
+                cidr = json.loads(ln).get("cidr")
+            except json.JSONDecodeError:
+                continue
+            if cidr and ip in ipaddress.ip_network(cidr, strict=False):
+                drop = cidr
+                break
+    rows.append(("Spamhaus DROP", "unknown" if drop is None else f"LISTED in {drop}" if drop else "no"))
+    listed = [r for r in rows if r[1].startswith(("LISTED", "YES"))]
+    return f"{ip}: " + (f"on {len(listed)} list{'s' if len(listed) > 1 else ''}" if listed else "clean") + "\n\n" + table(rows, ("list", "result"))
+
+
+@tool("ipv6", "hexad", "IPv6 inspector", "network", "Full and short form, type and scope, reverse DNS name, and the MAC or IPv4 address hidden inside",
+      line("address", "IPv6 address"))
+def ipv6_inspect(address):
+    v = required(address, "address").strip().strip("[]").split("/")[0].split("%")[0]
+    try:
+        ip = ipaddress.IPv6Address(v)
+    except ValueError:
+        raise ToolError("Not an IPv6 address (like 2001:db8::1)") from None
+    kind = ("loopback" if ip.is_loopback else "link-local (this network segment only)" if ip.is_link_local else
+            "unique local (private, like 192.168.x.x)" if ip in ipaddress.ip_network("fc00::/7") else "multicast" if ip.is_multicast else
+            "documentation example" if ip in ipaddress.ip_network("2001:db8::/32") else "6to4 (old IPv4 transition)" if ip.sixtofour else
+            "Teredo tunnel" if ip.teredo else "global unicast (public)" if ip.is_global else "special")
+    rows = [("full", ip.exploded), ("short", ip.compressed), ("type", kind), ("reverse DNS", ip.reverse_pointer)]
+    if ip.is_multicast:
+        scopes = {1: "interface", 2: "link", 4: "admin", 5: "site", 8: "organisation", 14: "global"}
+        rows.append(("multicast scope", scopes.get(ip.packed[1] & 0x0F, "?")))
+    if ip.ipv4_mapped:
+        rows.append(("IPv4 inside", f"{ip.ipv4_mapped} (IPv4-mapped)"))
+    if ip.sixtofour:
+        rows.append(("IPv4 inside", f"{ip.sixtofour} (6to4)"))
+    if ip.teredo:
+        rows.append(("Teredo", f"server {ip.teredo[0]}, client {ip.teredo[1]}"))
+    iid = ip.packed[8:]
+    if iid[3:5] == b"\xff\xfe":
+        mac = bytes([iid[0] ^ 0x02]) + iid[1:3] + iid[5:8]
+        rows.append(("MAC inside (EUI-64)", ":".join(f"{b:02x}" for b in mac)))
+        rows.append(("privacy", "the address reveals this device's hardware address: turn on IPv6 privacy extensions"))
+    elif not ip.is_multicast and not ip.is_loopback:
+        rows.append(("interface ID", "random or manual (no MAC inside)"))
+    rows.append(("network /64", str(ipaddress.IPv6Network(f"{ip}/64", strict=False))))
+    return table(rows)

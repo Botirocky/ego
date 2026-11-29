@@ -225,3 +225,49 @@ def check_digit(value):
                   if v.startswith(p)), "unknown") if len(v) in (13, 15, 16, 19) else ("IMEI" if len(v) == 15 else "unknown")
     return table([("type", "Luhn number"), ("length", len(v)), ("looks like", brand), ("check digit", f"{v[-1]} (expected {expected})"),
                   ("result", "VALID" if ok else "INVALID checksum")])
+
+
+FIRST = ["Anna", "Bence", "Chloe", "Dávid", "Emma", "Felix", "Gréta", "Hugo", "Ida", "Jonas", "Kata", "Liam", "Mira", "Noah", "Olivia",
+         "Péter", "Réka", "Sofia", "Tamás", "Una", "Viktor", "Zoé", "Aisha", "Kenji", "Lucía", "Mateo", "Priya", "Yusuf"]
+LAST = ["Kovács", "Nagy", "Smith", "Müller", "García", "Rossi", "Novák", "Szabó", "Tanaka", "Kim", "Dubois", "Silva", "Horváth",
+        "Johnson", "Fischer", "Varga", "Kowalski", "Ivanova", "Nguyen", "Brown"]
+CITIES = ["Budapest", "Debrecen", "Szeged", "Vienna", "Berlin", "Lisbon", "Tokyo", "Toronto", "Oslo", "Madrid", "Prague", "Dublin"]
+
+
+@tool("test-data", "extras", "Test data", "generate", "Made-up people and orders as JSON, CSV or SQL for testing; e-mails use example.com, phones are fictional",
+      line("count", "Rows", "10"), choice("format", "Format", "JSON", "CSV", "SQL insert"), line("seed", "Seed (same seed, same data)", ""))
+def test_data(count, format, seed):
+    import csv
+    import io
+    import json
+    import random
+    import unicodedata as ud
+
+    n = number(count, "Rows", 1, 5000)
+    rnd = random.Random(seed or None)
+    rows = []
+    for i in range(1, n + 1):
+        first, last = rnd.choice(FIRST), rnd.choice(LAST)
+        plain = ud.normalize("NFKD", f"{first}.{last}").encode("ascii", "ignore").decode().lower()
+        rows.append({"id": i, "name": f"{first} {last}", "email": f"{plain}{rnd.randint(1, 99)}@example.com",
+                     "phone": f"+1-555-01{rnd.randint(0, 99):02d}", "city": rnd.choice(CITIES),
+                     "signup": f"20{rnd.randint(20, 26)}-{rnd.randint(1, 12):02d}-{rnd.randint(1, 28):02d}",
+                     "orders": rnd.randint(0, 40), "total": round(rnd.uniform(0, 2500), 2), "active": rnd.random() > 0.2})
+    if format == "JSON":
+        return json.dumps(rows, ensure_ascii=False, indent=2)
+    if format == "CSV":
+        buf = io.StringIO()
+        w = csv.DictWriter(buf, fieldnames=list(rows[0]), lineterminator="\n")
+        w.writeheader()
+        w.writerows(rows)
+        return buf.getvalue().rstrip()
+
+    def lit(v):
+        if isinstance(v, bool):
+            return "TRUE" if v else "FALSE"
+        if isinstance(v, int | float):
+            return str(v)
+        return "'" + str(v).replace("'", "''") + "'"
+
+    cols = ", ".join(rows[0])
+    return "\n".join(f"INSERT INTO customers ({cols}) VALUES ({', '.join(lit(v) for v in r.values())});" for r in rows)

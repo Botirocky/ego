@@ -386,7 +386,7 @@ def armory(program, action):
     names = [n for n, w, _ in rows if w == "missing"] if program == "all missing" else [program]
     if not names:
         return "Everything is already installed"
-    ok, log = external.install(names, interactive=False)
+    _, log = external.install(names, interactive=False)
     still = [n for n in names if not external.find(n)]
     result = "Installed: " + ", ".join(n for n in names if n not in still) if len(still) < len(names) else "Nothing was installed"
     if still:
@@ -487,6 +487,10 @@ def usb_devices():
     return out
 
 
+def _unit(name: str) -> str:
+    return re.sub(r"\\x([0-9a-fA-F]{2})", lambda m: chr(int(m.group(1), 16)), name)
+
+
 @tool("failed-services", "casualties", "Failed services", "machine", "systemd services that crashed or failed to start, and this boot's error messages")
 def failed_services():
     import shutil
@@ -501,8 +505,7 @@ def failed_services():
         for ln in r.stdout.splitlines():
             parts = ln.split(None, 4)
             if len(parts) >= 4:
-                unit = re.sub(r"\\x([0-9a-fA-F]{2})", lambda m: chr(int(m.group(1), 16)), parts[0])
-                rows.append(("user" if scope else "system", unit, parts[2], parts[4][:60] if len(parts) > 4 else ""))
+                rows.append(("user" if scope else "system", _unit(parts[0]), parts[2], parts[4][:60] if len(parts) > 4 else ""))
     errs = []
     if shutil.which("journalctl"):
         r = subprocess.run(["journalctl", "-b", "-p", "err", "--no-pager", "-o", "short", "-n", "200", "-q"], capture_output=True, text=True,
@@ -516,4 +519,31 @@ def failed_services():
     out = (f"{len(rows)} failed units\n\n" + table(rows, ("scope", "unit", "state", "description"))) if rows else "No failed services"
     if errs:
         out += "\n\nErrors logged since boot\n" + table(errs, ("from", "times", "message"))
+    return out
+
+
+@tool("boot-time", "dawn", "Boot time", "machine", "How long the last boot took (firmware, loader, kernel, userspace) and the slowest services, with systemd-analyze")
+def boot_time():
+    import shutil
+    import subprocess
+
+    if not shutil.which("systemd-analyze"):
+        raise ToolError("This needs systemd (Linux)")
+    total = subprocess.run(["systemd-analyze", "time"], capture_output=True, text=True, errors="replace", timeout=30, check=False).stdout
+    if "Startup finished" not in total:
+        raise ToolError("Boot has not finished yet, or systemd did not record it")
+    parts = re.findall(r"([\d.]+(?:min|ms|s)(?: [\d.]+(?:ms|s))?) \((\w+)\)", total)
+    rows = [(stage, t) for t, stage in parts]
+    whole = re.search(r"= ([^\n]+)", total)
+    rows.append(("total", whole.group(1).strip() if whole else "?"))
+    blame = subprocess.run(["systemd-analyze", "blame", "--no-pager"], capture_output=True, text=True, errors="replace", timeout=30, check=False).stdout
+    slow = [(t, _unit(u)) for t, _, u in (ln.strip().partition(" ") for ln in blame.splitlines()[:15]) if u]
+    chain = subprocess.run(["systemd-analyze", "critical-chain", "--no-pager"], capture_output=True, text=True, errors="replace", timeout=30,
+                           check=False).stdout
+    crit = [re.sub(r"[└─├│ ]+", " ", ln).strip() for ln in chain.splitlines()[2:12] if "@" in ln or "+" in ln]
+    out = table(rows, ("stage", "time"))
+    if slow:
+        out += "\n\nSlowest services (they may start in parallel)\n" + table(slow, ("time", "unit"))
+    if crit:
+        out += "\n\nCritical chain (what the desktop waited for)\n" + "\n".join(crit)
     return out
