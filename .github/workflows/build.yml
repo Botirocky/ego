@@ -34,6 +34,7 @@ jobs:
           --icon packaging/ego.ico
           --collect-all textual --collect-submodules ego --collect-data ego
           --collect-submodules dns --hidden-import psutil --hidden-import zxingcpp --hidden-import serial.tools.list_ports
+          --collect-data tzdata
           src/ego/__main__.py
       - run: dist/ego.exe --list
       - shell: bash
@@ -43,6 +44,7 @@ jobs:
           dist/ego.exe run decipher path=q.png | grep -q ego-ci
           out=$(dist/ego.exe run dolphin 2>&1 || true)
           echo "$out" | grep -q "No Flipper found"
+          dist/ego.exe run meridian when="2026-01-01 12:00" source=UTC targets=Europe/Budapest | grep -q "13:00"
       - uses: actions/upload-artifact@v4
         with:
           name: ego-windows

@@ -188,3 +188,81 @@ def block_letters(text, style, spaces):
     if spaces != "normal":
         rows = [r.replace(" ", "⠀") for r in rows]
     return "\n".join(rows)
+
+
+INVISIBLE = {
+    0x00AD: "soft hyphen", 0x034F: "combining grapheme joiner", 0x061C: "Arabic letter mark", 0x115F: "Hangul filler", 0x1160: "Hangul filler",
+    0x180E: "Mongolian vowel separator", 0x200B: "zero width space", 0x200C: "zero width non-joiner", 0x200D: "zero width joiner",
+    0x200E: "left-to-right mark", 0x200F: "right-to-left mark", 0x202A: "bidi embedding (LRE)", 0x202B: "bidi embedding (RLE)",
+    0x202C: "bidi pop (PDF)", 0x202D: "bidi override (LRO)", 0x202E: "bidi override (RLO)", 0x2060: "word joiner", 0x2061: "invisible function",
+    0x2062: "invisible times", 0x2063: "invisible separator", 0x2064: "invisible plus", 0x2066: "bidi isolate (LRI)",
+    0x2067: "bidi isolate (RLI)", 0x2068: "bidi isolate (FSI)", 0x2069: "bidi pop isolate (PDI)", 0x3164: "Hangul filler", 0xFEFF: "byte order mark / ZWNBSP",
+    0xFFA0: "halfwidth Hangul filler",
+}
+ODD_SPACES = {0x00A0: "no-break space", 0x2007: "figure space", 0x202F: "narrow no-break space", 0x2000: "en quad", 0x2001: "em quad",
+              0x2002: "en space", 0x2003: "em space", 0x2004: "three-per-em space", 0x2005: "four-per-em space", 0x2006: "six-per-em space",
+              0x2008: "punctuation space", 0x2009: "thin space", 0x200A: "hair space", 0x205F: "math space", 0x3000: "ideographic space"}
+LOOKALIKE = {"а": "a", "е": "e", "о": "o", "р": "p", "с": "c", "у": "y", "х": "x", "і": "i", "ј": "j", "ѕ": "s", "һ": "h", "ԁ": "d",
+             "ԛ": "q", "ԝ": "w", "А": "A", "В": "B", "Е": "E", "К": "K", "М": "M", "Н": "H", "О": "O", "Р": "P", "С": "C", "Т": "T",
+             "Х": "X", "У": "Y", "І": "I", "Ј": "J", "Ѕ": "S", "ο": "o", "α": "a", "ν": "v", "ρ": "p", "Α": "A", "Β": "B", "Ε": "E",
+             "Ζ": "Z", "Η": "H", "Ι": "I", "Κ": "K", "Μ": "M", "Ν": "N", "Ο": "O", "Ρ": "P", "Τ": "T", "Υ": "Y", "Χ": "X"}
+
+
+def _hidden_kind(ch: str) -> str | None:
+    cp = ord(ch)
+    if cp in INVISIBLE:
+        return INVISIBLE[cp]
+    if cp in ODD_SPACES:
+        return ODD_SPACES[cp]
+    if 0xE0000 <= cp <= 0xE007F:
+        return "tag character (hidden ASCII)"
+    if 0xFE00 <= cp <= 0xFE0F or 0xE0100 <= cp <= 0xE01EF:
+        return "variation selector"
+    if unicodedata.category(ch) == "Cc" and ch not in "\n\r\t":
+        return "control character"
+    if 0xE000 <= cp <= 0xF8FF:
+        return "private use"
+    return None
+
+
+@tool("hidden-chars", "ghost", "Hidden characters", "text",
+      "Zero-width, bidi, tag and look-alike characters hiding in text, with a cleaned copy (Trojan Source, ASCII smuggling, homoglyphs)",
+      text("data", "Text"))
+def hidden_chars(data):
+    if not data:
+        raise ToolError("Missing: text")
+    rows, kinds, cleaned, tags = [], Counter(), [], []
+    for ln, line_text in enumerate(data.split("\n"), 1):
+        words = re.findall(r"\w+", line_text)
+        mixed = {w for w in words if any(c in LOOKALIKE for c in w) and re.search(r"[A-Za-z]", w)}
+        for col, ch in enumerate(line_text, 1):
+            kind = _hidden_kind(ch)
+            if kind:
+                kinds[kind] += 1
+                if kind.startswith("tag"):
+                    tags.append(chr(ord(ch) - 0xE0000) if 0xE0020 <= ord(ch) <= 0xE007E else "")
+                if rows and rows[-1][0] == ln and rows[-1][2] == col - 1 and rows[-1][4] == kind:
+                    rows[-1][2], rows[-1][3] = col, rows[-1][3] + 1
+                elif len(rows) < 300:
+                    rows.append([ln, col, col, 1, kind, f"U+{ord(ch):04X}"])
+                cleaned.append(" " if ord(ch) in ODD_SPACES else "")
+                continue
+            cleaned.append(LOOKALIKE.get(ch, ch) if any(ch in w for w in mixed) and ch in LOOKALIKE else ch)
+        for w in mixed:
+            kinds["look-alike letters mixed into a Latin word"] += 1
+            if len(rows) < 300:
+                fakes = ", ".join(f"{c}=U+{ord(c):04X} ({unicodedata.name(c, '?').title()})" for c in dict.fromkeys(w) if c in LOOKALIKE)
+                rows.append([ln, 0, 0, 0, f"looks like “{''.join(LOOKALIKE.get(c, c) for c in w)}”: {fakes}", w])
+        cleaned.append("\n")
+    if not rows:
+        return "Clean: no hidden, invisible or look-alike characters"
+    summary = table(sorted(kinds.items(), key=lambda kv: -kv[1]), ("found", "count"))
+    shown = [(f"{ln}" if not a else f"{ln}:{a}" + (f"–{b}" if b > a else ""), what + (f" ×{n}" if n > 1 else ""), kind)
+             for ln, a, b, n, kind, what in rows]
+    out = f"{sum(kinds.values())} suspicious characters\n\n{summary}\n\n{table(shown, ('where', 'what', 'kind'))}"
+    if any(k.startswith("bidi") for k in kinds):
+        out += "\n\nBidi controls can make code look different from what runs (Trojan Source, CVE-2021-42574)."
+    hidden = "".join(tags).strip()
+    if hidden:
+        out += f"\n\nHidden message in tag characters:\n{hidden}"
+    return out + "\n\nCleaned\n" + "".join(cleaned)[:-1]

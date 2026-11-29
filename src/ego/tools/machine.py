@@ -336,3 +336,27 @@ def ssh_keys(folder):
     if os.name != "nt" and d.stat().st_mode & 0o077:
         warn.append(f"{d}: folder is open to others, run chmod 700")
     return table(rows, ("file", "kind", "algorithm", "passphrase", "mode / comment")) + ("\n\n" + "\n".join(warn) if warn else "\n\nNo problems found")
+
+
+@tool("disks", "terrain", "Disks", "machine", "Every mounted disk: size, used, free and a warning when one is nearly full")
+def disks():
+    import psutil
+
+    rows, warn = [], []
+    seen = set()
+    for part in psutil.disk_partitions(all=False):
+        if part.fstype in ("squashfs", "overlay", "tmpfs", "devtmpfs") or "/snap/" in part.mountpoint or part.device in seen:
+            continue
+        try:
+            u = psutil.disk_usage(part.mountpoint)
+        except (PermissionError, OSError):
+            continue
+        seen.add(part.device)
+        bar = "█" * round(u.percent / 10) + "░" * (10 - round(u.percent / 10))
+        rows.append((part.mountpoint, part.device, part.fstype, size(u.total), size(u.used), size(u.free), f"{bar} {u.percent:.0f}%"))
+        if u.percent >= 90:
+            warn.append(f"{part.mountpoint} is {u.percent:.0f}% full ({size(u.free)} left)")
+    if not rows:
+        raise ToolError("No readable disks found")
+    out = table(rows, ("mount", "device", "type", "size", "used", "free", "use"))
+    return out + ("\n\n" + "\n".join("! " + w for w in warn) if warn else "")

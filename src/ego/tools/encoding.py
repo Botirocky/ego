@@ -154,3 +154,28 @@ def base32(data, mode, variant):
         return raw.decode()
     except UnicodeDecodeError:
         return f"Binary result ({len(raw)} bytes), hex:\n{raw.hex(' ')}"
+
+
+@tool("quoted-printable", "quoted", "Quoted-printable", "encoding", "Quoted-printable and MIME encoded words (=?UTF-8?B?…?=) from e-mails, both ways",
+      text("data", "Text"), choice("mode", "Mode", "decode", "encode"))
+def quoted_printable(data, mode):
+    import quopri
+    from email.header import decode_header, make_header
+
+    s = required(data, "text")
+    if mode == "encode":
+        qp = quopri.encodestring(s.encode()).decode()
+        word = "=?UTF-8?B?" + base64.b64encode(s.encode()).decode() + "?=" if len(s) < 200 else "(too long for one header word)"
+        return f"Quoted-printable\n{qp}\n\nMIME encoded word\n{word}"
+    if "=?" in s and "?=" in s:
+        try:
+            return str(make_header(decode_header(s)))
+        except (UnicodeDecodeError, LookupError, binascii.Error, ValueError) as e:
+            raise ToolError(f"Broken MIME encoded word: {e}") from None
+    raw = quopri.decodestring(s.encode())
+    for enc in ("utf-8", "cp1252", "latin-1"):
+        try:
+            return raw.decode(enc) + ("" if enc == "utf-8" else f"\n\n(decoded as {enc})")
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("latin-1")

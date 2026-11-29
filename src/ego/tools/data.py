@@ -607,3 +607,151 @@ def user_agent(ua):
     if "headless" in low:
         rows.append(("note", "headless browser: automation, not a person"))
     return table(rows)
+
+
+ROMAN = [(1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"), (50, "L"), (40, "XL"), (10, "X"), (9, "IX"),
+         (5, "V"), (4, "IV"), (1, "I")]
+
+
+def _to_roman(n: int) -> tuple[str, list[str]]:
+    out, steps = "", []
+    for v, s in ROMAN:
+        k, n = divmod(n, v)
+        if k:
+            out += s * k
+            steps.append(f"{s * k} = {v * k}")
+    return out, steps
+
+
+@tool("roman", "legion", "Roman numerals", "data", "Numbers to Roman numerals and back, with the breakdown and a check for bad forms",
+      line("value", "Number (1–3999) or Roman numeral"))
+def roman(value):
+    v = required(value, "number or numeral").upper().replace(" ", "")
+    if v.isdigit():
+        n = int(v)
+        if not 1 <= n <= 3999:
+            raise ToolError("Roman numerals run from 1 to 3999")
+        r, steps = _to_roman(n)
+        return table([("number", n), ("roman", r), ("lower case", r.lower()), ("breakdown", " + ".join(steps))])
+    if not re.fullmatch(r"[IVXLCDM]+", v):
+        raise ToolError("Type a whole number or a numeral made of I, V, X, L, C, D, M")
+    vals = {s: n for n, s in ROMAN if len(s) == 1}
+    total = sum(-vals[c] if i + 1 < len(v) and vals[c] < vals[v[i + 1]] else vals[c] for i, c in enumerate(v))
+    if not 1 <= total <= 3999:
+        raise ToolError(f"{v} is not a valid numeral")
+    canon, steps = _to_roman(total)
+    rows = [("roman", v), ("number", total), ("breakdown", " + ".join(steps))]
+    if canon != v:
+        rows.append(("note", f"not the standard form: write {canon}"))
+    return table(rows)
+
+
+def _zone(name: str):
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
+
+    n = name.strip()
+    if n.lower() in ("", "local"):
+        return None, "local"
+    if n.upper() in ("UTC", "Z", "GMT"):
+        return ZoneInfo("UTC"), "UTC"
+    try:
+        return ZoneInfo(n), n
+    except (ZoneInfoNotFoundError, ValueError):
+        pass
+    try:
+        zones = available_timezones()
+    except (OSError, ValueError):
+        zones = set()
+    if not zones:
+        raise ToolError("No time zone data on this system")
+    key = n.lower().replace(" ", "_")
+    hits = sorted(z for z in zones if key in z.lower())
+    exact = [z for z in hits if z.lower().rsplit("/", 1)[-1] == key]
+    if len(exact) == 1 or len(hits) == 1:
+        z = (exact or hits)[0]
+        return ZoneInfo(z), z
+    if hits:
+        raise ToolError(f"“{n}” matches several zones: {', '.join(hits[:8])}")
+    raise ToolError(f"Unknown time zone “{n}”: use names like Europe/Budapest, America/New_York or a city like Tokyo")
+
+
+@tool("timezone", "meridian", "Time zones", "data", "One moment in several time zones, with offsets and daylight saving",
+      line("when", "Date and time, empty for now", ""), line("source", "Its time zone", "local"),
+      line("targets", "Show in (comma separated)", "UTC, Europe/London, America/New_York, Asia/Tokyo"))
+def timezone(when, source, targets):
+    from datetime import datetime
+
+    src, src_name = _zone(source)
+    w = when.strip()
+    if not w:
+        moment = datetime.now(UTC)
+    else:
+        try:
+            moment = datetime.fromisoformat(w.replace("/", "-"))
+        except ValueError:
+            raise ToolError("Use a date and time like 2026-11-29 18:30") from None
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=src) if src else moment.astimezone()
+    rows = []
+    for name in [src_name] + [t for t in targets.split(",") if t.strip()]:
+        z, label = _zone(name)
+        local = moment.astimezone(z) if z else moment.astimezone()
+        off = local.utcoffset()
+        mins = int(off.total_seconds() // 60) if off is not None else 0
+        dst = local.dst()
+        rows.append((label, local.strftime("%Y-%m-%d %H:%M"), local.strftime("%a"),
+                     f"UTC{'+' if mins >= 0 else '-'}{abs(mins) // 60:02d}:{abs(mins) % 60:02d}",
+                     "summer time" if dst and dst.total_seconds() else ""))
+    return table(rows, ("zone", "time", "day", "offset", "dst")) + f"\n\nUnix time {int(moment.timestamp())}"
+
+
+DURATION_UNITS = {"w": 604800, "week": 604800, "weeks": 604800, "d": 86400, "day": 86400, "days": 86400, "h": 3600, "hr": 3600,
+                  "hrs": 3600, "hour": 3600, "hours": 3600, "m": 60, "min": 60, "mins": 60, "minute": 60, "minutes": 60, "s": 1,
+                  "sec": 1, "secs": 1, "second": 1, "seconds": 1, "ms": 0.001}
+
+
+def _duration(s: str) -> float:
+    v = s.strip().lower()
+    if re.fullmatch(r"-?\d+(\.\d+)?", v):
+        return float(v)
+    if m := re.fullmatch(r"(?:(\d+):)?(\d{1,2}):(\d{1,2}(?:\.\d+)?)", v):
+        return int(m.group(1) or 0) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
+    m = re.fullmatch(r"p(?:(\d+(?:\.\d+)?)w)?(?:(\d+(?:\.\d+)?)d)?(?:t(?:(\d+(?:\.\d+)?)h)?(?:(\d+(?:\.\d+)?)m)?(?:(\d+(?:\.\d+)?)s)?)?", v)
+    if m and v not in ("p", "pt"):
+        w, d, h, mi, se = (float(x or 0) for x in m.groups())
+        return w * 604800 + d * 86400 + h * 3600 + mi * 60 + se
+    parts = re.findall(r"(\d+(?:\.\d+)?)\s*([a-z]+)", v)
+    if parts and re.fullmatch(r"(?:\s*\d+(?:\.\d+)?\s*[a-z]+\s*,?)+", v):
+        total = 0.0
+        for num, unit in parts:
+            if unit not in DURATION_UNITS:
+                raise ToolError(f"Unknown unit “{unit}”: use w, d, h, m, s or ms")
+            total += float(num) * DURATION_UNITS[unit]
+        return total
+    raise ToolError("Use seconds, 1h30m, 2 days 4 hours, 01:30:00 or ISO 8601 like PT1H30M")
+
+
+@tool("duration", "tempo", "Duration converter", "data", "1h30m, 5400, 01:30:00 or PT1H30M in every form, and when it ends from now",
+      line("value", "Duration"))
+def duration(value):
+    from datetime import datetime, timedelta
+
+    sec = _duration(required(value, "duration"))
+    if not 0 <= sec <= 100 * 365 * 86400:
+        raise ToolError("Duration must be between 0 and 100 years")
+    whole = int(sec)
+    d, rem = divmod(whole, 86400)
+    h, rem = divmod(rem, 3600)
+    m, s = divmod(rem, 60)
+    frac = sec - whole
+    human = " ".join(f"{n} {u}{'s' if n != 1 else ''}" for n, u in ((d, "day"), (h, "hour"), (m, "minute"), (s, "second")) if n) or "0 seconds"
+    iso = "P" + (f"{d}D" if d else "") + ("T" + (f"{h}H" if h else "") + (f"{m}M" if m else "") + (f"{s + frac:g}S" if s or frac else "")
+                                       if h or m or s or frac else "")
+    end = datetime.now() + timedelta(seconds=sec)
+
+    def num(x: float) -> str:
+        return f"{x:,.0f}" if x == int(x) else f"{x:,.4f}".rstrip("0")
+
+    return table([("seconds", num(sec)), ("milliseconds", num(sec * 1000)), ("minutes", num(sec / 60)), ("hours", num(sec / 3600)),
+                  ("days", num(sec / 86400)), ("clock", f"{d * 24 + h:02d}:{m:02d}:{s:02d}" + (f"{frac:.3f}"[1:] if frac else "")),
+                  ("human", human), ("ISO 8601", iso if iso != "P" else "PT0S"), ("ends at", end.strftime("%Y-%m-%d %H:%M:%S"))])

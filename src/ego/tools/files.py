@@ -888,3 +888,174 @@ def folder_compare(a, b):
     diff_rows = "\n\ndifferent (" + str(len(differ)) + ")\n" + table(differ[:40], ("file", "first", "second")) if differ else ""
     verdict = "\n\nThe folders hold the same files" if not (only_a or only_b or differ) else ""
     return summary + diff_rows + listing(f"only in {ra}", only_a) + listing(f"only in {rb}", only_b) + verdict
+
+
+def _req_line(spec: str) -> tuple[str, str]:
+    m = re.match(r"\s*([A-Za-z0-9_.\-\[\],]+)\s*(.*)", spec)
+    return (m.group(1), m.group(2).split(";")[0].strip() or "any") if m else (spec, "")
+
+
+def _manifests(root: Path) -> list[tuple[str, str, str, str]]:
+    import json
+    import tomllib
+
+    rows = []
+    for name in ("package.json", "composer.json"):
+        p = root / name
+        if p.is_file():
+            try:
+                doc = json.loads(p.read_text(errors="replace"))
+            except json.JSONDecodeError as e:
+                raise ToolError(f"{name} is not valid JSON: {e}") from None
+            for sect in ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies", "require", "require-dev"):
+                for k, v in (doc.get(sect) or {}).items():
+                    rows.append((name, sect, k, str(v)))
+    p = root / "pyproject.toml"
+    if p.is_file():
+        try:
+            doc = tomllib.loads(p.read_text(errors="replace"))
+        except tomllib.TOMLDecodeError as e:
+            raise ToolError(f"pyproject.toml: {e}") from None
+        proj = doc.get("project", {})
+        for spec in proj.get("dependencies", []):
+            rows.append(("pyproject.toml", "dependencies", *_req_line(spec)))
+        for group, specs in {**proj.get("optional-dependencies", {}), **doc.get("dependency-groups", {})}.items():
+            for spec in specs:
+                if isinstance(spec, str):
+                    rows.append(("pyproject.toml", group, *_req_line(spec)))
+        poetry = doc.get("tool", {}).get("poetry", {})
+        for k, v in poetry.get("dependencies", {}).items():
+            rows.append(("pyproject.toml", "poetry", k, v if isinstance(v, str) else v.get("version", "?")))
+    for p in sorted(root.glob("requirements*.txt")):
+        for ln in p.read_text(errors="replace").splitlines():
+            ln = ln.strip()
+            if ln and not ln.startswith(("#", "-")):
+                rows.append((p.name, "requirements", *_req_line(ln)))
+    p = root / "Cargo.toml"
+    if p.is_file():
+        try:
+            doc = tomllib.loads(p.read_text(errors="replace"))
+        except tomllib.TOMLDecodeError as e:
+            raise ToolError(f"Cargo.toml: {e}") from None
+        for sect in ("dependencies", "dev-dependencies", "build-dependencies"):
+            for k, v in (doc.get(sect) or doc.get("workspace", {}).get(sect) or {}).items():
+                rows.append(("Cargo.toml", sect, k, v if isinstance(v, str) else v.get("version", "path/git" if "path" in v or "git" in v else "?")))
+    p = root / "go.mod"
+    if p.is_file():
+        block = False
+        for ln in p.read_text(errors="replace").splitlines():
+            ln = ln.split("//")[0].strip()
+            if ln.startswith("require ("):
+                block = True
+            elif block and ln == ")":
+                block = False
+            elif (block or ln.startswith("require ")) and ln:
+                parts = ln.removeprefix("require ").split()
+                if len(parts) >= 2:
+                    rows.append(("go.mod", "require", parts[0], parts[1]))
+    p = root / "Gemfile"
+    if p.is_file():
+        for m in re.finditer(r"""^\s*gem\s+['"]([^'"]+)['"](?:\s*,\s*['"]([^'"]+)['"])?""", p.read_text(errors="replace"), re.MULTILINE):
+            rows.append(("Gemfile", "gem", m.group(1), m.group(2) or "any"))
+    return rows
+
+
+@tool("dependencies", "manifest", "Project dependencies", "file",
+      "Every dependency a project declares: package.json, pyproject, requirements, Cargo, go.mod, composer, Gemfile",
+      folder("folder", "Project folder", "."))
+def dependencies(folder):
+    root = directory(folder)
+    rows = _manifests(root)
+    if not rows:
+        raise ToolError(f"No package.json, pyproject.toml, requirements.txt, Cargo.toml, go.mod, composer.json or Gemfile in {root}")
+    unpinned = [r for r in rows if r[3] in ("any", "*", "latest", "")]
+    counts = Counter(r[0] for r in rows)
+    head = ", ".join(f"{n} in {f}" for f, n in counts.items())
+    out = f"{len(rows)} dependencies ({head})\n\n" + table(rows, ("file", "section", "name", "version"))
+    if unpinned:
+        out += f"\n\n{len(unpinned)} without a version constraint: " + ", ".join(r[2] for r in unpinned[:20])
+    return out
+
+
+LICENSES = [
+    ("AGPL-3.0", ("GNU AFFERO GENERAL PUBLIC LICENSE", "Version 3"), "copyleft, also over a network", "yes", "yes", "yes"),
+    ("LGPL-3.0", ("GNU LESSER GENERAL PUBLIC LICENSE", "Version 3"), "weak copyleft", "yes (the library)", "yes (the library)", "yes"),
+    ("LGPL-2.1", ("GNU LESSER GENERAL PUBLIC LICENSE", "Version 2.1"), "weak copyleft", "yes (the library)", "yes (the library)", "no"),
+    ("GPL-3.0", ("GNU GENERAL PUBLIC LICENSE", "Version 3"), "strong copyleft", "yes", "yes", "yes"),
+    ("GPL-2.0", ("GNU GENERAL PUBLIC LICENSE", "Version 2"), "strong copyleft", "yes", "yes", "no"),
+    ("MPL-2.0", ("Mozilla Public License", "2.0"), "file-level copyleft", "yes (changed files)", "yes (changed files)", "yes"),
+    ("EUPL-1.2", ("EUROPEAN UNION PUBLIC LICENCE",), "copyleft", "yes", "yes", "no"),
+    ("Apache-2.0", ("Apache License", "Version 2.0"), "permissive", "no", "no", "yes"),
+    ("BSL-1.0", ("Boost Software License",), "permissive", "no", "no", "no"),
+    ("Unlicense", ("This is free and unencumbered software released into the public domain",), "public domain", "no", "no", "no"),
+    ("CC0-1.0", ("CC0 1.0 Universal",), "public domain", "no", "no", "no"),
+    ("WTFPL", ("DO WHAT THE FUCK YOU WANT TO PUBLIC LICENSE",), "public domain-like", "no", "no", "no"),
+    ("0BSD", ("Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee", "THE SOFTWARE IS PROVIDED \"AS IS\" AND THE AUTHOR DISCLAIMS"), "permissive, no attribution", "no", "no", "no"),
+    ("ISC", ("Permission to use, copy, modify, and/or distribute this software for any purpose",), "permissive", "no", "no", "no"),
+    ("MIT", ("Permission is hereby granted, free of charge",), "permissive", "no", "no", "no"),
+    ("BSD-3-Clause", ("Redistribution and use in source and binary forms", "Neither the name"), "permissive", "no", "no", "no"),
+    ("BSD-2-Clause", ("Redistribution and use in source and binary forms",), "permissive", "no", "no", "no"),
+    ("Zlib", ("This software is provided 'as-is', without any express or implied", "altered source versions must be plainly marked"), "permissive", "no", "no", "no"),
+]
+
+
+def _license_of(text_: str) -> tuple | None:
+    flat = " ".join(text_.split())
+    low = flat.lower()
+    for lic in LICENSES:
+        if all(" ".join(k.split()).lower() in low for k in lic[1]):
+            if lic[0] == "0BSD" and "copyright notice and this permission notice appear in all copies" in low:
+                continue
+            return lic
+    return None
+
+
+@tool("license", "charter", "License detector", "file", "Which open source license a project uses, who holds the copyright, and what it asks of you",
+      folder("folder", "Project folder or LICENSE file", "."))
+def license_detect(folder):
+    import json
+    import tomllib
+
+    target = Path(required(folder, "folder")).expanduser()
+    if target.is_file():
+        files, root = [target], target.parent
+    else:
+        root = directory(folder)
+        files = sorted(p for p in root.iterdir() if p.is_file() and re.match(r"(?i)^(licen[cs]e|copying|unlicense)", p.name))
+    declared = []
+    try:
+        if (root / "package.json").is_file():
+            v = json.loads((root / "package.json").read_text(errors="replace")).get("license")
+            if v:
+                declared.append(("package.json", str(v)))
+        for name, path_ in (("pyproject.toml", ("project", "license")), ("Cargo.toml", ("package", "license"))):
+            if (root / name).is_file():
+                v = tomllib.loads((root / name).read_text(errors="replace"))
+                for k in path_:
+                    v = v.get(k, {}) if isinstance(v, dict) else {}
+                if v:
+                    declared.append((name, v if isinstance(v, str) else v.get("text", v.get("file", str(v)))[:60]))
+    except (json.JSONDecodeError, tomllib.TOMLDecodeError):
+        pass
+    if not files and not declared:
+        raise ToolError(f"No LICENSE, COPYING or license field found in {root}: without one, nobody else may legally reuse the code")
+    rows = []
+    for p in files:
+        body = p.read_text(errors="replace")[:200_000]
+        lic = _license_of(body)
+        holders = [" ".join(m.split())[:80] for m in re.findall(r"(?im)^\s*copyright\s+(?:\(c\)|©)?\s*(\d{4}.*)$", body)][:3]
+        if lic:
+            spdx, _, kind, src, same, patent = lic
+            rows += [("file", p.name), ("license", spdx), ("kind", kind), ("share your source", src), ("same license for changes", same),
+                     ("patent grant", patent)]
+        else:
+            rows += [("file", p.name), ("license", "not recognised (custom or modified text)")]
+        if holders:
+            rows.append(("copyright", "; ".join(holders)))
+    for f, v in declared:
+        rows.append((f"declared in {f}", v))
+    spdx_found = {r[1] for r in rows if r[0] == "license"}
+    decl = {v for _, v in declared}
+    if spdx_found and decl and not any(d in spdx_found or any(s in d for s in spdx_found) for d in decl):
+        rows.append(("warning", "the LICENSE file and the declared license disagree"))
+    return table(rows)

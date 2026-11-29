@@ -509,3 +509,55 @@ def test_folder_compare(tmp_path):
     assert "s/f" in out and "extra" in out and "identical  1" in out
     with pytest.raises(ToolError):
         go("folder-compare", a=str(tmp_path / "a"), b=str(tmp_path / "a"))
+
+
+def test_roman():
+    assert "MCMXCIV" in go("roman", value="1994")
+    assert "1994" in go("roman", value="mcmxciv")
+    assert "write IV" in go("roman", value="IIII")
+    for bad in ("0", "4000", "ABC"):
+        with pytest.raises(ToolError):
+            go("roman", value=bad)
+
+
+def test_timezone():
+    out = go("timezone", when="2026-07-01 12:00", source="UTC", targets="Europe/Budapest, tokyo")
+    assert "2026-07-01 14:00" in out and "summer time" in out and "Asia/Tokyo" in out
+    with pytest.raises(ToolError):
+        go("timezone", when="", source="Nowhere/Atlantis", targets="")
+
+
+def test_duration():
+    for v in ("1h30m", "5400", "01:30:00", "PT1H30M", "90 minutes"):
+        assert "PT1H30M" in go("duration", value=v)
+    with pytest.raises(ToolError):
+        go("duration", value="soon")
+
+
+def test_hidden_chars():
+    tags = "".join(chr(0xE0000 + ord(c)) for c in "hi")
+    out = go("hidden-chars", data="a\u200bb p\u0430ypal \u202eevil" + tags)
+    assert "zero width space" in out and "paypal" in out and "Trojan Source" in out and "Hidden message" in out
+    assert go("hidden-chars", data="plain").startswith("Clean")
+
+
+def test_quoted_printable():
+    assert go("quoted-printable", data="=?UTF-8?B?w6FydsOteg==?=", mode="decode") == "árvíz"
+    assert "=C3=A1" in go("quoted-printable", data="á", mode="encode")
+
+
+def test_dependencies_and_license(tmp_path):
+    (tmp_path / "package.json").write_text('{"license": "MIT", "dependencies": {"left-pad": "^1.3.0"}, "devDependencies": {"x": "*"}}')
+    (tmp_path / "requirements.txt").write_text("requests>=2\n# c\nflask\n")
+    (tmp_path / "go.mod").write_text("module m\nrequire (\n  golang.org/x/net v0.1.0\n)\n")
+    out = go("dependencies", folder=str(tmp_path))
+    assert "left-pad" in out and "golang.org/x/net" in out and "without a version constraint: x, flask" in out
+    (tmp_path / "LICENSE").write_text("Apache License\nVersion 2.0, January 2004\nCopyright 2024 Someone")
+    out = go("license", folder=str(tmp_path))
+    assert "Apache-2.0" in out and "disagree" in out
+    with pytest.raises(ToolError):
+        go("dependencies", folder=str(tmp_path / "missing"))
+
+
+def test_disks():
+    assert "mount" in go("disks")
