@@ -755,3 +755,48 @@ def duration(value):
     return table([("seconds", num(sec)), ("milliseconds", num(sec * 1000)), ("minutes", num(sec / 60)), ("hours", num(sec / 3600)),
                   ("days", num(sec / 86400)), ("clock", f"{d * 24 + h:02d}:{m:02d}:{s:02d}" + (f"{frac:.3f}"[1:] if frac else "")),
                   ("human", human), ("ISO 8601", iso if iso != "P" else "PT0S"), ("ends at", end.strftime("%Y-%m-%d %H:%M:%S"))])
+
+
+_ALIGNMENT = re.compile(r":?-+:?")
+
+
+def _table_row(line, number):
+    """The cells of one Markdown table row: split on unescaped |, with \\| read back as |."""
+    s = line.strip()
+    if "|" not in s:
+        raise ToolError(f"Line {number} is not a table row: it has no | between cells")
+    cells, cell, i = [], "", 0
+    while i < len(s):
+        if s[i] == "\\" and s[i + 1:i + 2] == "|":
+            cell += "|"
+            i += 2
+            continue
+        if s[i] == "|":
+            cells.append(cell)
+            cell = ""
+        else:
+            cell += s[i]
+        i += 1
+    cells.append(cell)
+    if s.startswith("|"):
+        cells.pop(0)
+    if s.endswith("|") and not s.endswith("\\|"):
+        cells.pop()
+    return [c.strip() for c in cells]
+
+
+@tool("markdown-csv", "sheet", "Markdown table → CSV", "data", "A table from a README or a note as CSV, | escapes handled",
+      text("data", "Markdown table"))
+def markdown_csv(data):
+    lines = [(n, s) for n, s in enumerate(required(data, "Markdown table").splitlines(), 1) if s.strip()]
+    rows = [(n, _table_row(s, n)) for n, s in lines]
+    if len(rows) > 1 and all(_ALIGNMENT.fullmatch(c) for c in rows[1][1]):
+        del rows[1]
+    width = len(rows[0][1])
+    out = io.StringIO()
+    w = csv.writer(out, lineterminator="\n")
+    for n, cells in rows:
+        if len(cells) > width:
+            raise ToolError(f"Line {n} has {len(cells)} cells but the header has {width}")
+        w.writerow(cells + [""] * (width - len(cells)))
+    return out.getvalue().rstrip("\n")
