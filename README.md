@@ -1,6 +1,6 @@
 # ego
 
-A terminal workshop for looking into your own files, data, domains and network. 127 tools in one searchable place, each with a codename, a form and a saved result.
+A terminal workshop for looking into your own files, data, domains and network. 129 tools in one searchable place, each with a codename, a form and a saved result.
 
 ```
  █▀▀█ ▀▀▀█ ▀▀▀█│ █▀▀▀ █▀▀▀ █▀▀█
@@ -213,12 +213,14 @@ Exit code 0 on success, 1 when the tool reports an error, 2 for a wrong tool or 
 | 123 | `dolphin` | Flipper status | Firmware, hardware, battery and SD card of a Flipper Zero on USB |
 | 124 | `burrow` | Flipper files | Browse the Flipper's SD card: folders and files with sizes |
 | 125 | `stash` | Flipper backup | Copies a Flipper folder to this computer and checks every file with MD5 |
-| 126 | `parcel` | Flipper upload | Sends a file from this computer to the Flipper and verifies it with MD5 |
-| 127 | `scroll` | Flipper file reader | Explains .sub, .ir, .nfc, .rfid and .ibtn files, local or on the Flipper |
+| 126 | `hatchery` | Flipper apps | Installed apps (.fap) by category, with sizes |
+| 127 | `whisper` | Flipper log | Records what the Flipper logs for a few seconds, for chasing app or radio problems |
+| 128 | `parcel` | Flipper upload | Sends a file from this computer to the Flipper and verifies it with MD5 |
+| 129 | `scroll` | Flipper file reader | Explains .sub, .ir, .nfc, .rfid and .ibtn files, local or on the Flipper |
 
 ### Flipper Zero
 
-Plug the Flipper in over USB (unlocked, no app running, qFlipper closed) and the flipper tools find it on their own; the port field is only for when you have more than one. They talk to the Flipper's own command line, so any firmware works (official, Momentum, Unleashed). Backups and uploads are checked file by file with MD5. USB moves about 130 KB/s, so a backup over 500 MB stops with an estimate instead of running for hours: use a card reader for the whole SD card. On Linux the serial port needs your user in the `uucp` (Arch) or `dialout` (Debian, Ubuntu) group. Nothing here transmits radio, infrared or BadUSB: ego reads, backs up and explains your files.
+Plug the Flipper in over USB (unlocked, no app running, qFlipper closed) and the flipper tools find it on their own; the port field is only for when you have more than one. They talk to the Flipper's own command line, so any firmware works (official, Momentum, Unleashed). Backups and uploads are checked file by file with MD5. The default backup mode keeps one mirror folder and only downloads new and changed files. USB moves about 130 KB/s, so a backup over 500 MB stops with an estimate instead of running for hours: use a card reader for the whole SD card. On Linux the serial port needs your user in the `uucp` (Arch) or `dialout` (Debian, Ubuntu) group. Nothing here transmits radio, infrared or BadUSB: ego reads, backs up and explains your files.
 
 ## Scope
 

@@ -29,21 +29,33 @@ class Flipper:
 
         self.port = port.strip() or find_port()
         try:
-            self.io = serial.Serial(self.port, 230400, timeout=0.2)
+            self.io = serial.Serial(self.port, 230400, timeout=0.2, write_timeout=3)
         except serial.SerialException as e:
             busy = "busy" in str(e).lower() or "access" in str(e).lower() or "permission" in str(e).lower()
             hint = " (is qFlipper or another program using it? On Linux you may need to be in the dialout/uucp group)" if busy else ""
             raise ToolError(f"Cannot open {self.port}: {e}{hint}") from None
 
     def __enter__(self):
-        time.sleep(0.05)
-        self.io.write(b"\r")
-        self.until(PROMPT)
-        time.sleep(0.15)
-        while self.io.read(4096):
-            pass
+        try:
+            time.sleep(0.05)
+            self.send(b"\x03\r")
+            self.until(PROMPT)
+            time.sleep(0.15)
+            while self.io.read(4096):
+                pass
+        except BaseException:
+            self.io.close()
+            raise
         self.buf = b""
         return self
+
+    def send(self, data: bytes):
+        try:
+            self.io.write(data)
+        except Exception as e:
+            if type(e).__name__ != "SerialTimeoutException":
+                raise
+            raise ToolError("The Flipper does not take commands: unlock it, leave any running app, or restart it (Left + Back)") from None
 
     def __exit__(self, *exc):
         self.io.close()
@@ -52,7 +64,7 @@ class Flipper:
         deadline = time.monotonic() + self.timeout
         while marker not in self.buf:
             if time.monotonic() > deadline:
-                raise ToolError("The Flipper stopped answering (is it locked or running an app?)")
+                raise ToolError("The Flipper stopped answering: unlock it, leave any running app, or restart it (Left + Back)")
             self.buf += self.io.read(max(1, getattr(self.io, "in_waiting", 4096))) or b""
         out, _, self.buf = self.buf.partition(marker)
         return out
@@ -69,7 +81,7 @@ class Flipper:
     def command(self, line: str) -> str:
         if any(c in line for c in "\r\n"):
             raise ToolError("Invalid characters in the command")
-        self.io.write(line.encode() + b"\r")
+        self.send(line.encode() + b"\r")
         self.until(EOL)
         return self.until(PROMPT).decode(errors="replace").strip()
 
@@ -94,7 +106,7 @@ class Flipper:
         return out
 
     def read(self, path: str, chunk: int = 8192) -> bytes:
-        self.io.write(f'storage read_chunks "{path}" {chunk}\r'.encode())
+        self.send(f'storage read_chunks "{path}" {chunk}\r'.encode())
         self.until(EOL)
         head = self.until(EOL).decode(errors="replace")
         if not head.startswith("Size:"):
@@ -103,7 +115,7 @@ class Flipper:
         size, data = int(head.split(":")[1]), bytearray()
         while len(data) < size:
             self.until(b"Ready?" + EOL)
-            self.io.write(b"y")
+            self.send(b"y")
             data += self.exact(min(chunk, size - len(data)))
         self.until(PROMPT)
         return bytes(data)
@@ -111,14 +123,24 @@ class Flipper:
     def write(self, path: str, data: bytes, chunk: int = 8192):
         for i in range(0, len(data), chunk):
             part = data[i:i + chunk]
-            self.io.write(f'storage write_chunk "{path}" {len(part)}\r'.encode())
+            self.send(f'storage write_chunk "{path}" {len(part)}\r'.encode())
             self.until(EOL)
             answer = self.until(EOL).decode(errors="replace")
             if not answer.startswith("Ready"):
                 self.until(PROMPT)
                 raise ToolError(f"{path}: {answer.strip()}")
-            self.io.write(part)
+            self.send(part)
             self.until(PROMPT)
+
+    def log(self, seconds: float, level: str = "info") -> str:
+        self.send(f"log {level}\r".encode())
+        end, data = time.monotonic() + seconds, b""
+        while time.monotonic() < end:
+            data += self.io.read(max(1, getattr(self.io, "in_waiting", 4096))) or b""
+        self.send(b"\x03")
+        data += self.buf + self.until(PROMPT)
+        self.buf = b""
+        return re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", data.decode(errors="replace"))
 
     def md5(self, path: str) -> str:
         return self.check(self.command(f'storage md5 "{path}"'), path).split()[0].lower()

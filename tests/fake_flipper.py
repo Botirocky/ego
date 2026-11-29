@@ -5,7 +5,10 @@ import re
 class FakeFlipper:
     def __init__(self, files=None):
         self.files = dict(files or {})
-        self.dirs = {"/ext", "/int"} | {f.rsplit("/", 1)[0] for f in self.files}
+        self.dirs = {"/ext", "/int"}
+        for f in self.files:
+            parts = f.split("/")
+            self.dirs |= {"/".join(parts[:i]) for i in range(2, len(parts))}
         self.out = bytearray(b"\r\n>: ")
         self.line = b""
         self.pending_write = None
@@ -38,6 +41,11 @@ class FakeFlipper:
                     self.pending_read = (data_, pos, size)
                     self.out += b"Ready?\r\n"
                 continue
+            if b == 3:
+                if getattr(self, "logging", False):
+                    self.logging = False
+                    self.out += b"\r\n>: "
+                continue
             if b == 13:
                 self.run(self.line.decode())
                 self.line = b""
@@ -53,6 +61,14 @@ class FakeFlipper:
         a = [x or y for x, y in args]
         if not a:
             self.out += b">: "
+        elif a[0] == "uptime":
+            self.say("Uptime: 1h2m3s")
+        elif a[0] == "date":
+            import time
+            self.say(time.strftime("%Y-%m-%d %H:%M:%S 7"))
+        elif a[0] == "log":
+            self.logging = True
+            self.out += b"Current log level: info\r\nPress CTRL+C to stop...\r\n1234 \x1b[32m[I][Loader]\x1b[0m Starting app\r\n"
         elif a[0] == "device_info":
             self.say("hardware_model      : Flipper Zero\r\nhardware_name       : Botirocky\r\nhardware_ver        : 12\r\n"
                      "firmware_version    : mntm-dev\r\nfirmware_origin_fork: Momentum\r\nfirmware_branch     : dev")

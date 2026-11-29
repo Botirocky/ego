@@ -349,17 +349,27 @@ def test_flipper_tools(tmp_path, monkeypatch):
     sub = b"Filetype: Flipper SubGhz RAW File\nVersion: 1\nFrequency: 433920000\nPreset: FuriHalSubGhzPresetOok650Async\n" \
           b"Protocol: RAW\nRAW_Data: 500 -1000 500\nRAW_Data: -2000 1000\n"
     big = bytes(range(256)) * 100
-    dev = FakeFlipper({"/ext/subghz/gate.sub": sub, "/ext/big.bin": big})
+    dev = FakeFlipper({"/ext/subghz/gate.sub": sub, "/ext/big.bin": big, "/ext/apps/Tools/egbolt.fap": b"x" * 2048})
     monkeypatch.setattr(F, "_connect", lambda port: Flipper(stream=dev, timeout=1))
 
     info = go("flipper-info", port="")
     assert "Momentum mntm-dev (dev)" in info and "87 %" in info and "SD card" in info
     listing = go("flipper-files", path="/ext", port="")
     assert "subghz/" in listing and "big.bin" in listing
-    backup = go("flipper-backup", path="/ext", target=str(tmp_path / "bk"), port="")
-    assert "2 files" in backup and "all match" in backup
+    backup = go("flipper-backup", path="/ext", target=str(tmp_path / "bk"), mode="fresh dated copy", port="")
+    assert "3 files" in backup and "all match" in backup
     copied = next((tmp_path / "bk").iterdir())
     assert (copied / "big.bin").read_bytes() == big
+    first = go("flipper-backup", path="/ext", target=str(tmp_path / "m"), mode="new and changed only", port="")
+    assert "3 files" in first and "0 unchanged" in first
+    dev.files["/ext/big.bin"] = big[:-1] + b"!"
+    again = go("flipper-backup", path="/ext", target=str(tmp_path / "m"), mode="new and changed only", port="")
+    assert "1 files" in again and "2 unchanged" in again
+    assert (tmp_path / "m" / "mirror" / "ext" / "big.bin").read_bytes().endswith(b"!")
+    assert "egbolt" in go("flipper-apps", port="") and "Tools (1)" in go("flipper-apps", port="")
+    log = go("flipper-log", seconds="1", level="info", port="")
+    assert "[I][Loader] Starting app" in log and "\x1b" not in log
+    assert "uptime" in info and "clock" in info
     described = go("flipper-file", path="/ext/subghz/gate.sub", port="")
     assert "433.92 MHz" in described and "samples" in described and "5" in described
     up = tmp_path / "remote.ir"
@@ -374,7 +384,7 @@ def test_flipper_tools(tmp_path, monkeypatch):
         go("flipper-files", path="/ext/../etc", port="")
     monkeypatch.setattr(F, "LIMIT", 1000)
     with pytest.raises(ToolError, match="hours"):
-        go("flipper-backup", path="/ext", target=str(tmp_path / "bk2"), port="")
+        go("flipper-backup", path="/ext", target=str(tmp_path / "bk2"), mode="fresh dated copy", port="")
 
 
 def test_pdf_and_image_tools(tmp_path):

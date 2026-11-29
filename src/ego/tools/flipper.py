@@ -33,6 +33,8 @@ def flipper_info(port):
         if not any(k.startswith(("charge", "gauge", "battery")) for k in p):
             p = f.pairs("power info")
         sd = f.command("storage info /ext")
+        up = f.command("uptime")
+        clock = f.command("date")
 
     def g(src, *keys):
         return next((src[k] for k in keys if src.get(k)), "–")
@@ -45,6 +47,13 @@ def flipper_info(port):
             ("battery", f"{g(p, 'charge.level', 'charge_level')} %"),
             ("voltage", f"{g(p, 'battery.voltage', 'gauge.voltage', 'battery_voltage')} mV"), ("temperature", f"{g(p, 'battery.temp', 'battery_temp')} °C"),
             ("battery health", f"{g(p, 'battery.health', 'battery_health')} %"), ("charging", g(p, "charge.state", "charge_state"))]
+    m = re.search(r"(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)", clock)
+    if m:
+        from datetime import datetime
+
+        drift = (datetime(*map(int, m.groups())) - datetime.now()).total_seconds()
+        rows.append(("clock", f"{m.group(0)} ({'in sync' if abs(drift) < 5 else f'{drift:+.0f} s from this computer'})"))
+    rows.append(("uptime", up.removeprefix("Uptime:").strip() or "–"))
     total = re.search(r"(\d+)KiB total", sd)
     free = re.search(r"(\d+)KiB free", sd)
     if total and free:
@@ -86,13 +95,24 @@ def _walk(f: Flipper, root: str, limit: int = 5000):
 
 @tool("flipper-backup", "stash", "Flipper backup", "flipper", "Copies a Flipper folder to this computer and checks every file with MD5",
       line("path", "Flipper folder", "/ext"), folder("target", "Save into", str(OUTPUT.parent / "flipper-backup")),
-      line("port", "Port (empty: find it)"))
-def flipper_backup(path, target, port):
+      choice("mode", "Mode", "new and changed only", "fresh dated copy"), line("port", "Port (empty: find it)"))
+def flipper_backup(path, target, mode, port):
     p = _remote(path, "folder")
-    dest = Path(required(target, "target")).expanduser() / time.strftime("%Y%m%d-%H%M%S")
-    t0, copied, bad, total = time.monotonic(), 0, [], 0
+    root = Path(required(target, "target")).expanduser()
+    mirror = mode == "new and changed only"
+    dest = root / "mirror" / p.strip("/") if mirror else root / time.strftime("%Y%m%d-%H%M%S")
+    t0, copied, bad, total, same = time.monotonic(), 0, [], 0, 0
     with _connect(port) as f:
         files = _walk(f, p)
+        if mirror:
+            todo = []
+            for remote, n in files:
+                local = dest.joinpath(*PurePosixPath(remote).relative_to(p).parts)
+                if local.is_file() and local.stat().st_size == n and local_md5(local.read_bytes()) == f.md5(remote):
+                    same += 1
+                else:
+                    todo.append((remote, n))
+            files = todo
         need = sum(n for _, n in files)
         if need > LIMIT:
             hours = need / 130_000 / 3600
@@ -109,11 +129,42 @@ def flipper_backup(path, target, port):
                 bad.append(remote)
             copied += 1
     secs = time.monotonic() - t0
-    out = (f"{copied} files, {size(total)} copied to {dest} in {secs:.0f} s ({size(total / max(secs, 0.001))}/s)\n"
+    out = (f"{copied} files, {size(total)} copied to {dest} in {secs:.0f} s ({size(total / max(secs, 0.001))}/s)"
+           + (f", {same} unchanged skipped" if mirror else "") + "\n"
            f"MD5 check: {'all match' if not bad else f'{len(bad)} differ'}")
     if bad:
         out += "\n" + "\n".join(f"! {b}" for b in bad[:50])
     return out
+
+
+@tool("flipper-apps", "hatchery", "Flipper apps", "flipper", "Installed apps (.fap) by category, with sizes",
+      line("port", "Port (empty: find it)"))
+def flipper_apps(port):
+    with _connect(port) as f:
+        cats = [(n, [(a, s) for k, a, s in f.listdir(f"/ext/apps/{n}") if k == "file" and a.endswith(".fap")])
+                for k, n, _ in f.listdir("/ext/apps") if k == "dir"]
+    cats = sorted((c for c in cats if c[1]), key=lambda c: c[0].lower())
+    if not cats:
+        return "No apps in /ext/apps"
+    count = sum(len(a) for _, a in cats)
+    out = [f"{count} apps in {len(cats)} categories, {size(sum(s for _, a in cats for _, s in a))}"]
+    for name, apps in cats:
+        out.append(f"\n{name} ({len(apps)})")
+        out += [f"  {a.removesuffix('.fap'):<34} {size(s):>9}" for a, s in sorted(apps, key=lambda x: x[0].lower())]
+    return "\n".join(out)
+
+
+@tool("flipper-log", "whisper", "Flipper log", "flipper", "Records what the Flipper logs for a few seconds, for chasing app or radio problems",
+      line("seconds", "Seconds", "10"), choice("level", "Level", "info", "debug", "warn", "error", "trace"), line("port", "Port (empty: find it)"))
+def flipper_log(seconds, level, port):
+    from ..tool import number
+
+    secs = number(seconds, "Seconds", 1, 120)
+    with _connect(port) as f:
+        f.timeout = secs + 8
+        raw = f.log(secs, level)
+    lines = [x for x in raw.replace("\r", "").split("\n") if x.strip() and not x.startswith(("Current log level", "Use <log", "Press CTRL+C"))]
+    return f"{len(lines)} lines in {secs} s at {level}\n\n" + ("\n".join(lines[-2000:]) if lines else "(nothing was logged)")
 
 
 @tool("flipper-upload", "parcel", "Flipper upload", "flipper", "Sends a file from this computer to the Flipper and verifies it with MD5",
