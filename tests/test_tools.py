@@ -644,3 +644,46 @@ def test_gpg_status_parsing(monkeypatch, tmp_path):
     (tmp_path / "k.pem").write_text("-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----\n")
     with pytest.raises(ToolError, match="private key"):
         media.certificate_file(str(tmp_path / "k.pem"))
+
+
+@pytest.mark.skipif(__import__("os").name == "nt", reason="Linux only")
+def test_kernel_and_suid(tmp_path):
+    assert "readable settings hardened" in go("sysctl")
+    shell = tmp_path / "bash"
+    shell.write_text("x")
+    shell.chmod(0o4755)
+    odd = tmp_path / "helper"
+    odd.write_text("x")
+    odd.chmod(0o2755)
+    out = go("suid", folder=str(tmp_path))
+    assert "ESCAPE HATCH" in out and "helper" in out and "2 SUID/SGID programs, 2 worth a look" in out
+
+
+def test_public_security_lookups(monkeypatch):
+    import hashlib
+
+    from ego.tools import security
+
+    digest = hashlib.sha1(b"hunter2").hexdigest().upper()
+    answers = {
+        "pwnedpasswords": f"0000000000000000000000000000000000A:1\n{digest[5:]}:17043\n",
+        "osv": {"vulns": [{"id": "GHSA-1", "aliases": ["CVE-2018-1"], "database_specific": {"severity": "HIGH"}, "summary": "bad",
+                           "affected": [{"ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "2.20.0"}]},
+                                                    {"type": "GIT", "events": [{"fixed": "abc123"}]}]}]}]},
+        "nvd": {"vulnerabilities": [{"cve": {"vulnStatus": "Analyzed", "published": "2024-03-29T00:00", "descriptions": [{"lang": "en", "value": "xz backdoor"}],
+                                             "metrics": {"cvssMetricV31": [{"cvssData": {"baseScore": 10.0, "baseSeverity": "CRITICAL", "vectorString": "AV:N"}}]},
+                                             "references": []}}]},
+        "first.org": {"data": [{"epss": "0.5", "percentile": "0.99"}]},
+        "cisa": {"vulnerabilities": [{"cveID": "CVE-2024-3094", "dateAdded": "2024-04-01", "knownRansomwareCampaignUse": "Unknown"}]},
+    }
+    monkeypatch.setattr(security, "_get_json", lambda url, **kw: next(v for k, v in answers.items() if k in url))
+    assert "17,043" in go("pwned-password", password="hunter2")
+    out = go("osv", name="requests", version="2.19.0", ecosystem="PyPI")
+    assert "CVE-2018-1" in out and "2.20.0" in out and "abc123" not in out
+    out = go("cve", cve="cve-2024-3094")
+    assert "10.0 CRITICAL" in out and "EXPLOITED IN THE WILD" in out and "50.00%" in out
+    with pytest.raises(ToolError):
+        go("cve", cve="2024-3094")
+    for tid, extra in (("smb-shares", {}), ("snmp", {"community": "public"})):
+        with pytest.raises(ToolError, match="permission"):
+            go(tid, target="10.0.0.1", allowed="no", **extra)

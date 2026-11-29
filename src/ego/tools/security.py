@@ -24,7 +24,7 @@ from ..tool import (
 
 PERMISSION = ("allowed", "I own this target or have written permission to test it", "no", "yes")
 HOST_RX = re.compile(r"^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}[A-Za-z0-9])?)*$")
-SEVERITY_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3, "warn": 4, "info": 5, "unknown": 6}
+SEVERITY_ORDER = {"critical": 0, "high": 1, "medium": 2, "moderate": 2, "low": 3, "warn": 4, "info": 5, "unknown": 6}
 
 BUILTIN_PATHS = """admin administrator login wp-admin wp-login.php wp-content wp-includes phpmyadmin pma dashboard panel cpanel api api/v1 api/v2
 graphql swagger swagger-ui swagger.json openapi.json docs redoc .git .git/HEAD .git/config .env .env.local .env.production .htaccess
@@ -488,3 +488,340 @@ def checksec_file(path):
     rows = [(k.replace("_", " "), v.get("value", ""), mark.get(v.get("status", ""), v.get("status", ""))) for k, v in checks.items()]
     bad = [r[0] for r in rows if r[2] == "MISSING"]
     return table(rows, ("check", "value", "")) + (f"\n\nMissing: {', '.join(bad)}" if bad else "")
+
+
+SYSCTL = [
+    ("kernel.kptr_restrict", ">=1", "hides kernel addresses from users"),
+    ("kernel.dmesg_restrict", "=1", "kernel log only for root"),
+    ("kernel.randomize_va_space", "=2", "full address space randomization"),
+    ("kernel.yama.ptrace_scope", ">=1", "processes cannot debug unrelated processes"),
+    ("kernel.unprivileged_bpf_disabled", ">=1", "no BPF programs for normal users"),
+    ("net.core.bpf_jit_harden", "=2", "hardened BPF JIT"),
+    ("kernel.perf_event_paranoid", ">=2", "limits perf profiling for users"),
+    ("dev.tty.ldisc_autoload", "=0", "no autoloading of TTY line disciplines"),
+    ("vm.unprivileged_userfaultfd", "=0", "userfaultfd only for root"),
+    ("fs.protected_hardlinks", "=1", "hardlink tricks in shared folders blocked"),
+    ("fs.protected_symlinks", "=1", "symlink tricks in shared folders blocked"),
+    ("fs.protected_fifos", ">=1", "FIFO tricks in shared folders blocked"),
+    ("fs.protected_regular", ">=1", "file tricks in shared folders blocked"),
+    ("fs.suid_dumpable", "=0", "no core dumps of setuid programs"),
+    ("net.ipv4.tcp_syncookies", "=1", "SYN flood protection"),
+    ("net.ipv4.conf.all.rp_filter", ">=1", "spoofed source addresses dropped"),
+    ("net.ipv4.conf.all.accept_redirects", "=0", "ICMP redirects ignored"),
+    ("net.ipv6.conf.all.accept_redirects", "=0", "IPv6 ICMP redirects ignored"),
+    ("net.ipv4.conf.all.send_redirects", "=0", "this machine does not send redirects"),
+    ("net.ipv4.conf.all.accept_source_route", "=0", "source routed packets dropped"),
+    ("net.ipv4.icmp_echo_ignore_broadcasts", "=1", "no smurf amplification"),
+    ("net.ipv4.conf.all.log_martians", "=1", "impossible packets are logged"),
+]
+
+
+def _sysctl_ok(value: str, rule: str) -> bool:
+    try:
+        v = int(value.split()[0])
+    except (ValueError, IndexError):
+        return False
+    op, want = rule[:2] if rule.startswith(">=") else rule[:1], int(rule.lstrip(">="))
+    return v >= want if op == ">=" else v == want
+
+
+@tool("sysctl", "bulwark", "Kernel hardening", "security", "Kernel and network settings (sysctl), lockdown and Secure Boot of this Linux machine, with the lines to fix them")
+def kernel_hardening():
+    from pathlib import Path as P
+
+    base = P("/proc/sys")
+    if not base.is_dir():
+        raise ToolError("This check needs Linux (/proc/sys)")
+    rows, fixes, good, checked = [], [], 0, 0
+    for key, rule, what in SYSCTL:
+        f = base / key.replace(".", "/")
+        try:
+            val = f.read_text().strip()
+        except PermissionError:
+            rows.append((key, "?", rule.lstrip("="), "needs root", what))
+            continue
+        except OSError:
+            rows.append((key, "-", rule.lstrip("="), "not in this kernel", what))
+            continue
+        checked += 1
+        ok = _sysctl_ok(val, rule)
+        good += ok
+        if not ok:
+            fixes.append(f"{key} = {rule.lstrip('>=')}")
+        rows.append((key, val, rule.lstrip("="), "ok" if ok else "WEAK", what))
+    lock = P("/sys/kernel/security/lockdown")
+    lockdown = re.search(r"\[(\w+)\]", lock.read_text()).group(1) if lock.is_file() else "unknown"
+    sb = next(P("/sys/firmware/efi/efivars").glob("SecureBoot-*"), None) if P("/sys/firmware/efi/efivars").is_dir() else None
+    secure = "on" if sb and sb.read_bytes()[-1:] == b"\x01" else "off" if sb else "no EFI"
+    head = table([("score", f"{good} of {checked} readable settings hardened"), ("kernel lockdown", lockdown), ("Secure Boot", secure)])
+    out = head + "\n\n" + table(rows, ("setting", "now", "want", "", "why"))
+    if fixes:
+        out += "\n\nTo fix, put these in /etc/sysctl.d/90-hardening.conf and run sudo sysctl --system (test first: some break debuggers or containers):\n"
+        out += "\n".join(fixes)
+    return out
+
+
+NORMAL_SUID = {"sudo", "su", "passwd", "chsh", "chfn", "newgrp", "gpasswd", "mount", "umount", "pkexec", "fusermount", "fusermount3", "ping",
+               "unix_chkpwd", "polkit-agent-helper-1", "dbus-daemon-launch-helper", "ssh-keysign", "Xorg.wrap", "chage", "expiry", "crontab",
+               "at", "sg", "newuidmap", "newgidmap", "mount.cifs", "mount.nfs", "ntfs-3g", "userhelper", "snap-confine", "chrome-sandbox",
+               "firejail", "bwrap", "sudoedit", "wall", "write", "locate", "plocate", "ssh-agent", "utempter", "mount.ecryptfs_private",
+               "Xorg", "suexec", "vmware-user-suid-wrapper", "kismet_cap_linux_wifi", "dumpcap", "doas", "run0", "unix2_chkpwd",
+               "pam_timestamp_check", "staprun", "VBoxHeadless", "VBoxNetAdpCtl", "VBoxNetDHCP", "VBoxNetNAT", "VBoxSDL", "VBoxVolInfo",
+               "VirtualBoxVM", "nvidia-modprobe", "mullvad-exclude", "qemu-bridge-helper", "libgtop_server2", "mail-dotlock", "traceroute", "mtr-packet", "gamemoded", "procmail", "screen", "cardctl", "ksu", "lockdev", "postdrop",
+               "postqueue", "maildrop", "Xvnc", "vncserver", "spice-client-glib-usb-acl-helper", "fping", "arping", "chromium-sandbox"}
+GTFO = {"bash", "sh", "dash", "zsh", "fish", "ksh", "find", "vim", "vi", "nvim", "nano", "less", "more", "python", "python3", "perl", "ruby",
+        "lua", "awk", "gawk", "nmap", "env", "cp", "mv", "tar", "zip", "docker", "node", "php", "tee", "dd", "chmod", "chown", "nice",
+        "taskset", "strace", "gdb", "openssl", "wget", "curl", "rsync", "systemctl", "busybox", "ed", "sed", "socat", "nc", "ncat", "git",
+        "make", "xargs", "timeout", "stdbuf", "ionice", "flock", "install", "base64", "xxd", "cat", "head", "tail", "rlwrap", "expect"}
+
+
+@tool("suid", "elevator", "SUID audit", "security", "Programs that run with root or group rights (SUID/SGID): unusual ones and known escape hatches flagged",
+      folder("folder", "Where to look", "/usr"))
+def suid_audit(folder):
+    import os
+    import stat as st
+
+    root = directory(folder)
+    if os.name == "nt":
+        raise ToolError("SUID bits exist on Linux and macOS, not on Windows")
+    rows, flagged, seen = [], 0, 0
+    for base, dirs, names in os.walk(root, onerror=lambda e: None):
+        dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(base, d)) and os.path.join(base, d) not in ("/proc", "/sys", "/dev", "/run")]
+        for n in names:
+            full = os.path.join(base, n)
+            try:
+                s = os.lstat(full)
+            except OSError:
+                continue
+            seen += 1
+            if not st.S_ISREG(s.st_mode) or not s.st_mode & (st.S_ISUID | st.S_ISGID):
+                continue
+            kind = "+".join(k for k, bit in (("SUID", st.S_ISUID), ("SGID", st.S_ISGID)) if s.st_mode & bit)
+            name = re.sub(r"[\d.]+$", "", n) or n
+            notes = []
+            if name in GTFO or n in GTFO:
+                notes.append("ESCAPE HATCH: gives a root shell (GTFOBins)")
+            elif n not in NORMAL_SUID and name not in NORMAL_SUID:
+                notes.append("unusual")
+            if s.st_mode & st.S_IWOTH:
+                notes.append("WORLD-WRITABLE")
+            if s.st_uid != 0 and s.st_mode & st.S_ISUID:
+                notes.append(f"owned by uid {s.st_uid}")
+            flagged += bool(notes)
+            rows.append((kind, f"{st.filemode(s.st_mode)}", full, ", ".join(notes)))
+            if seen > 2_000_000:
+                break
+    if not rows:
+        return f"No SUID or SGID programs under {root}"
+    rows.sort(key=lambda r: (not r[3], r[2]))
+    return f"{len(rows)} SUID/SGID programs, {flagged} worth a look\n\n" + table(rows, ("bits", "mode", "path", "note"))
+
+
+@tool("smb-shares", "cellar", "Shared folders", "security", "Windows and Samba shares a server offers to anyone without a password, and which ones can be read",
+      line("target", "Server (NAS, PC, Pi)"), choice(*PERMISSION), network=True)
+def smb_shares(target, allowed):
+    _allowed(allowed)
+    host = _host(target)
+    raw = call("smbclient", ["-L", f"//{host}", "-N", "-g", "-t", "10"], timeout=60, ok_codes=(0, 1))
+    if "NT_STATUS_ACCESS_DENIED" in raw or "NT_STATUS_LOGON_FAILURE" in raw:
+        return f"{host} refuses to list shares without a password: good"
+    if "NT_STATUS_" in raw and "|" not in raw:
+        err = re.search(r"NT_STATUS_\w+", raw)
+        raise ToolError(f"{host}: {err.group(0) if err else 'no SMB answer'} (is file sharing on, port 445 open?)")
+    shares = [ln.split("|") for ln in raw.splitlines() if ln.startswith(("Disk|", "IPC|", "Printer|"))]
+    rows, readable = [], []
+    for kind, name, comment, *_ in shares:
+        access = "-"
+        if kind == "Disk" and not name.endswith("$"):
+            probe = call("smbclient", [f"//{host}/{name}", "-N", "-t", "10", "-c", "ls"], timeout=30, ok_codes=(0, 1))
+            access = "READABLE by anyone" if re.search(r"^\s+\.\s+D", probe, re.MULTILINE) or "blocks of size" in probe else "password needed"
+            if access.startswith("READABLE"):
+                readable.append(name)
+        rows.append((name, kind, comment[:50], access))
+    out = f"{len(rows)} shares listed without a password on {host}\n\n" + table(rows, ("share", "type", "comment", "guest access"))
+    if readable:
+        out += f"\n\n! anyone on the network can read: {', '.join(readable)}"
+    return out
+
+
+@tool("snmp", "chatter", "SNMP exposure", "security", "Whether a router, printer or NAS answers SNMP with a community string, and what it tells",
+      line("target", "Device"), line("community", "Community string", "public"), choice(*PERMISSION), network=True)
+def snmp_check(target, community, allowed):
+    _allowed(allowed)
+    host = _host(target)
+    c = required(community, "community")
+    if c.startswith("-"):
+        raise ToolError("A community string cannot start with -")
+    raw = call("snmpwalk", ["-v2c", "-c", c, "-t", "2", "-r", "1", "-On", host, "1.3.6.1.2.1.1"], timeout=30, ok_codes=(0, 1, 2))
+    names = {".1.3.6.1.2.1.1.1.0": "description", ".1.3.6.1.2.1.1.3.0": "uptime", ".1.3.6.1.2.1.1.4.0": "contact",
+             ".1.3.6.1.2.1.1.5.0": "name", ".1.3.6.1.2.1.1.6.0": "location"}
+    rows = []
+    for ln in raw.splitlines():
+        oid, _, val = ln.partition(" = ")
+        if oid in names:
+            rows.append((names[oid], val.split(": ", 1)[-1].strip('"')[:90]))
+    if not rows:
+        return f"{host} does not answer SNMP v2c with the community “{c}”: good, or SNMP is off"
+    return (f"! {host} answers SNMP with “{c}”: anyone who guesses it can read the device's details\n\n" + table(rows)
+            + "\n\nTurn SNMP off if nothing uses it, or switch to SNMPv3 with a password.")
+
+
+DANGEROUS_PERMS = {"READ_SMS", "SEND_SMS", "RECEIVE_SMS", "READ_CONTACTS", "WRITE_CONTACTS", "READ_CALL_LOG", "WRITE_CALL_LOG", "CALL_PHONE",
+                   "RECORD_AUDIO", "CAMERA", "ACCESS_FINE_LOCATION", "ACCESS_BACKGROUND_LOCATION", "READ_PHONE_STATE", "READ_PHONE_NUMBERS",
+                   "BIND_ACCESSIBILITY_SERVICE", "SYSTEM_ALERT_WINDOW", "REQUEST_INSTALL_PACKAGES", "BIND_DEVICE_ADMIN", "READ_EXTERNAL_STORAGE",
+                   "WRITE_EXTERNAL_STORAGE", "MANAGE_EXTERNAL_STORAGE", "BODY_SENSORS", "PROCESS_OUTGOING_CALLS", "QUERY_ALL_PACKAGES",
+                   "BIND_NOTIFICATION_LISTENER_SERVICE", "PACKAGE_USAGE_STATS", "READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO"}
+
+
+@tool("apk", "droid", "Android app inspector", "security",
+      "Package, version, permissions, debuggable and backup flags, packers and obfuscators of an APK; deep mode also finds secrets and URLs",
+      path("path", "APK file"), choice("depth", "Depth", "quick: manifest and packers", "deep: also secrets and URLs (decompiles, slow)"))
+def apk_inspect(path, depth):
+    p = file(path, 500_000_000)
+    badging = call("aapt", ["dump", "badging", str(p)], timeout=120)
+    tree = call("aapt", ["dump", "xmltree", str(p), "AndroidManifest.xml"], timeout=120)
+    pkg = re.search(r"package: name='([^']*)' versionCode='([^']*)' versionName='([^']*)'", badging)
+    sdk = re.search(r"sdkVersion:'(\d+)'", badging)
+    target = re.search(r"targetSdkVersion:'(\d+)'", badging)
+    label = re.search(r"application-label:'([^']*)'", badging)
+    perms = sorted({m.split(".")[-1] for m in re.findall(r"uses-permission: name='([^']+)'", badging)})
+    danger = [x for x in perms if x in DANGEROUS_PERMS]
+    flags = []
+    if "application-debuggable" in badging or re.search(r"debuggable\([^)]*\)=\(type 0x12\)0xffffffff", tree):
+        flags.append("debuggable (anyone with USB can attach a debugger)")
+    if not re.search(r"allowBackup\([^)]*\)=\(type 0x12\)0x0\b", tree):
+        flags.append("backup allowed (adb backup can copy its data)")
+    if re.search(r"usesCleartextTraffic\([^)]*\)=\(type 0x12\)0xffffffff", tree):
+        flags.append("cleartext HTTP allowed")
+    exported = len(re.findall(r"exported\([^)]*\)=\(type 0x12\)0xffffffff", tree))
+    rows = [("app", label.group(1) if label else "?"), ("package", pkg.group(1) if pkg else "?"),
+            ("version", f"{pkg.group(3) or 'not set'} (code {pkg.group(2) or 'not set'})" if pkg else "?"),
+            ("min / target SDK", f"{sdk.group(1) if sdk else 'not set'} / {target.group(1) if target else 'not set'}"),
+            ("permissions", f"{len(perms)}, {len(danger)} sensitive"), ("exported components", exported)]
+    try:
+        doc = json.loads(call("apkid", ["-j", str(p)], timeout=300))
+        found = Counter()
+        for f in doc.get("files", []):
+            for kind, items in (f.get("matches") or {}).items():
+                for it in items:
+                    found[f"{kind}: {it}"] += 1
+        rows.append(("APKiD", ", ".join(found) or "nothing special"))
+    except ToolError as e:
+        rows.append(("APKiD", f"skipped ({str(e).split('.')[0]})"))
+    out = table(rows)
+    if flags:
+        out += "\n\n" + "\n".join("! " + f for f in flags)
+    if danger:
+        out += "\n\nSensitive permissions: " + ", ".join(danger)
+    if depth.startswith("deep"):
+        with tempfile.TemporaryDirectory() as d:
+            res = Path(d) / "leaks.json"
+            call("apkleaks", ["-f", str(p), "-o", str(res), "--json"], timeout=1800)
+            try:
+                leaks = json.loads(res.read_text())
+            except (OSError, json.JSONDecodeError):
+                leaks = {}
+        items = leaks.get("results", []) if isinstance(leaks, dict) else []
+        lrows = [(r.get("name", "?"), m[:90]) for r in items for m in (r.get("matches") or [])[:15]]
+        out += "\n\n" + (f"{len(lrows)} secrets and URLs inside\n\n" + table(lrows, ("kind", "value")) if lrows else "No secrets or URLs found")
+    return out
+
+
+def _get_json(url: str, *, data: bytes | None = None, max_bytes: int = 5_000_000, headers: dict | None = None):
+    import urllib.error
+    import urllib.request
+
+    req = urllib.request.Request(url, data=data, headers={"User-Agent": "ego (+https://github.com/Botirocky/ego)",
+                                                         **({"Content-Type": "application/json"} if data else {}), **(headers or {})})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            body = r.read(max_bytes)
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return None
+        if e.code in (403, 429, 503):
+            raise ToolError(f"{urlsplit(url).hostname} is rate limiting: wait half a minute and try again") from None
+        raise ToolError(f"{urlsplit(url).hostname} answered HTTP {e.code}") from None
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        raise ToolError(f"Unreachable: {urlsplit(url).hostname} ({getattr(e, 'reason', e)})") from None
+    try:
+        return json.loads(body)
+    except json.JSONDecodeError:
+        return body.decode(errors="replace")
+
+
+@tool("cve", "bulletin", "CVE details", "security", "What a CVE is, how severe, whether it is exploited in the wild (CISA KEV) and how likely (EPSS)",
+      line("cve", "CVE ID, e.g. CVE-2024-3094"), network=True)
+def cve_details(cve):
+    cid = required(cve, "CVE ID").upper().strip()
+    if not re.fullmatch(r"CVE-\d{4}-\d{4,7}", cid):
+        raise ToolError("A CVE ID looks like CVE-2024-3094")
+    nvd = _get_json(f"https://services.nvd.nist.gov/rest/json/cves/2.0?cveId={cid}")
+    vulns = (nvd or {}).get("vulnerabilities", []) if isinstance(nvd, dict) else []
+    if not vulns:
+        raise ToolError(f"{cid} is not in the NVD (reserved, rejected or mistyped)")
+    c = vulns[0]["cve"]
+    desc = next((d["value"] for d in c.get("descriptions", []) if d.get("lang") == "en"), "")
+    rows = [("id", cid), ("status", c.get("vulnStatus", "?")), ("published", c.get("published", "")[:10])]
+    metrics = c.get("metrics", {})
+    for key, label in (("cvssMetricV40", "CVSS 4.0"), ("cvssMetricV31", "CVSS 3.1"), ("cvssMetricV30", "CVSS 3.0"), ("cvssMetricV2", "CVSS 2")):
+        if metrics.get(key):
+            m = metrics[key][0]["cvssData"]
+            sev = m.get("baseSeverity") or metrics[key][0].get("baseSeverity", "")
+            rows.append((label, f"{m.get('baseScore')} {sev}  {m.get('vectorString', '')}"))
+            break
+    cwes = sorted({d["value"] for w in c.get("weaknesses", []) for d in w.get("description", []) if d.get("value", "").startswith("CWE")})
+    if cwes:
+        rows.append(("weakness", ", ".join(cwes)))
+    epss = _get_json(f"https://api.first.org/data/v1/epss?cve={cid}")
+    if isinstance(epss, dict) and epss.get("data"):
+        e = epss["data"][0]
+        rows.append(("EPSS", f"{float(e['epss']) * 100:.2f}% chance of exploitation in 30 days (higher than {float(e['percentile']) * 100:.0f}% of CVEs)"))
+    kev = _get_json("https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json", max_bytes=20_000_000)
+    hit = next((k for k in (kev or {}).get("vulnerabilities", []) if k.get("cveID") == cid), None) if isinstance(kev, dict) else None
+    if hit:
+        rows.append(("CISA KEV", f"EXPLOITED IN THE WILD · listed {hit.get('dateAdded')} · ransomware use: {hit.get('knownRansomwareCampaignUse', '?')}"))
+        rows.append(("required action", hit.get("requiredAction", "")[:100]))
+    elif isinstance(kev, dict):
+        rows.append(("CISA KEV", "not listed as exploited"))
+    refs = [r["url"] for r in c.get("references", [])][:6]
+    return table(rows) + f"\n\n{desc}" + ("\n\nReferences\n" + "\n".join(refs) if refs else "")
+
+
+@tool("osv", "oracle", "Package vulnerabilities", "security", "Known vulnerabilities of one package version from OSV.dev (PyPI, npm, crates.io, Go, Maven and more)",
+      line("name", "Package name"), line("version", "Version"),
+      choice("ecosystem", "Ecosystem", "PyPI", "npm", "crates.io", "Go", "Maven", "RubyGems", "Packagist", "NuGet", "Pub", "Hex", "Debian", "Alpine"),
+      network=True)
+def osv_query(name, version, ecosystem):
+    body = json.dumps({"package": {"name": required(name, "package"), "ecosystem": ecosystem}, "version": required(version, "version")}).encode()
+    doc = _get_json("https://api.osv.dev/v1/query", data=body)
+    vulns = (doc or {}).get("vulns", []) if isinstance(doc, dict) else []
+    if not vulns:
+        return f"No known vulnerabilities for {name} {version} ({ecosystem})"
+    rows = []
+    for v in vulns:
+        cves = [a for a in v.get("aliases", []) if a.startswith("CVE-")]
+        fixed = sorted({e["fixed"] for a in v.get("affected", []) for r in a.get("ranges", []) if r.get("type") != "GIT"
+                        for e in r.get("events", []) if "fixed" in e})
+        sev = (v.get("database_specific") or {}).get("severity", "")
+        rows.append((v.get("id"), ", ".join(cves[:2]) or "-", sev or "-", ", ".join(fixed[:3]) or "no fix", (v.get("summary") or v.get("details", ""))[:60]))
+    rows.sort(key=lambda r: _sev(r[2]))
+    return f"{len(rows)} known vulnerabilities in {name} {version}\n\n" + table(rows, ("id", "CVE", "severity", "fixed in", "summary"))
+
+
+@tool("pwned-password", "breach", "Leaked password check", "security",
+      "Whether a password appears in known data breaches (Have I Been Pwned); only 5 characters of its SHA-1 hash leave this computer",
+      line("password", "Password"), network=True)
+def pwned_password(password):
+    import hashlib
+
+    pw = password
+    if not pw:
+        raise ToolError("Missing: password")
+    digest = hashlib.sha1(pw.encode()).hexdigest().upper()
+    body = _get_json(f"https://api.pwnedpasswords.com/range/{digest[:5]}", headers={"Add-Padding": "true"})
+    text_ = body if isinstance(body, str) else ""
+    count = next((int(c) for suffix, _, c in (ln.strip().partition(":") for ln in text_.splitlines()) if suffix == digest[5:]), 0)
+    if count:
+        return f"FOUND in {count:,} breaches. Do not use this password anywhere; change it wherever you used it."
+    return "Not found in any known breach. That alone does not make it strong: check it with the password strength tool too."

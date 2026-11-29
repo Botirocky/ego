@@ -43,6 +43,11 @@ PROGRAMS = {p.name: p for p in [
     Program("openssl", "certificates and keys", ("openssl",), "openssl", "openssl", "openssl", "openssl", "ShiningLight.OpenSSL.Light"),
     Program("gpg", "signature checks", ("gpg",), "gnupg", "gnupg", "gnupg2", "gnupg", "GnuPG.GnuPG"),
     Program("7z", "7z, RAR and other archives", ("7z", "7zz", "7za"), "7zip", "7zip", "7zip", "sevenzip", "7zip.7zip"),
+    Program("smbclient", "Windows and Samba share listing", ("smbclient",), "smbclient", "smbclient", "samba-client", "samba"),
+    Program("snmpwalk", "SNMP queries", ("snmpwalk",), "net-snmp", "snmp", "net-snmp-utils", "net-snmp"),
+    Program("aapt", "Android package manifest reader", ("aapt", "aapt2"), "android-sdk-build-tools", "aapt", "", ""),
+    Program("apkid", "Android packer and obfuscator detection", ("apkid",), "apkid", "", "", ""),
+    Program("apkleaks", "secrets and URLs inside Android apps", ("apkleaks",), "apkleaks", "", "", ""),
     Program("tshark", "packet capture analysis", ("tshark",), "wireshark-cli", "tshark", "wireshark-cli", "wireshark", "WiresharkFoundation.Wireshark"),
 ]}
 

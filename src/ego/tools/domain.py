@@ -622,3 +622,47 @@ def email_check(email):
     if dom in ("gmail.com", "googlemail.com"):
         rows.append(("gmail form", f"{base.replace('.', '').lower()}@gmail.com (dots and +tags do not matter)"))
     return table(rows) + "\n\nThis checks the domain only. Whether the mailbox exists is not probed"
+
+
+DNSSEC_ALGOS = {5: "RSA/SHA-1 (weak)", 7: "RSA/SHA-1-NSEC3 (weak)", 8: "RSA/SHA-256", 10: "RSA/SHA-512", 13: "ECDSA P-256", 14: "ECDSA P-384",
+                15: "Ed25519", 16: "Ed448"}
+
+
+@tool("dnssec", "keystone", "DNSSEC check", "domain", "Whether a domain's DNS answers are signed and validate, with keys, algorithms and the parent's DS record",
+      line("domain", "Domain"), network=True)
+def dnssec(domain):
+    import dns.exception
+    import dns.flags
+    import dns.message
+    import dns.query
+    import dns.rcode
+
+    d = _domain(domain)
+    results = {}
+    for server in ("1.1.1.1", "9.9.9.9"):
+        q = dns.message.make_query(d, "SOA", want_dnssec=True)
+        q.flags |= dns.flags.AD
+        try:
+            r = dns.query.udp(q, server, timeout=5)
+        except (dns.exception.Timeout, OSError):
+            results[server] = "no answer"
+            continue
+        if r.rcode() == dns.rcode.SERVFAIL:
+            results[server] = "SERVFAIL (signatures do not validate: broken DNSSEC)"
+        else:
+            results[server] = "validated" if r.flags & dns.flags.AD else "not validated (unsigned)"
+    keys = records(d, "DNSKEY")
+    ds = records(d, "DS")
+    rows = [(f"resolver {s}", v) for s, v in results.items()]
+    algos = sorted({int(k.split()[2]) for k in keys if len(k.split()) > 3})
+    rows.append(("DNSKEY", f"{len(keys)} keys" + (f": {', '.join(DNSSEC_ALGOS.get(a, str(a)) for a in algos)}" if algos else "")))
+    ksk = sum(1 for k in keys if k.split()[0] == "257")
+    if keys:
+        rows.append(("key roles", f"{ksk} key-signing, {len(keys) - ksk} zone-signing"))
+    rows.append(("DS at parent", f"{len(ds)} record{'s' if len(ds) != 1 else ''}" if ds else "none"))
+    verdict = ("signed and validating" if "validated" in results.values() else
+               "BROKEN: signed but failing validation, resolvers that check DNSSEC cannot reach it" if any("SERVFAIL" in v for v in results.values())
+               else "keys published but the parent has no DS record: not protected yet" if keys and not ds else "not signed")
+    if any(a in (5, 7) for a in algos):
+        verdict += " · weak SHA-1 algorithm, roll to 13 (ECDSA P-256)"
+    return f"{d}: {verdict}\n\n" + table(rows)
