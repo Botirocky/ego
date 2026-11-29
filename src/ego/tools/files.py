@@ -779,3 +779,112 @@ def image_convert(path, format, max, quality):
     target = _free_name(p.with_name(f"{p.stem}-{im.width}x{im.height}{ext}"))
     im.save(target, format=fmt, **({"quality": q, "optimize": True} if fmt in ("JPEG", "WEBP") else {"optimize": True}))
     return f"{im.width}×{im.height} {fmt} → {target}\n{size(p.stat().st_size)} → {size(target.stat().st_size)}, metadata removed"
+
+
+@tool("image-ascii", "etch", "Image to ASCII art", "file", "A picture drawn with characters, for a README, a chat or a terminal banner",
+      path("path", "Image"), line("width", "Width in characters", "80"), choice("background", "Shown on", "dark background", "light background"))
+def image_ascii(path, width, background):
+    from PIL import Image, ImageOps, UnidentifiedImageError
+
+    p = file(path, 200_000_000)
+    w = number(width, "Width", 10, 300)
+    try:
+        im = Image.open(p)
+        im.load()
+    except UnidentifiedImageError:
+        raise ToolError("This file cannot be opened as an image") from None
+    if im.mode.startswith("I"):
+        im = im.convert("I")
+        lo, hi = im.getextrema()
+        im = im.point(lambda v: (v - lo) * (255 / ((hi - lo) or 1))).convert("L")
+    if im.mode in ("RGBA", "LA", "PA") or (im.mode == "P" and "transparency" in im.info):
+        im = im.convert("RGBA")
+        bg = Image.new("RGBA", im.size, (0, 0, 0, 255) if background == "dark background" else (255, 255, 255, 255))
+        im = Image.alpha_composite(bg, im)
+    g = ImageOps.autocontrast(im.convert("L"))
+    h = max(1, round(g.height / g.width * w * 0.5))
+    g = g.resize((w, h), Image.Resampling.LANCZOS)
+    ramp = " .:-=+*#%@" if background == "dark background" else "@%#*+=-:. "
+    px = g.load()
+    return "\n".join("".join(ramp[px[x, y] * (len(ramp) - 1) // 255] for x in range(w)).rstrip() for y in range(h))
+
+
+@tool("sqlite", "vault", "SQLite inspector", "file", "Tables, row counts, columns and settings of a SQLite database, opened read-only",
+      path("path", "Database (.db, .sqlite)"))
+def sqlite_inspect(path):
+    import sqlite3
+
+    p = file(path)
+    with p.open("rb") as f:
+        head = f.read(100)
+    if not head.startswith(b"SQLite format 3\x00"):
+        raise ToolError("Not a SQLite database (or it is encrypted, e.g. with SQLCipher)")
+    try:
+        con = sqlite3.connect(p.resolve().as_uri() + "?mode=ro", uri=True)
+    except sqlite3.Error as e:
+        raise ToolError(f"Cannot open: {e}") from None
+    try:
+        objects = con.execute("SELECT type, name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name").fetchall()
+        rows = []
+        for kind, name in objects:
+            if kind not in ("table", "view"):
+                continue
+            q = '"' + name.replace('"', '""') + '"'
+            try:
+                count = con.execute(f"SELECT count(*) FROM {q}").fetchone()[0]
+            except sqlite3.Error:
+                count = "?"
+            cols = [c[1] for c in con.execute(f"PRAGMA table_info({q})")]
+            rows.append((name, kind, count, ", ".join(cols[:8]) + (f" +{len(cols) - 8}" if len(cols) > 8 else "")))
+        pragma = {k: con.execute(f"PRAGMA {k}").fetchone()[0] for k in ("page_size", "page_count", "journal_mode", "user_version", "encoding")}
+    except sqlite3.DatabaseError as e:
+        raise ToolError(f"Damaged or unreadable database: {e}") from None
+    finally:
+        con.close()
+    kinds = Counter(k for k, _ in objects)
+    info = table([("file size", size(p.stat().st_size)), ("SQLite page size", pragma["page_size"]), ("pages", pragma["page_count"]),
+                  ("journal mode", pragma["journal_mode"]), ("text encoding", pragma["encoding"]), ("user_version", pragma["user_version"]),
+                  ("objects", ", ".join(f"{n} {k}{'s' if n != 1 else ''}" for k, n in sorted(kinds.items())) or "none")])
+    return info + ("\n\n" + table(rows, ("name", "type", "rows", "columns")) if rows else "\n\nNo tables")
+
+
+def _tree(root: Path, limit: int = 100_000) -> dict[str, Path]:
+    out = {}
+    for base, dirs, names in os.walk(root, onerror=lambda e: None):
+        dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(base, d))]
+        for n in names:
+            full = Path(base, n)
+            if full.is_file() and not full.is_symlink():
+                out[full.relative_to(root).as_posix()] = full
+                if len(out) > limit:
+                    raise ToolError(f"More than {limit:,} files in {root}: pick a smaller folder")
+    return out
+
+
+@tool("folder-compare", "parallax", "Compare two folders", "file", "Files only on one side and files that differ, e.g. a backup against the original",
+      folder("a", "First folder"), folder("b", "Second folder"))
+def folder_compare(a, b):
+    ra, rb = directory(a), directory(b)
+    if ra.resolve() == rb.resolve():
+        raise ToolError("Both fields point to the same folder")
+    ta, tb = _tree(ra), _tree(rb)
+    only_a, only_b = sorted(ta.keys() - tb.keys()), sorted(tb.keys() - ta.keys())
+    differ, same = [], 0
+    for k in sorted(ta.keys() & tb.keys()):
+        fa, fb = ta[k], tb[k]
+        sa, sb = fa.stat().st_size, fb.stat().st_size
+        if sa != sb or _hash_file(fa, ("sha256",)) != _hash_file(fb, ("sha256",)):
+            differ.append((k, size(sa), size(sb)))
+        else:
+            same += 1
+
+    def listing(title, items, cap=40):
+        if not items:
+            return ""
+        body = "\n".join(items[:cap]) + (f"\n… and {len(items) - cap} more" if len(items) > cap else "")
+        return f"\n\n{title} ({len(items)})\n{body}"
+
+    summary = table([("identical", same), ("different", len(differ)), (f"only in {ra.name or ra}", len(only_a)), (f"only in {rb.name or rb}", len(only_b))])
+    diff_rows = "\n\ndifferent (" + str(len(differ)) + ")\n" + table(differ[:40], ("file", "first", "second")) if differ else ""
+    verdict = "\n\nThe folders hold the same files" if not (only_a or only_b or differ) else ""
+    return summary + diff_rows + listing(f"only in {ra}", only_a) + listing(f"only in {rb}", only_b) + verdict

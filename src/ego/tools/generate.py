@@ -73,21 +73,45 @@ def token(bytes, format):
     return {"hex": b.hex(), "url-safe": base64.urlsafe_b64encode(b).rstrip(b"=").decode(), "base32": base64.b32encode(b).rstrip(b"=").decode()}[format]
 
 
-@tool("qr", "code", "QR code", "generate", "A QR code in the terminal, also saved as PNG", text("data", "Text or URL"))
-def qr(data):
+def qr_matrix(payload: str):
     import qrcode
     import qrcode.constants
 
     q = qrcode.QRCode(border=2, error_correction=qrcode.constants.ERROR_CORRECT_M)
-    q.add_data(required(data, "text"))
+    q.add_data(payload)
     q.make(fit=True)
     m = q.get_matrix()
     half = {(True, True): "█", (True, False): "▀", (False, True): "▄", (False, False): " "}
     rows = ["".join(half[(m[y][x], m[y + 1][x] if y + 1 < len(m) else False)] for x in range(len(m[0]))) for y in range(0, len(m), 2)]
+    return q, "\n".join(rows)
+
+
+@tool("qr", "code", "QR code", "generate", "A QR code in the terminal, also saved as PNG", text("data", "Text or URL"))
+def qr(data):
+    q, art = qr_matrix(required(data, "text"))
     target = OUTPUT / "qr" / time.strftime("qr-%Y%m%d-%H%M%S.png")
     target.parent.mkdir(parents=True, exist_ok=True)
     q.make_image().save(str(target))
-    return "\n".join(rows) + f"\n\nPNG: {target}"
+    return art + f"\n\nPNG: {target}"
+
+
+def wifi_escape(v: str) -> str:
+    return re.sub(r'([\\;,:"])', r"\\\1", v)
+
+
+@tool("wifi-qr", "beacon", "Wi-Fi QR code", "generate", "Guests join your network by scanning, no typing (nothing is saved to disk)",
+      line("ssid", "Network name"), line("password", "Password"), choice("security", "Security", "WPA/WPA2/WPA3", "WEP", "none"),
+      choice("hidden", "Hidden network", "no", "yes"))
+def wifi_qr(ssid, password, security, hidden):
+    name = required(ssid, "network name")
+    kind = {"WPA/WPA2/WPA3": "WPA", "WEP": "WEP", "none": "nopass"}[security]
+    if kind != "nopass" and not password:
+        raise ToolError("Missing: password (or pick security: none)")
+    if kind == "WPA" and not 8 <= len(password) <= 63:
+        raise ToolError("A WPA password is 8 to 63 characters")
+    payload = f"WIFI:T:{kind};S:{wifi_escape(name)};" + (f"P:{wifi_escape(password)};" if kind != "nopass" else "") + ("H:true;" if hidden == "yes" else "") + ";"
+    _, art = qr_matrix(payload)
+    return art + f"\n\nnetwork: {name} · {security}" + (" · hidden" if hidden == "yes" else "")
 
 
 @tool("timestamp", "time", "Timestamp", "generate", "Unix time and dates both ways, empty for now", line("value", "Unix time or date"))
@@ -103,7 +127,10 @@ def timestamp(value):
         except ValueError:
             raise ToolError("Unknown format: Unix time (1700000000) or a date (2026-11-28 12:00)") from None
         t = (dt if dt.tzinfo else dt.astimezone()).timestamp()
-    utc, local = datetime.fromtimestamp(t, UTC), datetime.fromtimestamp(t).astimezone()
+    try:
+        utc, local = datetime.fromtimestamp(t, UTC), datetime.fromtimestamp(t).astimezone()
+    except (OverflowError, OSError, ValueError):
+        raise ToolError("Out of range: dates must fall between year 1 and 9999") from None
     d = time.time() - t
     rel = f"{abs(d) / 86400:.1f} days" if abs(d) > 86400 else f"{abs(d) / 3600:.1f} hours" if abs(d) > 3600 else f"{abs(d):.0f} s"
     return table([("unix", int(t)), ("unix ms", int(t * 1000)), ("UTC", utc.isoformat(timespec="seconds")),

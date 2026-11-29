@@ -1,0 +1,31 @@
+name: Bug
+description: Something does not work
+labels: ["bug"]
+body:
+  - type: input
+    id: tool
+    attributes:
+      label: Tool
+      description: Codename or number, or "interface" for the app itself
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What you did
+      description: The input you gave. Leave out anything private.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: ego version and system
+      placeholder: ego 0.14.0, Windows 11, Windows Terminal
+    validations:
+      required: true

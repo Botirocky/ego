@@ -1,0 +1,38 @@
+name: Tool idea
+description: Suggest a new tool for ego
+labels: ["tool idea"]
+body:
+  - type: input
+    id: name
+    attributes:
+      label: Tool name
+      placeholder: HTTP status codes
+    validations:
+      required: true
+  - type: dropdown
+    id: category
+    attributes:
+      label: Category
+      options: [data, text, file, domain, network, encoding, generate, machine, flipper]
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What it does
+      description: The input you type and the result you expect to see.
+    validations:
+      required: true
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Scope
+      options:
+        - label: It works on things the user owns or on public facts, not on tracking people or attacking systems
+          required: true
+  - type: checkboxes
+    id: build
+    attributes:
+      label: Building it
+      options:
+        - label: I would like to build this myself

@@ -422,3 +422,90 @@ def test_cli_json():
     assert code == 0 and json.loads(out) == {"tool": "base64", "ok": True, "result": "aGk="}
     code, out = cli(["align", "data={nope", "--json"])
     assert code == 1 and json.loads(out)["ok"] is False
+
+
+def test_timestamp_out_of_range_is_a_clean_error():
+    assert "1700000000" in go("timestamp", value="1700000000")
+    with pytest.raises(ToolError):
+        go("timestamp", value="9" * 40)
+
+
+def test_http_status():
+    assert "rate limited" in go("http-status", code="429")
+    assert "502" in go("http-status", code="gateway")
+    assert "unassigned 2xx" in go("http-status", code="299")
+    with pytest.raises(ToolError):
+        go("http-status", code="999")
+
+
+def test_coordinates_formats_agree():
+    for point in ("47.4979, 19.0402", "47°29'52.4\"N 19°02'24.7\"E", "N 47 29 52.4 E 19 2 24.7", "19 2 24.7 E 47 29 52.4 N"):
+        assert go("coordinates", a=point, b="").splitlines()[0].split()[1].startswith("47.497")
+    assert "214.0" in go("coordinates", a="47.4979, 19.0402", b="48.2082, 16.3738")
+    with pytest.raises(ToolError):
+        go("coordinates", a="91, 10", b="")
+
+
+def test_user_agent():
+    out = go("user-agent", ua="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36 Edg/131.0.2903.70")
+    assert "Edge 131" in out and "Windows 10 or 11" in out
+    assert "phone" in go("user-agent", ua="Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) Version/17.5 Mobile/15E148 Safari/604.1")
+    assert "bot" in go("user-agent", ua="Mozilla/5.0 (compatible; Googlebot/2.1)")
+
+
+def test_block_letters_match_the_logo():
+    from ego.tools.text import BLOCK
+
+    assert all(len({len(r) for r in rows}) == 1 for rows in BLOCK.values())
+    logo = re.sub(r"\[/?[^\]]*\]", "", art.big_wordmark()).splitlines()
+    out = go("block-letters", text="ego", style="mirrored", spaces="normal").splitlines()
+    assert [r.replace(" │ ", "│ ").strip() for r in out] == [r.strip() for r in logo]
+    assert " " not in go("block-letters", text="hi there", style="plain", spaces="braille blank (for chats and comments)")
+    with pytest.raises(ToolError):
+        go("block-letters", text="#", style="plain", spaces="normal")
+
+
+def test_wifi_qr_escapes_and_validates():
+    from ego.tools.generate import wifi_escape
+
+    assert wifi_escape('a;b,c:d\\e"f') == 'a\\;b\\,c\\:d\\\\e\\"f'
+    assert "Home;Net" in go("wifi-qr", ssid="Home;Net", password="secret12", security="WPA/WPA2/WPA3", hidden="no")
+    with pytest.raises(ToolError):
+        go("wifi-qr", ssid="x", password="short", security="WPA/WPA2/WPA3", hidden="no")
+
+
+def test_image_ascii_handles_16_bit(tmp_path):
+    from PIL import Image
+
+    p = tmp_path / "g.png"
+    Image.linear_gradient("L").resize((64, 64)).convert("I;16").save(p)
+    rows = go("image-ascii", path=str(p), width="20", background="dark background").splitlines()
+    assert len(set(rows)) > 3
+
+
+def test_sqlite_inspector(tmp_path):
+    import sqlite3
+
+    db = tmp_path / "t.db"
+    con = sqlite3.connect(db)
+    con.execute('CREATE TABLE "we""ird" (id INTEGER, name TEXT)')
+    con.execute('INSERT INTO "we""ird" VALUES (1, "a")')
+    con.commit()
+    con.close()
+    out = go("sqlite", path=str(db))
+    assert 'we"ird' in out and "id, name" in out
+    (tmp_path / "no.db").write_text("hello")
+    with pytest.raises(ToolError):
+        go("sqlite", path=str(tmp_path / "no.db"))
+
+
+def test_folder_compare(tmp_path):
+    for side, content in (("a", "1"), ("b", "2")):
+        (tmp_path / side / "s").mkdir(parents=True)
+        (tmp_path / side / "same").write_text("x")
+        (tmp_path / side / "s" / "f").write_text(content)
+    (tmp_path / "a" / "extra").write_text("e")
+    out = go("folder-compare", a=str(tmp_path / "a"), b=str(tmp_path / "b"))
+    assert "s/f" in out and "extra" in out and "identical  1" in out
+    with pytest.raises(ToolError):
+        go("folder-compare", a=str(tmp_path / "a"), b=str(tmp_path / "a"))

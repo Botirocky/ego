@@ -3,6 +3,7 @@ import csv
 import difflib
 import io
 import json
+import math
 import re
 import statistics
 import tomllib
@@ -445,4 +446,164 @@ def snowflake(id, platform):
     rows = [("id", n), ("created (UTC)", when.strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]),
             ("created (local)", when.astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")), ("unix ms", ms),
             ("age", f"{age.days // 365} years {age.days % 365} days" if age.days >= 0 else "in the future: wrong platform?")] + extra
+    return table(rows)
+
+
+HTTP_STATUS = {
+    100: ("Continue", "keep sending the request body"), 101: ("Switching Protocols", "the server agreed to switch, e.g. to WebSocket"),
+    103: ("Early Hints", "preload these while the answer is prepared"),
+    200: ("OK", "it worked"), 201: ("Created", "a new resource was made"), 202: ("Accepted", "queued, not finished yet"),
+    204: ("No Content", "it worked, nothing to send back"), 206: ("Partial Content", "a range of the file, as asked"),
+    301: ("Moved Permanently", "use the new address from now on"), 302: ("Found", "temporarily somewhere else"),
+    303: ("See Other", "fetch the result from another address with GET"), 304: ("Not Modified", "your cached copy is still good"),
+    307: ("Temporary Redirect", "somewhere else for now, same method"), 308: ("Permanent Redirect", "moved for good, same method"),
+    400: ("Bad Request", "the request is malformed"), 401: ("Unauthorized", "log in first: no or wrong credentials"),
+    402: ("Payment Required", "pay or upgrade the plan"), 403: ("Forbidden", "logged in or not, you may not have this"),
+    404: ("Not Found", "nothing at this address"), 405: ("Method Not Allowed", "this address does not take that method"),
+    406: ("Not Acceptable", "no version in the format you asked for"), 408: ("Request Timeout", "the request came in too slowly"),
+    409: ("Conflict", "clashes with the current state, e.g. an edit conflict"), 410: ("Gone", "deleted on purpose, will not come back"),
+    411: ("Length Required", "send a Content-Length header"), 412: ("Precondition Failed", "an If-Match style condition failed"),
+    413: ("Content Too Large", "the upload is bigger than the server takes"), 414: ("URI Too Long", "the address is too long"),
+    415: ("Unsupported Media Type", "wrong Content-Type for this endpoint"), 416: ("Range Not Satisfiable", "the range is outside the file"),
+    418: ("I'm a teapot", "an April fools' code, sometimes used to refuse bots"), 421: ("Misdirected Request", "this server does not serve that host"),
+    422: ("Unprocessable Content", "well formed, but the values do not validate"), 423: ("Locked", "the resource is locked"),
+    425: ("Too Early", "replayed too early in a TLS handshake"), 426: ("Upgrade Required", "switch protocol, e.g. to a newer TLS"),
+    428: ("Precondition Required", "send a conditional request"), 429: ("Too Many Requests", "rate limited: slow down and retry later"),
+    431: ("Request Header Fields Too Large", "too many or too big headers, often cookies"),
+    451: ("Unavailable For Legal Reasons", "blocked for legal reasons"),
+    500: ("Internal Server Error", "the server crashed on this request"), 501: ("Not Implemented", "the server does not support this"),
+    502: ("Bad Gateway", "a proxy got a bad answer from the server behind it"), 503: ("Service Unavailable", "overloaded or in maintenance"),
+    504: ("Gateway Timeout", "a proxy waited too long for the server behind it"), 505: ("HTTP Version Not Supported", "wrong HTTP version"),
+    507: ("Insufficient Storage", "the server ran out of space"), 508: ("Loop Detected", "the server found an infinite loop"),
+    511: ("Network Authentication Required", "log in to the network first, e.g. a hotel Wi-Fi portal"),
+    520: ("Cloudflare: Unknown Error", "the origin sent something Cloudflare did not understand"),
+    521: ("Cloudflare: Web Server Is Down", "the origin refused the connection"), 522: ("Cloudflare: Connection Timed Out", "the origin did not answer"),
+    523: ("Cloudflare: Origin Is Unreachable", "no route to the origin"), 524: ("Cloudflare: A Timeout Occurred", "the origin took over 100 s"),
+    525: ("Cloudflare: SSL Handshake Failed", "TLS between Cloudflare and the origin failed"),
+    526: ("Cloudflare: Invalid SSL Certificate", "the origin's certificate is not valid"),
+}
+HTTP_CLASS = {1: ("informational", "nobody, keep going"), 2: ("success", "nobody"), 3: ("redirect", "nobody, follow it"),
+              4: ("client error", "the client: fix the request"), 5: ("server error", "the server: retry later or tell its owner")}
+
+
+@tool("http-status", "verdict", "HTTP status codes", "data", "What a status code means and whose fault it is, or search them by name",
+      line("code", "Status code or part of its name"))
+def http_status(code):
+    q = required(code, "status code").lower()
+    if q.isdigit():
+        n = int(q)
+        if not 100 <= n <= 599:
+            raise ToolError("Status codes run from 100 to 599")
+        kind, blame = HTTP_CLASS[n // 100]
+        name, meaning = HTTP_STATUS.get(n, (f"unassigned {n // 100}xx code", f"treat it as a generic {kind}"))
+        return table([("code", n), ("name", name), ("means", meaning), ("class", kind), ("whose fault", blame)])
+    hits = [(n, name, meaning) for n, (name, meaning) in HTTP_STATUS.items() if q in name.lower() or q in meaning.lower()]
+    if not hits:
+        raise ToolError(f"No status code mentions “{q}”")
+    return table(hits, ("code", "name", "means"))
+
+
+def coordinates(value: str) -> tuple[float, float]:
+    s = value.strip().upper().replace("°", " ").replace("′", " ").replace("″", " ").replace("'", " ").replace('"', " ")
+    tokens = re.findall(r"-?\d+(?:\.\d+)?|[NSEW]", s)
+    groups = []
+    if tokens and tokens[0] in "NSEW":
+        for t in tokens:
+            if t in "NSEW":
+                groups.append(([], t))
+            else:
+                groups[-1][0].append(float(t))
+    else:
+        current = []
+        for t in tokens:
+            if t in "NSEW":
+                groups.append((current, t))
+                current = []
+            else:
+                current.append(float(t))
+        if current:
+            groups.append((current, None))
+    if not any(h for _, h in groups) and len(groups) == 1:
+        nums = groups[0][0]
+        if len(nums) not in (2, 4, 6):
+            raise ToolError("Expected two numbers like 47.4979, 19.0402 or degrees, minutes and seconds with N/S/E/W")
+        k = len(nums) // 2
+        groups = [(nums[:k], None), (nums[k:], None)]
+    if len(groups) != 2 or any(not 1 <= len(g) <= 3 for g, _ in groups):
+        raise ToolError("Expected one point: latitude and longitude, e.g. 47.4979, 19.0402 or 47°29'52\"N 19°02'25\"E")
+    values = []
+    for parts, hemi in groups:
+        sign = -1 if parts[0] < 0 or hemi in ("S", "W") else 1
+        v = abs(parts[0]) + sum(p / 60 ** i for i, p in enumerate(parts[1:], 1))
+        values.append((sign * v, hemi))
+    (a, ha), (b, hb) = values
+    if ha in ("E", "W") or hb in ("N", "S"):
+        a, b = b, a
+    if not -90 <= a <= 90 or not -180 <= b <= 180:
+        raise ToolError("Latitude must be within ±90 and longitude within ±180")
+    return a, b
+
+
+def dms(v: float, pos: str, neg: str) -> str:
+    d = abs(v)
+    deg, minutes = int(d), (d - int(d)) * 60
+    return f"{deg}°{int(minutes):02d}'{(minutes - int(minutes)) * 60:04.1f}\"{pos if v >= 0 else neg}"
+
+
+@tool("coordinates", "bearing", "GPS coordinates", "data", "Decimal and degrees-minutes-seconds both ways, plus distance and direction to a second point",
+      line("a", "Point: 47.4979, 19.0402 or 47°29'52\"N 19°02'25\"E"), line("b", "Second point, for distance (optional)"))
+def gps(a, b):
+    lat, lon = coordinates(required(a, "point"))
+    rows = [("decimal", f"{lat:.6f}, {lon:.6f}"), ("DMS", f"{dms(lat, 'N', 'S')} {dms(lon, 'E', 'W')}"),
+            ("map", f"https://www.openstreetmap.org/?mlat={lat:.6f}&mlon={lon:.6f}#map=15/{lat:.5f}/{lon:.5f}")]
+    if b.strip():
+        lat2, lon2 = coordinates(b)
+        p1, p2, dl = math.radians(lat), math.radians(lat2), math.radians(lon2 - lon)
+        h = math.sin((p2 - p1) / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+        km = 2 * 6371.0088 * math.asin(math.sqrt(h))
+        deg = (math.degrees(math.atan2(math.sin(dl) * math.cos(p2), math.cos(p1) * math.sin(p2) - math.sin(p1) * math.cos(p2) * math.cos(dl))) + 360) % 360
+        compass = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][round(deg / 45) % 8]
+        rows += [("second point", f"{lat2:.6f}, {lon2:.6f}"), ("distance", f"{km:,.2f} km ({km / 1.609344:,.2f} mi)"),
+                 ("direction", f"{deg:.0f}° {compass}")]
+    return table(rows)
+
+
+BOTS = ("googlebot", "bingbot", "duckduckbot", "baiduspider", "yandexbot", "applebot", "facebookexternalhit", "twitterbot", "discordbot",
+        "slackbot", "telegrambot", "whatsapp", "gptbot", "chatgpt-user", "claudebot", "perplexitybot", "ahrefsbot", "semrushbot", "petalbot")
+WINDOWS = {"10.0": "10 or 11", "6.3": "8.1", "6.2": "8", "6.1": "7", "6.0": "Vista", "5.1": "XP"}
+
+
+@tool("user-agent", "disguise", "User-Agent parser", "data", "Browser, version, system and device behind a User-Agent string, bots included",
+      text("ua", "User-Agent"))
+def user_agent(ua):
+    s = required(ua, "User-Agent").splitlines()[0].strip()
+    low = s.lower()
+    bot = next((b for b in BOTS if b in low), None)
+    tools = re.search(r"^(curl|wget|python-requests|python-urllib|go-http-client|okhttp|axios|node-fetch|postmanruntime|httpie)[/ ]?([\d.]*)", low)
+    browser = next(((name, m.group(1)) for name, pat in (("Edge", r"edg(?:e|a|ios)?/([\d.]+)"), ("Opera", r"(?:opr|opera)/([\d.]+)"),
+                    ("Samsung Internet", r"samsungbrowser/([\d.]+)"), ("Vivaldi", r"vivaldi/([\d.]+)"), ("Firefox", r"(?:firefox|fxios)/([\d.]+)"),
+                    ("Chrome", r"(?:chrome|crios)/([\d.]+)"), ("Safari", r"version/([\d.]+).*safari/"))
+                    if (m := re.search(pat, low))), None)
+    if (m := re.search(r"windows nt ([\d.]+)", low)):
+        system = "Windows " + WINDOWS.get(m.group(1), m.group(1))
+    elif (m := re.search(r"android ([\d.]+)", low)):
+        system = f"Android {m.group(1)}"
+    elif (m := re.search(r"(?:iphone|cpu) os ([\d_]+)", low)):
+        system = "iOS " + m.group(1).replace("_", ".")
+    elif (m := re.search(r"mac os x ([\d_.]+)", low)):
+        system = "macOS " + m.group(1).replace("_", ".")
+    elif "cros" in low:
+        system = "ChromeOS"
+    elif "linux" in low:
+        system = "Linux"
+    else:
+        system = "unknown"
+    device = ("bot" if bot else "script or tool" if tools else "tablet" if re.search(r"ipad|tablet", low) or ("android" in low and "mobile" not in low)
+              else "phone" if re.search(r"mobile|iphone", low) else "desktop" if system != "unknown" else "unknown")
+    rows = [("browser", f"{browser[0]} {browser[1]}" if browser else (f"{tools.group(1)} {tools.group(2)}".strip() if tools else "unknown")),
+            ("system", system), ("device", device)]
+    if bot:
+        rows.append(("crawler", f"{bot}: claims to be a bot; real ones can be checked with reverse DNS (echo)"))
+    if "headless" in low:
+        rows.append(("note", "headless browser: automation, not a person"))
     return table(rows)

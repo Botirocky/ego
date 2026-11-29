@@ -154,3 +154,37 @@ def wrap(data, width, indent):
     w, pad = number(width, "Width", 10, 400), " " * number(indent, "Indent", 0, 40)
     paras = re.split(r"\n\s*\n", data.strip())
     return "\n\n".join(textwrap.fill(" ".join(p.split()), w, initial_indent=pad, subsequent_indent=pad) for p in paras)
+
+
+BLOCK = {
+    "A": ("█▀▀█", "█▀▀█", "▀  ▀"), "B": ("█▀▀▄", "█▀▀▄", "▀▀▀ "), "C": ("█▀▀▀", "█   ", "▀▀▀▀"), "D": ("█▀▀▄", "█  █", "▀▀▀ "),
+    "E": ("█▀▀▀", "█▀▀ ", "▀▀▀▀"), "F": ("█▀▀▀", "█▀▀ ", "▀   "), "G": ("█▀▀▀", "█ ▀█", "▀▀▀▀"), "H": ("█  █", "█▀▀█", "▀  ▀"),
+    "I": ("▀█▀", " █ ", "▀▀▀"), "J": ("   █", "█  █", "▀▀▀▀"), "K": ("█ ▄▀", "█▀▄ ", "▀  ▀"), "L": ("█   ", "█   ", "▀▀▀▀"),
+    "M": ("█▄ ▄█", "█ ▀ █", "▀   ▀"), "N": ("█▄  █", "█ ▀▄█", "▀   ▀"), "O": ("█▀▀█", "█  █", "▀▀▀▀"), "P": ("█▀▀█", "█▀▀▀", "▀   "),
+    "Q": ("█▀▀█", "█ ▀▄", "▀▀ ▀"), "R": ("█▀▀█", "█▀█▀", "▀  ▀"), "S": ("█▀▀▀", "▀▀▀█", "▀▀▀▀"), "T": ("▀█▀", " █ ", " ▀ "),
+    "U": ("█  █", "█  █", "▀▀▀▀"), "V": ("█   █", " █ █ ", "  ▀  "), "W": ("█ ▄ █", "█▀ ▀█", "▀   ▀"), "X": ("▀▄ ▄▀", " ▄▀▄ ", "▀   ▀"),
+    "Y": ("█   █", " ▀█▀ ", "  ▀  "), "Z": ("▀▀▀█", " ▄▀ ", "▀▀▀▀"),
+    "0": ("█▀▀█", "█▄▀█", "▀▀▀▀"), "1": ("▄█ ", " █ ", "▀▀▀"), "2": ("▀▀▀█", "█▀▀▀", "▀▀▀▀"), "3": ("▀▀▀█", " ▀▀█", "▀▀▀▀"),
+    "4": ("█  █", "▀▀▀█", "   ▀"), "5": ("█▀▀▀", "▀▀▀▄", "▀▀▀ "), "6": ("█▀▀▀", "█▀▀█", "▀▀▀▀"), "7": ("▀▀▀█", "  █ ", "  ▀ "),
+    "8": ("█▀▀█", "█▀▀█", "▀▀▀▀"), "9": ("█▀▀█", "▀▀▀█", "▀▀▀▀"),
+    " ": ("  ", "  ", "  "), ".": (" ", " ", "▀"), ",": (" ", " ", "▄"), "!": ("█", "▀", "▀"), "?": ("▀▀█", " █▀", " ▀ "),
+    "-": ("   ", "▀▀▀", "   "), "_": ("   ", "   ", "▀▀▀"), ":": (" ", "▀", "▀"), "/": ("  █", " █ ", "▀  "), "'": ("█", " ", " "),
+}
+
+
+@tool("block-letters", "banner", "Block letters", "text", "Big block text like the ego logo, mirrored if you like, and safe to paste where spaces get eaten",
+      line("text", "Text (letters, digits, . , ! ? - _ : / ')"), choice("style", "Style", "plain", "mirrored"),
+      choice("spaces", "Spaces", "normal", "braille blank (for chats and comments)"))
+def block_letters(text, style, spaces):
+    s = required(text, "text").upper()
+    if len(s) > 40:
+        raise ToolError("Keep it to 40 characters or fewer")
+    if missing := sorted({c for c in s if c not in BLOCK}):
+        raise ToolError("No block shape for: " + " ".join(missing))
+    rows = [" ".join(BLOCK[c][i] for c in s) for i in range(3)]
+    if style == "mirrored":
+        rows = [r[::-1] + " │ " + r for r in rows]
+    rows = [r.rstrip() for r in rows]
+    if spaces != "normal":
+        rows = [r.replace(" ", "⠀") for r in rows]
+    return "\n".join(rows)
