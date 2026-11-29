@@ -372,3 +372,34 @@ def test_flipper_tools(tmp_path, monkeypatch):
     assert "NEC" in go("flipper-file", path=str(up), port="")
     with pytest.raises(ToolError):
         go("flipper-files", path="/ext/../etc", port="")
+    monkeypatch.setattr(F, "LIMIT", 1000)
+    with pytest.raises(ToolError, match="hours"):
+        go("flipper-backup", path="/ext", target=str(tmp_path / "bk2"), port="")
+
+
+def test_pdf_and_image_tools(tmp_path):
+    from PIL import Image
+    from pypdf import PdfReader, PdfWriter
+
+    def pdf(name, n):
+        w = PdfWriter()
+        for _ in range(n):
+            w.add_blank_page(200, 200)
+        with open(tmp_path / name, "wb") as fh:
+            w.write(fh)
+        return tmp_path / name
+
+    a, b = pdf("a.pdf", 3), pdf("b.pdf", 2)
+    assert "5 pages" in go("pdf-merge", files=f"{a}\n{b}")
+    assert len(PdfReader(tmp_path / "merged.pdf").pages) == 5
+    go("pdf-merge", files=f"{a}\n{b}")
+    assert (tmp_path / "merged-1.pdf").exists()
+    assert "2 of 3" in go("pdf-pages", path=str(a), pages="1, 3-")
+    assert "3 of 3" in go("pdf-pages", path=str(a), pages="-3")
+    with pytest.raises(ToolError):
+        go("pdf-pages", path=str(a), pages="2-9")
+    with pytest.raises(ToolError):
+        go("pdf-merge", files=str(a))
+    Image.new("RGBA", (400, 200), (255, 0, 0, 128)).save(tmp_path / "i.png")
+    out = go("image-convert", path=str(tmp_path / "i.png"), format="jpeg", max="100", quality="80")
+    assert "100×50 JPEG" in out and Image.open(tmp_path / "i-100x50.jpg").size == (100, 50)

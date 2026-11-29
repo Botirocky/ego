@@ -1,6 +1,6 @@
 # ego
 
-A terminal workshop for looking into your own files, data, domains and network. 124 tools in one searchable place, each with a codename, a form and a saved result.
+A terminal workshop for looking into your own files, data, domains and network. 127 tools in one searchable place, each with a codename, a form and a saved result.
 
 ```
  █▀▀█ ▀▀▀█ ▀▀▀█│ █▀▀▀ █▀▀▀ █▀▀█
@@ -112,110 +112,113 @@ Exit code 0 on success, 1 when the tool reports an error, 2 for a wrong tool or 
 | 52 | `volume` | Lines of code | Files, lines, blank and comment lines per language in a folder |
 | 53 | `decipher` | QR and barcode reader | Reads every QR code and barcode in an image (EAN, Code 128, Data Matrix, PDF417…) |
 | 54 | `kin` | Similar images | Groups pictures that look alike even when resized, recompressed or slightly edited |
+| 55 | `folio` | PDF merge | Joins several PDFs into one, in the order given |
+| 56 | `sever` | PDF pages | Copies chosen pages (1-3,5,8-) into a new PDF; the original stays |
+| 57 | `recast` | Image convert | New format and size in a copy, metadata removed; the original stays |
 
 ### domain
 
 | # | codename | tool | what it does |
 |---|---|---|---|
-| 55 | `roots` | DNS records | A, AAAA, CNAME, MX, NS, TXT, SOA and CAA at once |
-| 56 | `seal` | TLS certificate | Issuer, validity, alternative names, TLS version |
-| 57 | `facade` | HTTP headers | Response headers and a security score |
-| 58 | `envelope` | Email domain audit | MX, SPF, DMARC and DKIM: can mail be forged in this domain's name |
-| 59 | `registry` | Domain registration | Registrar, dates, status, name servers (RDAP) |
-| 60 | `rules` | robots.txt and sitemap | What it tells crawlers, and how many pages the sitemap lists |
-| 61 | `route` | URL inspector | Parts, tracking parameters removed, defanged copy |
-| 62 | `reflection` | Website overview | Title, description, redirects, response time, technology hints |
-| 63 | `lineage` | Subdomains from certificates | Every name ever issued a public TLS certificate (Certificate Transparency) |
-| 64 | `detour` | Redirect chain | Every hop a link takes before it lands, with status codes |
-| 65 | `contact` | security.txt | Whether the site says how to report a vulnerability (RFC 9116) |
-| 66 | `chorus` | DNS propagation | The same record asked from five public resolvers, to see if a change has spread |
-| 67 | `idn` | International domains | Unicode domain to punycode and back, with a look-alike warning |
-| 68 | `muzzle` | Defang and refang | Make URLs, IPs and emails unclickable for reports, or restore them |
-| 69 | `rinse` | Tracking URL cleaner | Strips tracking parameters and unwraps Google, Facebook and Outlook redirects in a whole text |
-| 70 | `postmark` | Email header analyzer | Route, delays, SPF/DKIM/DMARC results and spoofing signs from raw headers |
-| 71 | `summons` | Discord invite | Public server info behind an invite: name, members online, channel, expiry |
-| 72 | `arcade` | Roblox game | A game's visits, players online, favorites and dates, from a place link or ID |
-| 73 | `guild` | Roblox group | A community's members, owner, entry rules and shout |
-| 74 | `forge` | GitHub repository | Stars, forks, language, license, last push and latest release |
-| 75 | `mailbox` | Email address check | Syntax, whether the domain takes mail, disposable or free provider, role address |
+| 58 | `roots` | DNS records | A, AAAA, CNAME, MX, NS, TXT, SOA and CAA at once |
+| 59 | `seal` | TLS certificate | Issuer, validity, alternative names, TLS version |
+| 60 | `facade` | HTTP headers | Response headers and a security score |
+| 61 | `envelope` | Email domain audit | MX, SPF, DMARC and DKIM: can mail be forged in this domain's name |
+| 62 | `registry` | Domain registration | Registrar, dates, status, name servers (RDAP) |
+| 63 | `rules` | robots.txt and sitemap | What it tells crawlers, and how many pages the sitemap lists |
+| 64 | `route` | URL inspector | Parts, tracking parameters removed, defanged copy |
+| 65 | `reflection` | Website overview | Title, description, redirects, response time, technology hints |
+| 66 | `lineage` | Subdomains from certificates | Every name ever issued a public TLS certificate (Certificate Transparency) |
+| 67 | `detour` | Redirect chain | Every hop a link takes before it lands, with status codes |
+| 68 | `contact` | security.txt | Whether the site says how to report a vulnerability (RFC 9116) |
+| 69 | `chorus` | DNS propagation | The same record asked from five public resolvers, to see if a change has spread |
+| 70 | `idn` | International domains | Unicode domain to punycode and back, with a look-alike warning |
+| 71 | `muzzle` | Defang and refang | Make URLs, IPs and emails unclickable for reports, or restore them |
+| 72 | `rinse` | Tracking URL cleaner | Strips tracking parameters and unwraps Google, Facebook and Outlook redirects in a whole text |
+| 73 | `postmark` | Email header analyzer | Route, delays, SPF/DKIM/DMARC results and spoofing signs from raw headers |
+| 74 | `summons` | Discord invite | Public server info behind an invite: name, members online, channel, expiry |
+| 75 | `arcade` | Roblox game | A game's visits, players online, favorites and dates, from a place link or ID |
+| 76 | `guild` | Roblox group | A community's members, owner, entry rules and shout |
+| 77 | `forge` | GitHub repository | Stars, forks, language, license, last push and latest release |
+| 78 | `mailbox` | Email address check | Syntax, whether the domain takes mail, disposable or free provider, role address |
 
 ### network
 
 | # | codename | tool | what it does |
 |---|---|---|---|
-| 76 | `district` | Subnet calculator | Network, broadcast, mask, address range, host count |
-| 77 | `overlap` | CIDR overlap | Which networks overlap (one per line) |
-| 78 | `echo` | Reverse DNS | Host name from an IP address (PTR) |
-| 79 | `pulse` | TCP ping | Latency over a TCP connection, no root needed |
-| 80 | `gates` | Port check | Open TCP ports on your own devices (use only on devices you own) |
-| 81 | `face` | My addresses | Local addresses and the IP the internet sees, with a VPN check |
-| 82 | `neighbors` | Local devices | Devices your machine sees on the LAN: IP, MAC, name, state |
-| 83 | `wake` | Wake-on-LAN | Wake a sleeping machine on your network with a magic packet |
-| 84 | `path` | Traceroute | The routers between you and a host, hop by hop |
-| 85 | `current` | Download speed | How fast your connection downloads, measured against Cloudflare |
-| 86 | `origin` | IP address owner | Which network, organisation and country an IP address is registered to (RDAP) |
-| 87 | `maker` | MAC vendor | Which company made a network card, from its MAC address |
-| 88 | `atlas` | IP location | Approximate country, city, time zone and network of an IP address (empty: your own) |
-| 89 | `stopwatch` | HTTP timing | Where the time goes: DNS, connect, TLS, first byte and download |
+| 79 | `district` | Subnet calculator | Network, broadcast, mask, address range, host count |
+| 80 | `overlap` | CIDR overlap | Which networks overlap (one per line) |
+| 81 | `echo` | Reverse DNS | Host name from an IP address (PTR) |
+| 82 | `pulse` | TCP ping | Latency over a TCP connection, no root needed |
+| 83 | `gates` | Port check | Open TCP ports on your own devices (use only on devices you own) |
+| 84 | `face` | My addresses | Local addresses and the IP the internet sees, with a VPN check |
+| 85 | `neighbors` | Local devices | Devices your machine sees on the LAN: IP, MAC, name, state |
+| 86 | `wake` | Wake-on-LAN | Wake a sleeping machine on your network with a magic packet |
+| 87 | `path` | Traceroute | The routers between you and a host, hop by hop |
+| 88 | `current` | Download speed | How fast your connection downloads, measured against Cloudflare |
+| 89 | `origin` | IP address owner | Which network, organisation and country an IP address is registered to (RDAP) |
+| 90 | `maker` | MAC vendor | Which company made a network card, from its MAC address |
+| 91 | `atlas` | IP location | Approximate country, city, time zone and network of an IP address (empty: your own) |
+| 92 | `stopwatch` | HTTP timing | Where the time goes: DNS, connect, TLS, first byte and download |
 
 ### encoding
 
 | # | codename | tool | what it does |
 |---|---|---|---|
-| 90 | `mask` | Base64 | Encode and decode, URL-safe variant too |
-| 91 | `percent` | URL encoding | Percent-encode and decode |
-| 92 | `hex` | Hex | Text to hex and back |
-| 93 | `fingerprint` | Text hash | MD5, SHA-1, SHA-2, SHA-3 and BLAKE2 at once |
-| 94 | `stamp` | JWT decoder | Header and claims without verifying the signature, with expiry |
-| 95 | `glyphs` | Unicode inspector | Hidden and deceptive characters: invisible, direction overrides, look-alikes |
-| 96 | `entities` | HTML entities | < > & " and back |
-| 97 | `lineup` | Hash identifier | Guess which algorithm made a hash from its length and format |
-| 98 | `signet` | HMAC | Sign a message with a secret key, as webhooks and APIs do |
-| 99 | `spectrum` | Base32, Base85, Ascii85 | Encode or decode the other base encodings |
+| 93 | `mask` | Base64 | Encode and decode, URL-safe variant too |
+| 94 | `percent` | URL encoding | Percent-encode and decode |
+| 95 | `hex` | Hex | Text to hex and back |
+| 96 | `fingerprint` | Text hash | MD5, SHA-1, SHA-2, SHA-3 and BLAKE2 at once |
+| 97 | `stamp` | JWT decoder | Header and claims without verifying the signature, with expiry |
+| 98 | `glyphs` | Unicode inspector | Hidden and deceptive characters: invisible, direction overrides, look-alikes |
+| 99 | `entities` | HTML entities | < > & " and back |
+| 100 | `lineup` | Hash identifier | Guess which algorithm made a hash from its length and format |
+| 101 | `signet` | HMAC | Sign a message with a secret key, as webhooks and APIs do |
+| 102 | `spectrum` | Base32, Base85, Ascii85 | Encode or decode the other base encodings |
 
 ### generate
 
 | # | codename | tool | what it does |
 |---|---|---|---|
-| 100 | `key` | Password generator | Cryptographically strong passwords |
-| 101 | `strength` | Password strength | Estimated entropy and crack time (the password never leaves your machine) |
-| 102 | `id` | UUID generator | v4 (random), v7 (time-ordered), v5 (from a name) |
-| 103 | `token` | Random token | For API keys, secrets, salts |
-| 104 | `code` | QR code | A QR code in the terminal, also saved as PNG |
-| 105 | `time` | Timestamp | Unix time and dates both ways, empty for now |
-| 106 | `pin` | TOTP code | The current 2FA code for a secret you own, to test an authenticator setup |
-| 107 | `phrase` | Passphrase generator | Several random words: easy to type, hard to guess |
-| 108 | `dice` | Dice and random numbers | Roll dice like 3d6+2, or pick numbers in a range |
-| 109 | `audit` | IBAN and card number check | Validate an IBAN or a Luhn number (cards, IMEI) and show the check digit |
+| 103 | `key` | Password generator | Cryptographically strong passwords |
+| 104 | `strength` | Password strength | Estimated entropy and crack time (the password never leaves your machine) |
+| 105 | `id` | UUID generator | v4 (random), v7 (time-ordered), v5 (from a name) |
+| 106 | `token` | Random token | For API keys, secrets, salts |
+| 107 | `code` | QR code | A QR code in the terminal, also saved as PNG |
+| 108 | `time` | Timestamp | Unix time and dates both ways, empty for now |
+| 109 | `pin` | TOTP code | The current 2FA code for a secret you own, to test an authenticator setup |
+| 110 | `phrase` | Passphrase generator | Several random words: easy to type, hard to guess |
+| 111 | `dice` | Dice and random numbers | Roll dice like 3d6+2, or pick numbers in a range |
+| 112 | `audit` | IBAN and card number check | Validate an IBAN or a Luhn number (cards, IMEI) and show the check digit |
 
 ### machine
 
 | # | codename | tool | what it does |
 |---|---|---|---|
-| 110 | `ears` | My listening ports | What listens on your machine, which program, and whether the network can reach it |
-| 111 | `self` | System overview | Host, OS, uptime, load, memory, disks |
-| 112 | `hideout` | Leaked secrets | Keys, tokens and hardcoded passwords in your own code |
-| 113 | `crowd` | Top processes | What uses your CPU and memory right now |
-| 114 | `habits` | Autostart audit | Everything that starts by itself: autostart, services, timers, cron, Run keys |
-| 115 | `charge` | Battery | Charge, whether it is plugged in, and time left |
-| 116 | `fever` | Temperatures | CPU, GPU, disk and other sensor temperatures and fans |
-| 117 | `flow` | Network traffic | Live upload and download per network interface over two seconds |
-| 118 | `climate` | PATH audit | Missing, duplicate and writable folders in PATH, a common way to hijack commands |
-| 119 | `keyring` | SSH key audit | Your SSH keys: type, strength, passphrase, file permissions and authorized_keys |
+| 113 | `ears` | My listening ports | What listens on your machine, which program, and whether the network can reach it |
+| 114 | `self` | System overview | Host, OS, uptime, load, memory, disks |
+| 115 | `hideout` | Leaked secrets | Keys, tokens and hardcoded passwords in your own code |
+| 116 | `crowd` | Top processes | What uses your CPU and memory right now |
+| 117 | `habits` | Autostart audit | Everything that starts by itself: autostart, services, timers, cron, Run keys |
+| 118 | `charge` | Battery | Charge, whether it is plugged in, and time left |
+| 119 | `fever` | Temperatures | CPU, GPU, disk and other sensor temperatures and fans |
+| 120 | `flow` | Network traffic | Live upload and download per network interface over two seconds |
+| 121 | `climate` | PATH audit | Missing, duplicate and writable folders in PATH, a common way to hijack commands |
+| 122 | `keyring` | SSH key audit | Your SSH keys: type, strength, passphrase, file permissions and authorized_keys |
 
 ### flipper
 
 | # | codename | tool | what it does |
 |---|---|---|---|
-| 120 | `dolphin` | Flipper status | Firmware, hardware, battery and SD card of a Flipper Zero on USB |
-| 121 | `burrow` | Flipper files | Browse the Flipper's SD card: folders and files with sizes |
-| 122 | `stash` | Flipper backup | Copies a Flipper folder to this computer and checks every file with MD5 |
-| 123 | `parcel` | Flipper upload | Sends a file from this computer to the Flipper and verifies it with MD5 |
-| 124 | `scroll` | Flipper file reader | Explains .sub, .ir, .nfc, .rfid and .ibtn files, local or on the Flipper |
+| 123 | `dolphin` | Flipper status | Firmware, hardware, battery and SD card of a Flipper Zero on USB |
+| 124 | `burrow` | Flipper files | Browse the Flipper's SD card: folders and files with sizes |
+| 125 | `stash` | Flipper backup | Copies a Flipper folder to this computer and checks every file with MD5 |
+| 126 | `parcel` | Flipper upload | Sends a file from this computer to the Flipper and verifies it with MD5 |
+| 127 | `scroll` | Flipper file reader | Explains .sub, .ir, .nfc, .rfid and .ibtn files, local or on the Flipper |
 
 ### Flipper Zero
 
-Plug the Flipper in over USB (unlocked, no app running, qFlipper closed) and the flipper tools find it on their own; the port field is only for when you have more than one. They talk to the Flipper's own command line, so any firmware works (official, Momentum, Unleashed). Backups and uploads are checked file by file with MD5. On Linux the serial port needs your user in the `uucp` (Arch) or `dialout` (Debian, Ubuntu) group. Nothing here transmits radio, infrared or BadUSB: ego reads, backs up and explains your files.
+Plug the Flipper in over USB (unlocked, no app running, qFlipper closed) and the flipper tools find it on their own; the port field is only for when you have more than one. They talk to the Flipper's own command line, so any firmware works (official, Momentum, Unleashed). Backups and uploads are checked file by file with MD5. USB moves about 130 KB/s, so a backup over 500 MB stops with an estimate instead of running for hours: use a card reader for the whole SD card. On Linux the serial port needs your user in the `uucp` (Arch) or `dialout` (Debian, Ubuntu) group. Nothing here transmits radio, infrared or BadUSB: ego reads, backs up and explains your files.
 
 ## Scope
 

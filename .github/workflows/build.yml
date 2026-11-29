@@ -36,6 +36,13 @@ jobs:
           --collect-submodules dns --hidden-import psutil --hidden-import zxingcpp --hidden-import serial.tools.list_ports
           src/ego/__main__.py
       - run: dist/ego.exe --list
+      - shell: bash
+        run: |
+          test "$(dist/ego.exe run mask data=hi)" = "aGk="
+          uv run python -c "import qrcode; qrcode.make('ego-ci').save('q.png')"
+          dist/ego.exe run decipher path=q.png | grep -q ego-ci
+          out=$(dist/ego.exe run dolphin 2>&1 || true)
+          echo "$out" | grep -q "No Flipper found"
       - uses: actions/upload-artifact@v4
         with:
           name: ego-windows

@@ -53,7 +53,7 @@ class Flipper:
         while marker not in self.buf:
             if time.monotonic() > deadline:
                 raise ToolError("The Flipper stopped answering (is it locked or running an app?)")
-            self.buf += self.io.read(4096) or b""
+            self.buf += self.io.read(max(1, getattr(self.io, "in_waiting", 4096))) or b""
         out, _, self.buf = self.buf.partition(marker)
         return out
 
@@ -62,7 +62,7 @@ class Flipper:
         while len(self.buf) < n:
             if time.monotonic() > deadline:
                 raise ToolError("The Flipper stopped sending data")
-            self.buf += self.io.read(n - len(self.buf)) or b""
+            self.buf += self.io.read(max(1, min(n - len(self.buf), getattr(self.io, "in_waiting", n)))) or b""
         out, self.buf = self.buf[:n], self.buf[n:]
         return out
 

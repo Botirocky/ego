@@ -7,6 +7,7 @@ from ..state import OUTPUT
 from ..tool import ToolError, choice, file, folder, line, path, required, size, table, tool
 
 ROOTS = ("/ext", "/int", "/any")
+LIMIT = 500_000_000
 
 
 def _remote(value: str, what: str = "Flipper path") -> str:
@@ -42,7 +43,7 @@ def flipper_info(port):
             ("hardware", f"{g(d, 'hardware_model')} v{g(d, 'hardware_ver')} · region {g(d, 'hardware_region_provisioned', 'hardware_region')}"),
             ("radio stack", f"{g(d, 'radio_stack_major')}.{g(d, 'radio_stack_minor')} ({g(d, 'radio_stack_type')})"),
             ("battery", f"{g(p, 'charge.level', 'charge_level')} %"),
-            ("voltage", f"{g(p, 'gauge.voltage', 'battery_voltage')} mV"), ("temperature", f"{g(p, 'battery.temp', 'battery_temp')} °C"),
+            ("voltage", f"{g(p, 'battery.voltage', 'gauge.voltage', 'battery_voltage')} mV"), ("temperature", f"{g(p, 'battery.temp', 'battery_temp')} °C"),
             ("battery health", f"{g(p, 'battery.health', 'battery_health')} %"), ("charging", g(p, "charge.state", "charge_state"))]
     total = re.search(r"(\d+)KiB total", sd)
     free = re.search(r"(\d+)KiB free", sd)
@@ -92,6 +93,11 @@ def flipper_backup(path, target, port):
     t0, copied, bad, total = time.monotonic(), 0, [], 0
     with _connect(port) as f:
         files = _walk(f, p)
+        need = sum(n for _, n in files)
+        if need > LIMIT:
+            hours = need / 130_000 / 3600
+            raise ToolError(f"{len(files)} files, {size(need)}: over USB that takes about {hours:.1f} hours. "
+                            f"Back up a narrower folder (e.g. /ext/subghz), or copy the SD card in a card reader")
         for remote, _ in files:
             data = f.read(remote)
             rel = PurePosixPath(remote).relative_to(p)

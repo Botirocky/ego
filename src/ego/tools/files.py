@@ -24,6 +24,7 @@ from ..tool import (
     required,
     size,
     table,
+    text,
     tool,
 )
 
@@ -127,7 +128,7 @@ def exif_strip(path):
         im.load()
     except UnidentifiedImageError:
         raise ToolError("This file cannot be opened as an image") from None
-    target = p.with_name(f"{p.stem}-clean{p.suffix}")
+    target = _free_name(p.with_name(f"{p.stem}-clean{p.suffix}"))
     clean = Image.new(im.mode, im.size)
     clean.paste(im)
     if im.mode == "P":
@@ -686,3 +687,95 @@ def similar_images(folder, strictness):
         out.append(f"{len(g)} images")
         out += [f"  {(hashes[i][1] ^ first).bit_count():>2}  {hashes[i][0].relative_to(root)}" for i in g]
     return "\n".join(out) + "\n\nNumber = difference from the first image (0 = same picture)"
+
+
+def _free_name(p: Path) -> Path:
+    n, target = 1, p
+    while target.exists():
+        target, n = p.with_name(f"{p.stem}-{n}{p.suffix}"), n + 1
+    return target
+
+
+def _page_spec(spec: str, count: int) -> list[int]:
+    pages = []
+    for part in required(spec, "pages").replace(" ", "").split(","):
+        m = re.fullmatch(r"(\d*)(-?)(\d*)", part)
+        if not part or not m or (not m.group(2) and not m.group(1)):
+            raise ToolError(f"Pages: cannot read '{part}' (use e.g. 1-3,5,8-)")
+        a = int(m.group(1) or 1)
+        b = int(m.group(3) or count) if m.group(2) else a
+        if not 1 <= a <= b <= count:
+            raise ToolError(f"Pages: {part} is outside 1–{count}")
+        pages += range(a - 1, b)
+    return pages
+
+
+@tool("pdf-merge", "folio", "PDF merge", "file", "Joins several PDFs into one, in the order given",
+      text("files", "PDF files, one per line"))
+def pdf_merge(files):
+    from pypdf import PdfWriter
+    from pypdf.errors import PdfReadError
+
+    paths = [file(x.strip().strip('"'), 300_000_000) for x in required(files, "files").splitlines() if x.strip()]
+    if len(paths) < 2:
+        raise ToolError("Give at least two PDF files, one per line")
+    w, total = PdfWriter(), 0
+    for p in paths:
+        try:
+            before = len(w.pages)
+            w.append(str(p))
+            total += len(w.pages) - before
+        except (PdfReadError, ValueError) as e:
+            raise ToolError(f"{p.name}: cannot read it ({e})") from None
+    target = _free_name(paths[0].with_name("merged.pdf"))
+    with open(target, "wb") as fh:
+        w.write(fh)
+    return f"{len(paths)} files, {total} pages → {target}"
+
+
+@tool("pdf-pages", "sever", "PDF pages", "file", "Copies chosen pages (1-3,5,8-) into a new PDF; the original stays",
+      path("path", "PDF"), line("pages", "Pages", "1"))
+def pdf_pages(path, pages):
+    from pypdf import PdfReader, PdfWriter
+    from pypdf.errors import PdfReadError
+
+    p = file(path, 300_000_000)
+    try:
+        r = PdfReader(p)
+        if r.is_encrypted:
+            raise ToolError("The PDF is encrypted")
+        picked = _page_spec(pages, len(r.pages))
+        w = PdfWriter()
+        for i in picked:
+            w.add_page(r.pages[i])
+    except PdfReadError as e:
+        raise ToolError(f"Cannot read the PDF ({e})") from None
+    tag = re.sub(r"[^\w-]", "_", pages.replace(" ", ""))[:40]
+    target = _free_name(p.with_name(f"{p.stem}-p{tag}.pdf"))
+    with open(target, "wb") as fh:
+        w.write(fh)
+    return f"{len(picked)} of {len(r.pages)} pages → {target}"
+
+
+@tool("image-convert", "recast", "Image convert", "file", "New format and size in a copy, metadata removed; the original stays",
+      path("path", "Image"), choice("format", "Format", "same", "jpeg", "png", "webp"),
+      line("max", "Longest side in pixels (empty: keep)"), line("quality", "Quality for JPEG/WebP", "85"))
+def image_convert(path, format, max, quality):
+    from PIL import Image, ImageOps, UnidentifiedImageError
+
+    p = file(path, 200_000_000)
+    q = number(quality, "Quality", 1, 100)
+    try:
+        im = ImageOps.exif_transpose(Image.open(p))
+    except (UnidentifiedImageError, OSError):
+        raise ToolError("This file cannot be opened as an image") from None
+    fmt = (im.format or Image.open(p).format or "PNG") if format == "same" else format.upper()
+    if max.strip():
+        side = number(max, "Longest side", 16, 20000)
+        im.thumbnail((side, side), Image.Resampling.LANCZOS)
+    if fmt == "JPEG" and im.mode not in ("RGB", "L"):
+        im = im.convert("RGB")
+    ext = {"JPEG": ".jpg", "PNG": ".png", "WEBP": ".webp"}.get(fmt, p.suffix)
+    target = _free_name(p.with_name(f"{p.stem}-{im.width}x{im.height}{ext}"))
+    im.save(target, format=fmt, **({"quality": q, "optimize": True} if fmt in ("JPEG", "WEBP") else {"optimize": True}))
+    return f"{im.width}×{im.height} {fmt} → {target}\n{size(p.stat().st_size)} → {size(target.stat().st_size)}, metadata removed"
