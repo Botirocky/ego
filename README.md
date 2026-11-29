@@ -1,6 +1,6 @@
 # ego
 
-A terminal workshop for looking into your own files, data, domains and network. 116 tools in one searchable place, each with a codename, a form and a saved result.
+A terminal workshop for looking into your own files, data, domains and network. 119 tools in one searchable place, each with a codename, a form and a saved result.
 
 ```
  █▀▀█ ▀▀▀█ ▀▀▀█│ █▀▀▀ █▀▀▀ █▀▀█
@@ -10,6 +10,7 @@ A terminal workshop for looking into your own files, data, domains and network. 
 
 - On start code rain falls across the screen, an eye develops out of the noise like a photo in a darkroom, and the wordmark drips into place. The eye then keeps watching from the home screen. Any key skips it
 - `ctrl+k` finds any tool by name, codename or task, `1`–`9` jump between categories, arrows move between cards, `f` marks a favorite, `h` opens the history of saved results, `ctrl+y` copies a result, and each tool remembers your last input
+- Once a day ego asks GitHub whether a newer release exists and says so; nothing else is sent
 - Every successful run is saved to `~/ego/output/<tool>/`, so nothing you found gets lost. Tools that handle secrets (passwords, tokens, TOTP, HMAC, JWT) never write their input or output to disk
 - Runs earn xp and levels, from intern to mirror; tools you have never tried give more
 - Three themes on `f4`: darkroom, violet, phosphor
@@ -30,6 +31,7 @@ From source anywhere: `uv run ego`.
     ego             start
     ego --no-intro  skip the boot animation
     ego --list      list every tool
+    ego --version   print the version
 
 Run a single tool without the interface, for scripts and pipes. Pick the tool by codename, id or number; text fields read stdin when it is piped:
 
@@ -135,68 +137,71 @@ Exit code 0 on success, 1 when the tool reports an error, 2 for a wrong tool or 
 | 72 | `arcade` | Roblox game | A game's visits, players online, favorites and dates, from a place link or ID |
 | 73 | `guild` | Roblox group | A community's members, owner, entry rules and shout |
 | 74 | `forge` | GitHub repository | Stars, forks, language, license, last push and latest release |
+| 75 | `mailbox` | Email address check | Syntax, whether the domain takes mail, disposable or free provider, role address |
 
 ### network
 
 | # | codename | tool | what it does |
 |---|---|---|---|
-| 75 | `district` | Subnet calculator | Network, broadcast, mask, address range, host count |
-| 76 | `overlap` | CIDR overlap | Which networks overlap (one per line) |
-| 77 | `echo` | Reverse DNS | Host name from an IP address (PTR) |
-| 78 | `pulse` | TCP ping | Latency over a TCP connection, no root needed |
-| 79 | `gates` | Port check | Open TCP ports on your own devices (use only on devices you own) |
-| 80 | `face` | My addresses | Local addresses and the IP the internet sees, with a VPN check |
-| 81 | `neighbors` | Local devices | Devices your machine sees on the LAN: IP, MAC, name, state |
-| 82 | `wake` | Wake-on-LAN | Wake a sleeping machine on your network with a magic packet |
-| 83 | `path` | Traceroute | The routers between you and a host, hop by hop |
-| 84 | `current` | Download speed | How fast your connection downloads, measured against Cloudflare |
-| 85 | `origin` | IP address owner | Which network, organisation and country an IP address is registered to (RDAP) |
-| 86 | `maker` | MAC vendor | Which company made a network card, from its MAC address |
+| 76 | `district` | Subnet calculator | Network, broadcast, mask, address range, host count |
+| 77 | `overlap` | CIDR overlap | Which networks overlap (one per line) |
+| 78 | `echo` | Reverse DNS | Host name from an IP address (PTR) |
+| 79 | `pulse` | TCP ping | Latency over a TCP connection, no root needed |
+| 80 | `gates` | Port check | Open TCP ports on your own devices (use only on devices you own) |
+| 81 | `face` | My addresses | Local addresses and the IP the internet sees, with a VPN check |
+| 82 | `neighbors` | Local devices | Devices your machine sees on the LAN: IP, MAC, name, state |
+| 83 | `wake` | Wake-on-LAN | Wake a sleeping machine on your network with a magic packet |
+| 84 | `path` | Traceroute | The routers between you and a host, hop by hop |
+| 85 | `current` | Download speed | How fast your connection downloads, measured against Cloudflare |
+| 86 | `origin` | IP address owner | Which network, organisation and country an IP address is registered to (RDAP) |
+| 87 | `maker` | MAC vendor | Which company made a network card, from its MAC address |
+| 88 | `atlas` | IP location | Approximate country, city, time zone and network of an IP address (empty: your own) |
+| 89 | `stopwatch` | HTTP timing | Where the time goes: DNS, connect, TLS, first byte and download |
 
 ### encoding
 
 | # | codename | tool | what it does |
 |---|---|---|---|
-| 87 | `mask` | Base64 | Encode and decode, URL-safe variant too |
-| 88 | `percent` | URL encoding | Percent-encode and decode |
-| 89 | `hex` | Hex | Text to hex and back |
-| 90 | `fingerprint` | Text hash | MD5, SHA-1, SHA-2, SHA-3 and BLAKE2 at once |
-| 91 | `stamp` | JWT decoder | Header and claims without verifying the signature, with expiry |
-| 92 | `glyphs` | Unicode inspector | Hidden and deceptive characters: invisible, direction overrides, look-alikes |
-| 93 | `entities` | HTML entities | < > & " and back |
-| 94 | `lineup` | Hash identifier | Guess which algorithm made a hash from its length and format |
-| 95 | `signet` | HMAC | Sign a message with a secret key, as webhooks and APIs do |
-| 96 | `spectrum` | Base32, Base85, Ascii85 | Encode or decode the other base encodings |
+| 90 | `mask` | Base64 | Encode and decode, URL-safe variant too |
+| 91 | `percent` | URL encoding | Percent-encode and decode |
+| 92 | `hex` | Hex | Text to hex and back |
+| 93 | `fingerprint` | Text hash | MD5, SHA-1, SHA-2, SHA-3 and BLAKE2 at once |
+| 94 | `stamp` | JWT decoder | Header and claims without verifying the signature, with expiry |
+| 95 | `glyphs` | Unicode inspector | Hidden and deceptive characters: invisible, direction overrides, look-alikes |
+| 96 | `entities` | HTML entities | < > & " and back |
+| 97 | `lineup` | Hash identifier | Guess which algorithm made a hash from its length and format |
+| 98 | `signet` | HMAC | Sign a message with a secret key, as webhooks and APIs do |
+| 99 | `spectrum` | Base32, Base85, Ascii85 | Encode or decode the other base encodings |
 
 ### generate
 
 | # | codename | tool | what it does |
 |---|---|---|---|
-| 97 | `key` | Password generator | Cryptographically strong passwords |
-| 98 | `strength` | Password strength | Estimated entropy and crack time (the password never leaves your machine) |
-| 99 | `id` | UUID generator | v4 (random), v7 (time-ordered), v5 (from a name) |
-| 100 | `token` | Random token | For API keys, secrets, salts |
-| 101 | `code` | QR code | A QR code in the terminal, also saved as PNG |
-| 102 | `time` | Timestamp | Unix time and dates both ways, empty for now |
-| 103 | `pin` | TOTP code | The current 2FA code for a secret you own, to test an authenticator setup |
-| 104 | `phrase` | Passphrase generator | Several random words: easy to type, hard to guess |
-| 105 | `dice` | Dice and random numbers | Roll dice like 3d6+2, or pick numbers in a range |
-| 106 | `audit` | IBAN and card number check | Validate an IBAN or a Luhn number (cards, IMEI) and show the check digit |
+| 100 | `key` | Password generator | Cryptographically strong passwords |
+| 101 | `strength` | Password strength | Estimated entropy and crack time (the password never leaves your machine) |
+| 102 | `id` | UUID generator | v4 (random), v7 (time-ordered), v5 (from a name) |
+| 103 | `token` | Random token | For API keys, secrets, salts |
+| 104 | `code` | QR code | A QR code in the terminal, also saved as PNG |
+| 105 | `time` | Timestamp | Unix time and dates both ways, empty for now |
+| 106 | `pin` | TOTP code | The current 2FA code for a secret you own, to test an authenticator setup |
+| 107 | `phrase` | Passphrase generator | Several random words: easy to type, hard to guess |
+| 108 | `dice` | Dice and random numbers | Roll dice like 3d6+2, or pick numbers in a range |
+| 109 | `audit` | IBAN and card number check | Validate an IBAN or a Luhn number (cards, IMEI) and show the check digit |
 
 ### machine
 
 | # | codename | tool | what it does |
 |---|---|---|---|
-| 107 | `ears` | My listening ports | What listens on your machine, which program, and whether the network can reach it |
-| 108 | `self` | System overview | Host, OS, uptime, load, memory, disks |
-| 109 | `hideout` | Leaked secrets | Keys, tokens and hardcoded passwords in your own code |
-| 110 | `crowd` | Top processes | What uses your CPU and memory right now |
-| 111 | `habits` | Autostart audit | Everything that starts by itself: autostart, services, timers, cron, Run keys |
-| 112 | `charge` | Battery | Charge, whether it is plugged in, and time left |
-| 113 | `fever` | Temperatures | CPU, GPU, disk and other sensor temperatures and fans |
-| 114 | `flow` | Network traffic | Live upload and download per network interface over two seconds |
-| 115 | `climate` | PATH audit | Missing, duplicate and writable folders in PATH, a common way to hijack commands |
-| 116 | `keyring` | SSH key audit | Your SSH keys: type, strength, passphrase, file permissions and authorized_keys |
+| 110 | `ears` | My listening ports | What listens on your machine, which program, and whether the network can reach it |
+| 111 | `self` | System overview | Host, OS, uptime, load, memory, disks |
+| 112 | `hideout` | Leaked secrets | Keys, tokens and hardcoded passwords in your own code |
+| 113 | `crowd` | Top processes | What uses your CPU and memory right now |
+| 114 | `habits` | Autostart audit | Everything that starts by itself: autostart, services, timers, cron, Run keys |
+| 115 | `charge` | Battery | Charge, whether it is plugged in, and time left |
+| 116 | `fever` | Temperatures | CPU, GPU, disk and other sensor temperatures and fans |
+| 117 | `flow` | Network traffic | Live upload and download per network interface over two seconds |
+| 118 | `climate` | PATH audit | Missing, duplicate and writable folders in PATH, a common way to hijack commands |
+| 119 | `keyring` | SSH key audit | Your SSH keys: type, strength, passphrase, file permissions and authorized_keys |
 
 ## Scope
 

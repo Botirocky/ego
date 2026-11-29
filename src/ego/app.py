@@ -1,4 +1,5 @@
 import getpass
+import re
 import socket
 import sys
 import time
@@ -18,7 +19,7 @@ from . import art
 from .state import OUTPUT, State, history, output_count, save_output
 from .tool import CATEGORIES, TOOLS, Tool, ToolError, cli, load, run
 
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 NEUTRAL = dict(foreground="#e6e4e1", background="#0e0e0f", surface="#141415", panel="#1b1b1d", warning="#d6a548",
                error="#e0634f", success="#7fb98b", dark=True)
 THEMES = [
@@ -528,6 +529,16 @@ class Ego(App):
         self.push_screen(MainScreen())
         if self.intro:
             self.push_screen(Boot())
+        if time.time() - self.state.data.get("update_checked", 0) > 86400:
+            self.check_update()
+
+    @work(thread=True, exit_on_error=False)
+    def check_update(self):
+        latest = newer_release(VERSION)
+        self.state.data["update_checked"] = time.time()
+        self.call_from_thread(self.state.save)
+        if latest:
+            self.call_from_thread(self.notify, f"ego {latest} is out: github.com/Botirocky/ego/releases", timeout=10)
 
     def cycle_theme(self):
         names = [t.name for t in THEMES]
@@ -535,6 +546,23 @@ class Ego(App):
         self.state.data["theme"] = self.theme
         self.state.save()
         self.notify(f"theme: {THEME_NAMES[self.theme]}", timeout=1.5)
+
+
+def newer_release(current: str) -> str | None:
+    import json
+    import urllib.request
+
+    req = urllib.request.Request("https://api.github.com/repos/Botirocky/ego/releases/latest", headers={"User-Agent": "ego"})
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            tag = json.loads(r.read(200_000)).get("tag_name", "")
+    except (OSError, ValueError):
+        return None
+
+    def parts(v):
+        return tuple(int(x) for x in re.findall(r"\d+", v)[:3])
+
+    return tag.lstrip("v") if tag and parts(tag) > parts(current) else None
 
 
 def main():
@@ -546,9 +574,12 @@ def main():
         code, out = cli(args[1:], sys.stdin)
         print(out, file=sys.stderr if code else sys.stdout)
         sys.exit(code)
+    if "--version" in args:
+        print(f"ego {VERSION}")
+        return
     if "--help" in args or "-h" in args:
         print(f"ego {VERSION} · a terminal workshop for looking into your own files, data, domains and network\n\n"
-              f"  ego                          start\n  ego --no-intro               skip the boot animation\n  ego --list                   list every tool\n"
+              f"  ego                          start\n  ego --no-intro               skip the boot animation\n  ego --list                   list every tool\n  ego --version                print the version\n"
               f"  ego run <tool> [field=value] run one tool without the interface (text fields also read stdin)\n"
               f"  ego run <tool> --help        show the fields of a tool\n\n"
               f"Outputs are saved to {OUTPUT}")

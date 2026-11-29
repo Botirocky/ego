@@ -227,3 +227,32 @@ def test_syraline_style_tools(tmp_path):
     im.save(tmp_path / "a.jpg")
     im.resize((100, 75)).save(tmp_path / "b.png")
     assert "1 group that look alike" in go("similar-images", folder=str(tmp_path), strictness="normal")
+
+
+def test_new_offline_paths(monkeypatch):
+    from ego import app
+
+    assert "private" in go("ip-geo", ip="192.168.1.5")
+    with pytest.raises(ToolError):
+        go("ip-geo", ip="nope")
+    with pytest.raises(ToolError):
+        go("email-check", email="a..b@example.com")
+    with pytest.raises(ToolError):
+        go("http-timing", url="ftp://example.com")
+
+    class Answer:
+        def __init__(self, tag):
+            self.tag = tag
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self, n):
+            return json.dumps({"tag_name": self.tag}).encode()
+
+    monkeypatch.setattr("urllib.request.urlopen", lambda *a, **k: Answer("v0.10.0"))
+    assert app.newer_release("0.9.3") == "0.10.0"
+    assert app.newer_release("0.10.0") is None

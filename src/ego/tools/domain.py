@@ -585,3 +585,40 @@ def github_repo(repo):
     except ToolError:
         rows.append(("latest release", "–"))
     return table(rows)
+
+
+DISPOSABLE = {"mailinator.com", "guerrillamail.com", "guerrillamail.info", "sharklasers.com", "10minutemail.com", "temp-mail.org",
+              "tempmail.com", "yopmail.com", "yopmail.fr", "trashmail.com", "getnada.com", "dispostable.com", "maildrop.cc",
+              "throwawaymail.com", "fakeinbox.com", "mintemail.com", "mohmal.com", "emailondeck.com", "tempr.email", "discard.email",
+              "mailnesia.com", "spamgourmet.com", "burnermail.io", "tempmailo.com", "1secmail.com", "inboxkitten.com", "mail.tm",
+              "moakt.com", "emailfake.com", "temp-mail.io", "minuteinbox.com", "mytemp.email"}
+FREE_MAIL = {"gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "yahoo.com", "icloud.com", "me.com",
+             "proton.me", "protonmail.com", "gmx.com", "gmx.net", "web.de", "aol.com", "zoho.com", "yandex.com", "mail.com",
+             "freemail.hu", "citromail.hu", "tutanota.com", "tuta.io", "fastmail.com"}
+ROLE = {"admin", "administrator", "info", "support", "help", "contact", "sales", "billing", "abuse", "postmaster", "hostmaster",
+        "webmaster", "noreply", "no-reply", "security", "office", "hello", "team", "marketing", "jobs", "hr", "privacy"}
+
+
+@tool("email-check", "mailbox", "Email address check", "domain", "Syntax, whether the domain takes mail, disposable or free provider, role address",
+      line("email", "Email address"), network=True)
+def email_check(email):
+    a = required(email, "email").strip().strip("<>")
+    m = re.fullmatch(r"([A-Za-z0-9!#$%&'*+/=?^_`{|}~.-]{1,64})@([A-Za-z0-9.-]{1,253}|xn--[A-Za-z0-9.-]+)", a)
+    if not m or ".." in a or m.group(1).startswith(".") or m.group(1).endswith("."):
+        raise ToolError(f"Not a valid email address: {a}")
+    local, dom = m.group(1), _domain(m.group(2))
+    base, _, tag = local.partition("+")
+    mx = sorted(records(dom, "MX"), key=lambda x: int(x.split()[0]) if x.split()[0].isdigit() else 99)
+    null_mx = any(x.split()[-1] == "." for x in mx)
+    fallback = not mx and bool(records(dom, "A"))
+    accepts = "no (null MX: the domain says it takes no mail)" if null_mx else "yes" if mx else \
+        "probably (no MX, falls back to the A record)" if fallback else "no (no MX or A record)"
+    rows = [("address", a), ("local part", local), ("domain", dom), ("takes mail", accepts),
+            ("mail servers", ", ".join(x.split()[-1].rstrip(".") for x in mx[:4]) or "–"),
+            ("disposable", "yes" if dom in DISPOSABLE else "no (not on the built-in list)"),
+            ("provider", "free webmail" if dom in FREE_MAIL else "own or company domain"),
+            ("role address", "yes (a shared inbox, not one person)" if base.lower() in ROLE else "no"),
+            ("plus tag", tag or "–")]
+    if dom in ("gmail.com", "googlemail.com"):
+        rows.append(("gmail form", f"{base.replace('.', '').lower()}@gmail.com (dots and +tags do not matter)"))
+    return table(rows) + "\n\nThis checks the domain only. Whether the mailbox exists is not probed"

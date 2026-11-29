@@ -289,3 +289,90 @@ def mac_vendor(mac):
     vendor = data.decode(errors="replace").strip() if code == 200 else "unknown"
     return table([("prefix", ":".join(m[i:i + 2] for i in range(0, 6, 2)).lower()), ("vendor", vendor),
                   ("multicast", "yes" if first & 1 else "no")]) + note
+
+
+@tool("ip-geo", "atlas", "IP location", "network", "Approximate country, city, time zone and network of an IP address (empty: your own)",
+      line("ip", "IP address (empty: mine)"), network=True)
+def ip_geo(ip):
+    s = ip.strip()
+    if s:
+        try:
+            addr = ipaddress.ip_address(s)
+        except ValueError:
+            raise ToolError(f"Invalid IP address: {s}") from None
+        if not addr.is_global:
+            return f"{addr} is a private or special address: it has no location outside your network"
+    rows = None
+    try:
+        j = json.loads(fetch(f"https://ipwho.is/{s}", max_bytes=200_000)[3])
+        if j.get("success"):
+            c, tz = j.get("connection") or {}, j.get("timezone") or {}
+            rows = [("ip", j.get("ip")), ("country", f"{j.get('country', '–')} ({j.get('country_code', '?')})"),
+                    ("region", j.get("region") or "–"), ("city", j.get("city") or "–"),
+                    ("coordinates", f"{j.get('latitude')}, {j.get('longitude')}"), ("time zone", f"{tz.get('id', '–')} (UTC{tz.get('utc', '')})"),
+                    ("network", f"AS{c.get('asn', '?')} {c.get('org') or ''}".strip()), ("provider", c.get("isp") or "–"), ("source", "ipwho.is")]
+        elif s:
+            raise ToolError(j.get("message") or "Lookup failed")
+    except (ToolError, json.JSONDecodeError) as e:
+        if isinstance(e, ToolError) and not str(e).startswith("Unreachable"):
+            raise
+    if rows is None:
+        try:
+            j = json.loads(fetch(f"https://ipinfo.io/{s + '/' if s else ''}json", max_bytes=200_000)[3])
+        except json.JSONDecodeError:
+            raise ToolError("Both location services failed, try again later") from None
+        if "ip" not in j:
+            raise ToolError("Both location services failed, try again later")
+        rows = [("ip", j.get("ip")), ("country", j.get("country") or "–"), ("region", j.get("region") or "–"),
+                ("city", j.get("city") or "–"), ("coordinates", (j.get("loc") or "–").replace(",", ", ")),
+                ("time zone", j.get("timezone") or "–"), ("network", j.get("org") or "–"), ("hostname", j.get("hostname") or "–"),
+                ("source", "ipinfo.io")]
+    return table(rows) + "\n\nIP locations are estimates at city level at best; for mobile and VPN addresses often only the country is right"
+
+
+@tool("http-timing", "stopwatch", "HTTP timing", "network", "Where the time goes: DNS, connect, TLS, first byte and download",
+      line("url", "URL"), network=True)
+def http_timing(url):
+    import ssl
+    from urllib.parse import urlsplit
+
+    u = required(url, "URL")
+    r = urlsplit(u if "://" in u else "https://" + u)
+    if r.scheme not in ("http", "https") or not r.hostname:
+        raise ToolError("Expected an http(s) URL")
+    host, port = r.hostname, r.port or (443 if r.scheme == "https" else 80)
+    marks = [("start", time.perf_counter())]
+    try:
+        info = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        marks.append(("DNS", time.perf_counter()))
+        sock = socket.create_connection(info[0][4][:2], timeout=10)
+        marks.append(("connect", time.perf_counter()))
+        if r.scheme == "https":
+            sock = ssl.create_default_context().wrap_socket(sock, server_hostname=host)
+            marks.append(("TLS", time.perf_counter()))
+        path = (r.path or "/") + (f"?{r.query}" if r.query else "")
+        sock.sendall(f"GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: ego\r\nAccept: */*\r\nConnection: close\r\n\r\n".encode())
+        first = sock.recv(65536)
+        marks.append(("first byte", time.perf_counter()))
+        total = len(first)
+        while total < 20_000_000:
+            chunk = sock.recv(65536)
+            if not chunk:
+                break
+            total += len(chunk)
+        marks.append(("download", time.perf_counter()))
+        sock.close()
+    except socket.gaierror:
+        raise ToolError(f"Name not found: {host}") from None
+    except ssl.SSLError as e:
+        raise ToolError(f"TLS failed: {e.reason or e}") from None
+    except OSError as e:
+        raise ToolError(f"Connection failed: {e}") from None
+    status = first.split(b"\r\n", 1)[0].decode(errors="replace")
+    whole = marks[-1][1] - marks[0][1]
+    rows = []
+    for (_, a), (name, b) in zip(marks, marks[1:]):
+        ms = (b - a) * 1000
+        rows.append((name, f"{ms:8.1f} ms", "█" * max(1, round(ms / whole / 1000 * 40)) if whole else ""))
+    return (f"{status} · {info[0][4][0]} · {total / 1024:.1f} KB\n\n" + table(rows) +
+            f"\n\ntotal {whole * 1000:.1f} ms (one request, no redirects followed)")
