@@ -1,11 +1,19 @@
 [project]
 name = "ego"
-version = "0.5.0"
-description = "Terminálos műhely a saját fájljaid, adataid, domainjeid és hálózatod átvilágításához"
+version = "0.6.0"
+description = "A terminal workshop for looking into your own files, data, domains and network"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.12"
-dependencies = ["textual>=3", "dnspython>=2.6", "pillow>=10", "pypdf>=4", "qrcode>=7", "psutil>=5.9"]
+dependencies = [
+    "textual>=3",
+    "dnspython>=2.6",
+    "pillow>=10",
+    "pypdf>=4",
+    "qrcode>=7",
+    "psutil>=5.9",
+    "zxing-cpp>=3.2.0.post1",
+]
 
 [project.scripts]
 ego = "ego.app:main"

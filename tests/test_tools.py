@@ -204,3 +204,26 @@ def test_rain_and_drip_keep_their_width():
         lines = plain(art.rain(80, 20, f)).split("\n")
         assert len(lines) == 20 and all(cell_len(x) == 80 for x in lines)
     assert "┃" in plain(art.drip(60))
+
+
+def test_syraline_style_tools(tmp_path):
+    import qrcode
+    from PIL import Image
+
+    assert go("defang", data="https://a.example.com 10.0.0.1", mode="defang") == "hxxps[://]a[.]example[.]com 10[.]0[.]0[.]1"
+    assert go("defang", data="hxxps[://]a[.]example[.]com", mode="refang") == "https://a.example.com"
+    out = go("url-clean", data="https://www.google.com/url?q=https://s.example.com/p?id=4%26utm_source=x&sa=D")
+    assert out.startswith("https://s.example.com/p?id=4\n")
+    assert "2016-04-30 11:18:25" in go("snowflake", id="175928847299117063", platform="discord")
+    with pytest.raises(ToolError):
+        go("snowflake", id="12", platform="discord")
+    hdr = ("Authentication-Results: x; spf=fail; dkim=pass; dmarc=fail\nFrom: <a@bank.com>\nReply-To: <b@gmail.com>\n"
+           "Received: from a.b by c.d; Sat, 28 Nov 2026 10:00:00 +0000\n")
+    out = go("mail-headers", data=hdr)
+    assert "Reply-To domain (gmail.com)" in out and "SPF result: fail" in out
+    qrcode.make("ego-test").save(tmp_path / "q.png")
+    assert "ego-test" in go("qr-read", path=str(tmp_path / "q.png"))
+    im = Image.effect_mandelbrot((200, 150), (-2, -1.2, 1, 1.2), 50).convert("RGB")
+    im.save(tmp_path / "a.jpg")
+    im.resize((100, 75)).save(tmp_path / "b.png")
+    assert "1 group that look alike" in go("similar-images", folder=str(tmp_path), strictness="normal")

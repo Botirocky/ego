@@ -12,7 +12,7 @@ import zipfile
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from ..tool import ToolError, directory, file, folder, line, number, path, required, size, table, tool
+from ..tool import ToolError, choice, directory, file, folder, line, number, path, required, size, table, tool
 
 MAGIC = [
     (b"\x7fELF", "ELF executable/library"), (b"MZ", "Windows PE (exe/dll)"), (b"%PDF", "PDF"),
@@ -593,3 +593,83 @@ def code_lines(folder):
     rows = sorted(((k, *v, v[1] - v[2] - v[3]) for k, v in stats.items()), key=lambda r: -r[5])
     total = [sum(r[i] for r in rows) for i in range(1, 6)]
     return table(rows + [("total", *total)], ("language", "files", "lines", "blank", "comment", "code"))
+
+
+@tool("qr-read", "decipher", "QR and barcode reader", "file", "Reads every QR code and barcode in an image (EAN, Code 128, Data Matrix, PDF417…)",
+      path("path", "Image"))
+def qr_read(path):
+    import zxingcpp
+    from PIL import Image, UnidentifiedImageError
+
+    p = file(path, 60_000_000)
+    try:
+        im = Image.open(p)
+        im.load()
+    except (UnidentifiedImageError, OSError):
+        raise ToolError("Not a readable image") from None
+    found = zxingcpp.read_barcodes(im.convert("RGB"))
+    if not found:
+        return "No QR code or barcode found (try a sharper or tighter crop)"
+    out = []
+    for i, b in enumerate(found, 1):
+        t = b.text
+        note = "  ← link: check it with route/rinse before opening" if re.match(r"(?i)https?://", t) else ""
+        out.append(f"{i}. {b.format.name}{note}\n{t}")
+    return "\n\n".join(out)
+
+
+IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".tif", ".tiff", ".heic"}
+
+
+def _dhash(p: Path) -> int:
+    from PIL import Image
+
+    with Image.open(p) as im:
+        im.draft("L", (64, 64))
+        px = im.convert("L").resize((9, 8)).tobytes()
+    return sum(1 << i for i, (a, b) in enumerate((px[r * 9 + c], px[r * 9 + c + 1]) for r in range(8) for c in range(8)) if a > b)
+
+
+@tool("similar-images", "kin", "Similar images", "file", "Groups pictures that look alike even when resized, recompressed or slightly edited",
+      folder("folder", "Folder"), choice("strictness", "Strictness", "normal", "strict", "loose"))
+def similar_images(folder, strictness):
+    from PIL import Image
+
+    root = directory(folder)
+    limit = {"strict": 4, "normal": 8, "loose": 12}[strictness]
+    hashes: list[tuple[Path, int]] = []
+    for base, dirs, names in os.walk(root):
+        dirs[:] = [x for x in dirs if not x.startswith(".")]
+        for name in names:
+            p = Path(base) / name
+            if p.suffix.lower() in IMAGE_EXT:
+                try:
+                    hashes.append((p, _dhash(p)))
+                except (OSError, ValueError, Image.DecompressionBombError):
+                    pass
+            if len(hashes) > 5000:
+                raise ToolError("More than 5,000 images, pick a narrower folder")
+    parent = list(range(len(hashes)))
+
+    def top(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for i in range(len(hashes)):
+        for j in range(i + 1, len(hashes)):
+            if (hashes[i][1] ^ hashes[j][1]).bit_count() <= limit:
+                parent[top(j)] = top(i)
+    groups: dict[int, list[int]] = defaultdict(list)
+    for i in range(len(hashes)):
+        groups[top(i)].append(i)
+    alike = sorted((g for g in groups.values() if len(g) > 1), key=len, reverse=True)
+    if not alike:
+        return f"{len(hashes)} images checked, none look alike"
+    out = [f"{len(hashes)} images, {len(alike)} group{"s" if len(alike) > 1 else ""} that look alike\n"]
+    for g in alike[:60]:
+        first = hashes[g[0]][1]
+        out.append(f"{len(g)} images")
+        out += [f"  {(hashes[i][1] ^ first).bit_count():>2}  {hashes[i][0].relative_to(root)}" for i in g]
+    return "\n".join(out) + "\n\nNumber = difference from the first image (0 = same picture)"

@@ -8,7 +8,7 @@ import urllib.request
 from datetime import datetime, timezone
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from ..tool import ToolError, choice, line, required, table, tool
+from ..tool import ToolError, choice, line, required, table, text, tool
 
 UA = "ego/0.1 (+https://github.com/Botirocky/ego)"
 DOMAIN = re.compile(r"^(?=.{1,253}$)(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+$")
@@ -342,3 +342,246 @@ def punycode(domain):
     if ascii_ != uni and any(ord(c) > 127 for c in uni):
         out += "\n\nThis name contains non-ASCII letters. Check it is not a look-alike of a familiar site"
     return out
+
+
+FANG = re.compile(r"\b(?:https?://)?(?:[\w-]+\.)+[a-z]{2,}(?:/[^\s<>\"']*)?|\b\d{1,3}(?:\.\d{1,3}){3}\b|\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+", re.I)
+
+
+@tool("defang", "muzzle", "Defang and refang", "domain", "Make URLs, IPs and emails unclickable for reports, or restore them",
+      text("data", "Text with URLs, IPs or emails"), choice("mode", "Mode", "defang", "refang"))
+def defang(data, mode):
+    s = required(data, "text")
+    if mode == "refang":
+        for a, b in ((r"h[xX]{2}p", "http"), (r"\[(://|:)\]", r"\1"), (r"\[\.\]|\(\.\)|\{\.\}|\[dot\]|\(dot\)", "."),
+                     (r"\[@\]|\[at\]|\(at\)", "@")):
+            s = re.sub(a, b, s, flags=re.I)
+        return s
+
+    def one(m):
+        x = re.sub(r"^http", "hxxp", m.group(), flags=re.I).replace("://", "[://]", 1)
+        return x.replace(".", "[.]").replace("@", "[@]")
+
+    return FANG.sub(one, s)
+
+
+REDIRECTS = {"google.": ("q", "url"), "l.facebook.com": ("u",), "lm.facebook.com": ("u",), "l.instagram.com": ("u",),
+             "safelinks.protection.outlook.com": ("url",), "youtube.com": ("q",), "t.umblr.com": ("z",), "out.reddit.com": ("url",),
+             "steamcommunity.com": ("url",), "slack-redir.net": ("url",)}
+EXTRA_TRACKING = re.compile(r"^(_ga|_gl|_ke|oly_enc_id|oly_anon_id|vero_id|vero_conv|s_cid|rb_clickid|epik|pk_\w+|mtm_\w+|hsa_\w+|"
+                            r"__s|wickedid|spm|scm|share_id|feature|xmt|trk|trkCampaign|sc_cid|cvid|ocid)$", re.I)
+
+
+def _clean_url(u: str) -> tuple[str, list[str]]:
+    removed = []
+    for _ in range(3):
+        r = urlsplit(u)
+        host = (r.hostname or "").lower()
+        keys = next((v for k, v in REDIRECTS.items() if k in host), ())
+        target = next((v for k, v in parse_qsl(r.query) if k in keys and v.startswith("http")), None)
+        if not target:
+            break
+        removed.append(f"redirect via {host}")
+        u = target
+    r = urlsplit(u)
+    params = parse_qsl(r.query, keep_blank_values=True)
+    keep = [(k, v) for k, v in params if not (TRACKING.match(k) or EXTRA_TRACKING.match(k))]
+    removed += [k for k, _ in params if (k, _) not in keep]
+    return urlunsplit((r.scheme, r.netloc, r.path, urlencode(keep), r.fragment)), removed
+
+
+@tool("url-clean", "rinse", "Tracking URL cleaner", "domain", "Strips tracking parameters and unwraps Google, Facebook and Outlook redirects in a whole text",
+      text("data", "Text or URLs"))
+def url_clean(data):
+    s = required(data, "text")
+    report = []
+
+    def one(m):
+        clean, removed = _clean_url(m.group())
+        if removed:
+            report.append((clean[:90], ", ".join(removed)[:80]))
+        return clean
+
+    out = re.sub(r"https?://[^\s<>\"']+", one, s)
+    if not report:
+        return out + "\n\nNothing to remove"
+    return out + f"\n\n{len(report)} URLs cleaned\n" + table(report, ("clean URL", "removed"))
+
+
+def _auth(value: str) -> dict:
+    return {k.lower(): v.lower() for k, v in re.findall(r"\b(spf|dkim|dmarc|arc)=(\w+)", value, re.I)}
+
+
+def _dom(addr: str) -> str:
+    from email.utils import parseaddr
+
+    a = parseaddr(addr or "")[1]
+    return a.rpartition("@")[2].lower().strip(">") if "@" in a else ""
+
+
+@tool("mail-headers", "postmark", "Email header analyzer", "domain", "Route, delays, SPF/DKIM/DMARC results and spoofing signs from raw headers",
+      text("data", "Raw email headers"))
+def mail_headers(data):
+    from email.parser import HeaderParser
+    from email.utils import parsedate_to_datetime
+
+    h = HeaderParser().parsestr(required(data, "headers").lstrip())
+    if not h.keys():
+        raise ToolError("No headers found (paste them starting with e.g. Received: or From:)")
+    rows = [(k, re.sub(r"\s+", " ", h[k])[:110]) for k in ("From", "Reply-To", "Return-Path", "To", "Subject", "Date", "Message-ID",
+                                                           "X-Mailer", "User-Agent", "X-Originating-IP") if h[k]]
+    out = table(rows)
+    hops = []
+    for raw in reversed(h.get_all("Received") or []):
+        raw = re.sub(r"\s+", " ", raw)
+        src = re.search(r"from\s+([^\s;]+)(?:\s+\(([^)]*)\))?", raw)
+        by = re.search(r"by\s+([^\s;]+)", raw)
+        when = None
+        if ";" in raw:
+            try:
+                when = parsedate_to_datetime(raw.rsplit(";", 1)[1].strip())
+            except (TypeError, ValueError, IndexError):
+                pass
+        hops.append([src.group(1) if src else "?", by.group(1) if by else "?", when])
+    if hops:
+        rows, prev = [], None
+        for i, (frm, by, when) in enumerate(hops, 1):
+            delay = "–"
+            if when and prev:
+                try:
+                    delay = f"{(when - prev).total_seconds():+.0f} s"
+                except TypeError:
+                    pass
+            rows.append((i, frm[:40], by[:40], when.strftime("%Y-%m-%d %H:%M:%S %z") if when else "?", delay))
+            prev = when or prev
+        out += "\n\nRoute (first hop first)\n" + table(rows, ("#", "from", "by", "time", "delay"))
+    auth = {}
+    for v in (h.get_all("Authentication-Results") or []) + (h.get_all("ARC-Authentication-Results") or []):
+        for k, r in _auth(v).items():
+            auth.setdefault(k, r)
+    if h["Received-SPF"]:
+        auth.setdefault("spf", h["Received-SPF"].split()[0].lower())
+    if auth:
+        out += "\n\nAuthentication\n" + table([(k, v, "" if v == "pass" else "check") for k, v in auth.items()])
+    warn = []
+    f = _dom(h["From"])
+    for name in ("Reply-To", "Return-Path"):
+        d = _dom(h[name])
+        if f and d and not (d == f or d.endswith("." + f) or f.endswith("." + d)):
+            warn.append(f"{name} domain ({d}) differs from From ({f})")
+    mid = re.search(r"@([\w.-]+)>?", h["Message-ID"] or "")
+    if f and mid and f.split(".")[-2:] != mid.group(1).lower().split(".")[-2:]:
+        warn.append(f"Message-ID domain ({mid.group(1)}) differs from From ({f}), common with mailing services")
+    warn += [f"{k.upper()} result: {v}" for k, v in auth.items() if v in ("fail", "softfail", "none", "permerror", "temperror")]
+    out += "\n\nSigns\n" + ("\n".join(f"! {w}" for w in warn) if warn else "nothing suspicious in the headers")
+    return out
+
+
+def _api(url: str, what: str):
+    code, _, _, data = fetch(url, max_bytes=3_000_000, timeout=12)
+    if code == 404:
+        raise ToolError(f"{what} not found")
+    if code == 429 or code == 403:
+        raise ToolError(f"Rate limited by the service ({code}), try again later")
+    if code != 200:
+        raise ToolError(f"{what}: the service answered {code}")
+    try:
+        return json.loads(data)
+    except json.JSONDecodeError:
+        raise ToolError(f"{what}: unreadable answer") from None
+
+
+def _iso(value) -> str:
+    if not value:
+        return "–"
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).strftime("%Y-%m-%d %H:%M")
+    except ValueError:
+        return str(value)[:19]
+
+
+@tool("discord-invite", "summons", "Discord invite", "domain", "Public server info behind an invite: name, members online, channel, expiry",
+      line("code", "Invite code or link"), network=True)
+def discord_invite(code):
+    c = re.sub(r"^(https?://)?(www\.)?(discord(app)?\.(gg|com|io|me)/(invite/)?)", "", required(code, "invite"), flags=re.I).strip("/ ")
+    if not re.fullmatch(r"[\w-]{2,40}", c):
+        raise ToolError("That does not look like an invite code")
+    j = _api(f"https://discord.com/api/v10/invites/{c}?with_counts=true&with_expiration=true", "Invite")
+    g, ch = j.get("guild") or {}, j.get("channel") or {}
+    created = "–"
+    if g.get("id", "").isdigit():
+        created = datetime.fromtimestamp(((int(g["id"]) >> 22) + 1420070400000) / 1000, timezone.utc).strftime("%Y-%m-%d")
+    rows = [("server", g.get("name", "–")), ("server id", g.get("id", "–")), ("created", created),
+            ("description", (g.get("description") or "–")[:100]), ("members", f"{j.get('approximate_member_count', 0):,}"),
+            ("online", f"{j.get('approximate_presence_count', 0):,}"), ("channel", f"#{ch.get('name', '?')}"),
+            ("verification level", g.get("verification_level", "–")), ("expires", _iso(j.get("expires_at")) if j.get("expires_at") else "never"),
+            ("vanity URL", g.get("vanity_url_code") or "–"), ("features", ", ".join(sorted(g.get("features", [])))[:110] or "–")]
+    return table(rows)
+
+
+@tool("roblox-game", "arcade", "Roblox game", "domain", "A game's visits, players online, favorites and dates, from a place link or ID",
+      line("id", "Place link, place ID or universe ID"), choice("kind", "The number is a", "place ID", "universe ID"), network=True)
+def roblox_game(id, kind):
+    s = required(id, "ID")
+    m = re.search(r"/games/(\d+)", s)
+    n = m.group(1) if m else s.strip()
+    if not n.isdigit():
+        raise ToolError("Expected a number or a roblox.com/games/… link")
+    universe = n
+    if m or kind == "place ID":
+        universe = str(_api(f"https://apis.roblox.com/universes/v1/places/{n}/universe", "Place").get("universeId") or "")
+        if not universe:
+            raise ToolError("Place not found")
+    data = _api(f"https://games.roblox.com/v1/games?universeIds={universe}", "Game").get("data") or []
+    if not data:
+        raise ToolError("Game not found")
+    g = data[0]
+    c = g.get("creator") or {}
+    rows = [("name", g.get("name")), ("universe id", universe), ("root place id", g.get("rootPlaceId")),
+            ("creator", f"{c.get('name', '?')} ({c.get('type', '?')})"), ("playing now", f"{g.get('playing', 0):,}"),
+            ("visits", f"{g.get('visits', 0):,}"), ("favorites", f"{g.get('favoritedCount', 0):,}"), ("max players", g.get("maxPlayers")),
+            ("genre", g.get("genre") or "–"), ("created", _iso(g.get("created"))), ("updated", _iso(g.get("updated"))),
+            ("description", re.sub(r"\s+", " ", g.get("description") or "–")[:120])]
+    return table(rows)
+
+
+@tool("roblox-group", "guild", "Roblox group", "domain", "A community's members, owner, entry rules and shout",
+      line("id", "Group link or ID"), network=True)
+def roblox_group(id):
+    s = required(id, "ID")
+    m = re.search(r"/(?:groups|communities)/(\d+)", s)
+    n = m.group(1) if m else s.strip()
+    if not n.isdigit():
+        raise ToolError("Expected a number or a roblox.com/groups/… link")
+    g = _api(f"https://groups.roblox.com/v1/groups/{n}", "Group")
+    shout = g.get("shout") or {}
+    rows = [("name", g.get("name")), ("id", g.get("id")), ("members", f"{g.get('memberCount', 0):,}"),
+            ("owner", (g.get("owner") or {}).get("username", "none")), ("public entry", "yes" if g.get("publicEntryAllowed") else "no"),
+            ("locked", "yes" if g.get("isLocked") else "no"), ("verified", "yes" if g.get("hasVerifiedBadge") else "no"),
+            ("shout", re.sub(r"\s+", " ", shout.get("body") or "–")[:100]),
+            ("description", re.sub(r"\s+", " ", g.get("description") or "–")[:120])]
+    return table(rows)
+
+
+@tool("github-repo", "forge", "GitHub repository", "domain", "Stars, forks, language, license, last push and latest release",
+      line("repo", "owner/repo or link"), network=True)
+def github_repo(repo):
+    s = re.sub(r"^(https?://)?(www\.)?github\.com/", "", required(repo, "repository"), flags=re.I).removesuffix(".git").strip("/")
+    parts = s.split("/")
+    if len(parts) < 2 or not all(re.fullmatch(r"[\w.-]+", p) for p in parts[:2]):
+        raise ToolError("Expected owner/repo or a github.com link")
+    o, r = parts[:2]
+    j = _api(f"https://api.github.com/repos/{o}/{r}", "Repository")
+    rows = [("name", j.get("full_name")), ("description", (j.get("description") or "–")[:110]),
+            ("stars", f"{j.get('stargazers_count', 0):,}"), ("forks", f"{j.get('forks_count', 0):,}"),
+            ("watchers", f"{j.get('subscribers_count', 0):,}"), ("open issues + PRs", j.get("open_issues_count")),
+            ("language", j.get("language") or "–"), ("license", (j.get("license") or {}).get("spdx_id") or "none"),
+            ("default branch", j.get("default_branch")), ("size", f"{j.get('size', 0) / 1024:.1f} MB"),
+            ("created", _iso(j.get("created_at"))), ("last push", _iso(j.get("pushed_at"))),
+            ("archived", "yes" if j.get("archived") else "no"), ("fork of", (j.get("parent") or {}).get("full_name") or "–"),
+            ("topics", ", ".join(j.get("topics", []))[:110] or "–")]
+    try:
+        rel = _api(f"https://api.github.com/repos/{o}/{r}/releases/latest", "Release")
+        rows.append(("latest release", f"{rel.get('tag_name')} · {_iso(rel.get('published_at'))}"))
+    except ToolError:
+        rows.append(("latest release", "–"))
+    return table(rows)

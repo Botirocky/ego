@@ -417,3 +417,32 @@ def ini(data):
     for s in cp.sections():
         out.append(f"[{s}]\n" + table([(k, show(k, v)) for k, v in cp.items(s, raw=True)]))
     return "\n\n".join(out) or "No sections"
+
+
+SNOWFLAKE = {"discord": (1420070400000, ("worker", "process")), "x / twitter": (1288834974657, ("datacenter", "worker")),
+             "instagram": (1314220021721, ())}
+
+
+@tool("snowflake", "flake", "Snowflake decoder", "data", "When a Discord, X or Instagram ID was created, and what else is packed into it",
+      line("id", "Snowflake ID"), choice("platform", "Platform", "discord", "x / twitter", "instagram"))
+def snowflake(id, platform):
+    from datetime import datetime, timezone
+
+    s = required(id, "ID")
+    m = re.search(r"\d{15,20}", s)
+    if not m:
+        raise ToolError("Expected a 15–20 digit ID")
+    n = int(m.group())
+    epoch, parts = SNOWFLAKE[platform]
+    if platform == "instagram":
+        ms = (n >> 23) + epoch
+        extra = [("shard", (n >> 10) & 0x1FFF), ("sequence", n & 0x3FF)]
+    else:
+        ms = (n >> 22) + epoch
+        extra = [(parts[0], (n >> 17) & 0x1F), (parts[1], (n >> 12) & 0x1F), ("increment", n & 0xFFF)]
+    when = datetime.fromtimestamp(ms / 1000, timezone.utc)
+    age = datetime.now(timezone.utc) - when
+    rows = [("id", n), ("created (UTC)", when.strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]),
+            ("created (local)", when.astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")), ("unix ms", ms),
+            ("age", f"{age.days // 365} years {age.days % 365} days" if age.days >= 0 else "in the future: wrong platform?")] + extra
+    return table(rows)
