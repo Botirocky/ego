@@ -39,6 +39,7 @@ CATEGORIES = [
     ("encoding", "encoding"),
     ("generate", "generate"),
     ("machine", "machine"),
+    ("flipper", "flipper"),
 ]
 TOOLS: dict[str, Tool] = {}
 
@@ -126,7 +127,7 @@ def table(rows: list[tuple], header: tuple | None = None) -> str:
 
 def load() -> dict[str, Tool]:
     if not TOOLS:
-        for m in ("data", "text", "files", "domain", "network", "encoding", "generate", "machine"):
+        for m in ("data", "text", "files", "domain", "network", "encoding", "generate", "machine", "flipper"):
             importlib.import_module(f"ego.tools.{m}")
     return TOOLS
 

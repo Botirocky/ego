@@ -33,7 +33,7 @@ jobs:
           uv run --with pyinstaller pyinstaller --noconfirm --onefile --name ego
           --icon packaging/ego.ico
           --collect-all textual --collect-submodules ego --collect-data ego
-          --collect-submodules dns --hidden-import psutil --hidden-import zxingcpp
+          --collect-submodules dns --hidden-import psutil --hidden-import zxingcpp --hidden-import serial.tools.list_ports
           src/ego/__main__.py
       - run: dist/ego.exe --list
       - uses: actions/upload-artifact@v4

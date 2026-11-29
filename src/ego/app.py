@@ -39,7 +39,7 @@ from . import art
 from .state import OUTPUT, STATE, State, export, history, output_count, save_output
 from .tool import CATEGORIES, TOOLS, Tool, ToolError, cli, load, run
 
-VERSION = "0.9.0"
+VERSION = "0.10.0"
 NEUTRAL = dict(foreground="#e6e4e1", background="#0e0e0f", surface="#141415", panel="#1b1b1d", warning="#d6a548",
                error="#e0634f", success="#7fb98b", dark=True)
 THEMES = [
@@ -52,7 +52,7 @@ THEMES = [
 ]
 THEME_NAMES = {"ego-darkroom": "darkroom", "ego-violet": "violet", "ego-phosphor": "phosphor"}
 CATEGORY_NAME = dict(CATEGORIES)
-SENSITIVE = {"password", "password-strength", "passphrase", "token", "totp", "hmac", "jwt", "ini", "check-digit"}
+SENSITIVE = {"password", "password-strength", "passphrase", "token", "totp", "hmac", "jwt", "ini", "check-digit", "flipper-file"}
 
 
 def short_path(p: Path) -> str:
@@ -150,7 +150,7 @@ class Home(Horizontal):
             yield Label("recent", classes="label")
             yield Vertical(id="recent")
             yield Static("   ".join(f"[$ego-dim on $panel] {k} [/] [$ego-muted]{m}[/]" for k, m in
-                                    (("ctrl k", "search"), ("1–9", "category"), ("f", "favorite"), ("h", "history"), ("s", "settings"), ("f4", "theme"), ("q", "quit"))), id="keys")
+                                    (("ctrl k", "search"), ("1–0", "category"), ("f", "favorite"), ("h", "history"), ("s", "settings"), ("f4", "theme"), ("q", "quit"))), id="keys")
 
     def on_mount(self):
         self.refresh_home()
@@ -177,7 +177,7 @@ class Home(Horizontal):
 class MainScreen(Screen):
     BINDINGS = [Binding("ctrl+k", "search", "search"), Binding("f4", "theme", "theme"), Binding("q", "app.quit", "quit"),
                 Binding("h", "history", "history"), Binding("s", "settings", "settings"),
-                Binding("escape", "category(0)", show=False)] + [Binding(str(i + 1), f"category({i})", show=False) for i in range(len(CATEGORIES) + 1)]
+                Binding("escape", "category(0)", show=False)] + [Binding(str((i + 1) % 10), f"category({i})", show=False) for i in range(len(CATEGORIES) + 1)]
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="header"):

@@ -1,6 +1,6 @@
 # ego
 
-A terminal workshop for looking into your own files, data, domains and network. 119 tools in one searchable place, each with a codename, a form and a saved result.
+A terminal workshop for looking into your own files, data, domains and network. 124 tools in one searchable place, each with a codename, a form and a saved result.
 
 ```
  █▀▀█ ▀▀▀█ ▀▀▀█│ █▀▀▀ █▀▀▀ █▀▀█
@@ -9,7 +9,7 @@ A terminal workshop for looking into your own files, data, domains and network. 
 ```
 
 - On start code rain falls across the screen, an eye develops out of the noise like a photo in a darkroom, and the wordmark drips into place. The eye then keeps watching from the home screen. Any key skips it
-- `ctrl+k` finds any tool by name, codename or task, `1`–`9` jump between categories, arrows move between cards, `f` marks a favorite, `h` opens the history of saved results, `s` opens the settings (boot animation, update notice, theme, results folder, reset progress), `ctrl+y` copies a result, `ctrl+t` sends it into another tool, `ctrl+s` saves it as .txt, .md or .json, and each tool remembers your last input
+- `ctrl+k` finds any tool by name, codename or task, `1`–`9` and `0` jump between categories, arrows move between cards, `f` marks a favorite, `h` opens the history of saved results, `s` opens the settings (boot animation, update notice, theme, results folder, reset progress), `ctrl+y` copies a result, `ctrl+t` sends it into another tool, `ctrl+s` saves it as .txt, .md or .json, and each tool remembers your last input
 - Once a day ego asks GitHub whether a newer release exists and says so; nothing else is sent, and it can be turned off in the settings
 - Every successful run is saved to `~/ego/output/<tool>/`, so nothing you found gets lost. Tools that handle secrets (passwords, tokens, TOTP, HMAC, JWT) never write their input or output to disk
 - Runs earn xp and levels, from intern to mirror; tools you have never tried give more
@@ -202,6 +202,20 @@ Exit code 0 on success, 1 when the tool reports an error, 2 for a wrong tool or 
 | 117 | `flow` | Network traffic | Live upload and download per network interface over two seconds |
 | 118 | `climate` | PATH audit | Missing, duplicate and writable folders in PATH, a common way to hijack commands |
 | 119 | `keyring` | SSH key audit | Your SSH keys: type, strength, passphrase, file permissions and authorized_keys |
+
+### flipper
+
+| # | codename | tool | what it does |
+|---|---|---|---|
+| 120 | `dolphin` | Flipper status | Firmware, hardware, battery and SD card of a Flipper Zero on USB |
+| 121 | `burrow` | Flipper files | Browse the Flipper's SD card: folders and files with sizes |
+| 122 | `stash` | Flipper backup | Copies a Flipper folder to this computer and checks every file with MD5 |
+| 123 | `parcel` | Flipper upload | Sends a file from this computer to the Flipper and verifies it with MD5 |
+| 124 | `scroll` | Flipper file reader | Explains .sub, .ir, .nfc, .rfid and .ibtn files, local or on the Flipper |
+
+### Flipper Zero
+
+Plug the Flipper in over USB (unlocked, no app running, qFlipper closed) and the flipper tools find it on their own; the port field is only for when you have more than one. They talk to the Flipper's own command line, so any firmware works (official, Momentum, Unleashed). Backups and uploads are checked file by file with MD5. On Linux the serial port needs your user in the `uucp` (Arch) or `dialout` (Debian, Ubuntu) group. Nothing here transmits radio, infrared or BadUSB: ego reads, backs up and explains your files.
 
 ## Scope
 

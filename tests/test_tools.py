@@ -1,5 +1,6 @@
 import json
 import re
+from pathlib import Path
 
 import pytest
 
@@ -140,7 +141,7 @@ def test_dice_and_radix():
 def test_sensitive_tools_are_not_saved():
     from ego.app import SENSITIVE
 
-    assert {"password", "totp", "hmac", "jwt", "ini", "check-digit"} <= SENSITIVE
+    assert {"password", "totp", "hmac", "jwt", "ini", "check-digit", "flipper-file"} <= SENSITIVE
 
 
 def test_new_tools_0_3(tmp_path):
@@ -334,3 +335,40 @@ def test_send_to_and_save_as(tmp_path, monkeypatch):
             assert json.loads((tmp_path / "r.json").read_text())["result"] == "aHR0cHM6Ly9hLmV4YW1wbGUuY29t"
 
     asyncio.run(flow())
+
+
+def test_flipper_tools(tmp_path, monkeypatch):
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).parent))
+    from fake_flipper import FakeFlipper
+
+    from ego.flipper import Flipper
+    from ego.tools import flipper as F
+
+    sub = b"Filetype: Flipper SubGhz RAW File\nVersion: 1\nFrequency: 433920000\nPreset: FuriHalSubGhzPresetOok650Async\n" \
+          b"Protocol: RAW\nRAW_Data: 500 -1000 500\nRAW_Data: -2000 1000\n"
+    big = bytes(range(256)) * 100
+    dev = FakeFlipper({"/ext/subghz/gate.sub": sub, "/ext/big.bin": big})
+    monkeypatch.setattr(F, "_connect", lambda port: Flipper(stream=dev, timeout=1))
+
+    info = go("flipper-info", port="")
+    assert "Momentum mntm-dev (dev)" in info and "87 %" in info and "SD card" in info
+    listing = go("flipper-files", path="/ext", port="")
+    assert "subghz/" in listing and "big.bin" in listing
+    backup = go("flipper-backup", path="/ext", target=str(tmp_path / "bk"), port="")
+    assert "2 files" in backup and "all match" in backup
+    copied = next((tmp_path / "bk").iterdir())
+    assert (copied / "big.bin").read_bytes() == big
+    described = go("flipper-file", path="/ext/subghz/gate.sub", port="")
+    assert "433.92 MHz" in described and "samples" in described and "5" in described
+    up = tmp_path / "remote.ir"
+    up.write_bytes(b"Filetype: IR signals file\nVersion: 1\n#\nname: Power\ntype: parsed\nprotocol: NEC\naddress: 04 00 00 00\ncommand: 08 00 00 00\n")
+    assert "MD5 matches" in go("flipper-upload", source=str(up), folder="/ext/infrared", existing="keep it", port="")
+    assert dev.files["/ext/infrared/remote.ir"] == up.read_bytes()
+    with pytest.raises(ToolError):
+        go("flipper-upload", source=str(up), folder="/ext/infrared", existing="keep it", port="")
+    assert "MD5 matches" in go("flipper-upload", source=str(up), folder="/ext/infrared", existing="replace it", port="")
+    assert "NEC" in go("flipper-file", path=str(up), port="")
+    with pytest.raises(ToolError):
+        go("flipper-files", path="/ext/../etc", port="")
