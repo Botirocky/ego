@@ -19,6 +19,7 @@ from ..tool import (
     path,
     required,
     table,
+    text,
     tool,
 )
 
@@ -881,3 +882,278 @@ def wordpress_scan(url, allowed):
     if not any(p[3] for p in plugins) and not vulns:
         out += "\n\nVulnerability data needs a free WPScan API token (WPSCAN_API_TOKEN in the environment)."
     return out
+
+
+@tool("docker-audit", "harbor", "Container audit", "security",
+      "Running containers that are privileged, run as root, use the host network, mount the Docker socket or publish ports to everyone",
+      line("host", "Docker host (empty = this machine, or ssh://user@server)", ""))
+def docker_audit(host):
+    h = host.strip()
+    if h and not re.fullmatch(r"(ssh://[\w.@-]+(:\d+)?|tcp://[\w.-]+:\d+|unix:///[\w./-]+)", h):
+        raise ToolError("Host looks like ssh://user@server, tcp://host:2375 or unix:///run/docker.sock")
+    base = ["-H", h] if h else []
+    try:
+        ids = call("docker", [*base, "ps", "-q"], timeout=60).split()
+    except ToolError as e:
+        if "connect" in str(e).lower() or "daemon" in str(e).lower():
+            raise ToolError("Docker is not running here (or your user may not use it): start it, or give an ssh:// host") from None
+        raise
+    if not ids:
+        return "No running containers"
+    doc = json.loads(call("docker", [*base, "inspect", *ids], timeout=120))
+    rows, issues = [], Counter()
+    for c in doc:
+        hc, cfg = c.get("HostConfig", {}), c.get("Config", {})
+        name = c.get("Name", "").lstrip("/")
+        notes = []
+        if hc.get("Privileged"):
+            notes.append("PRIVILEGED")
+        if (cfg.get("User") or "root") in ("", "root", "0", "0:0"):
+            notes.append("root")
+        if hc.get("NetworkMode") == "host":
+            notes.append("host network")
+        if hc.get("PidMode") == "host":
+            notes.append("host PID")
+        caps = [x for x in hc.get("CapAdd") or [] if x in ("SYS_ADMIN", "NET_ADMIN", "SYS_PTRACE", "ALL", "SYS_MODULE", "DAC_READ_SEARCH")]
+        if caps:
+            notes.append("caps " + ",".join(caps))
+        mounts = [m.get("Source", "") for m in c.get("Mounts", [])]
+        if any(m.endswith("docker.sock") for m in mounts):
+            notes.append("DOCKER SOCKET (root on the host)")
+        if any(m in ("/", "/etc", "/root", "/var/run", "/proc", "/sys") for m in mounts):
+            notes.append("mounts a host system folder")
+        public = sorted({f"{b.get('HostPort')}" for p, bs in (hc.get("PortBindings") or {}).items() for b in bs or []
+                         if b.get("HostIp") in ("", "0.0.0.0", "::")})
+        if public:
+            notes.append("ports on all interfaces: " + ",".join(public[:6]))
+        if (hc.get("RestartPolicy") or {}).get("Name") in ("", "no"):
+            notes.append("no restart policy")
+        for n in notes:
+            issues[n.split(":")[0].split(" (")[0]] += 1
+        rows.append((name[:28], cfg.get("Image", "")[:34], ", ".join(notes) or "ok"))
+    rows.sort(key=lambda r: (r[2] == "ok", -sum(w in r[2] for w in ("PRIVILEGED", "SOCKET", "host")), r[0]))
+    summary = ", ".join(f"{n} {k}" for k, n in issues.most_common()) or "nothing risky"
+    return f"{len(rows)} running containers · {summary}\n\n" + table(rows, ("container", "image", "findings"))
+
+
+SSHD_RULES = [
+    ("permitrootlogin", lambda v: v in ("no", "prohibit-password", "without-password"), "prohibit-password", "root can log in with a password"),
+    ("passwordauthentication", lambda v: v == "no", "no", "passwords can be guessed: use keys"),
+    ("kbdinteractiveauthentication", lambda v: v == "no", "no", "keyboard-interactive is another password path"),
+    ("permitemptypasswords", lambda v: v == "no", "no", "accounts without a password could log in"),
+    ("x11forwarding", lambda v: v == "no", "no", "X11 forwarding widens the attack surface"),
+    ("maxauthtries", lambda v: v.isdigit() and int(v) <= 4, "3", "many guesses per connection"),
+    ("pubkeyauthentication", lambda v: v == "yes", "yes", "keys are the safe way in"),
+    ("allowagentforwarding", lambda v: v == "no", "no", "a root user on the server can use your forwarded agent"),
+    ("logingracetime", lambda v: v.rstrip("s").isdigit() and int(v.rstrip("s")) <= 60, "30", "slow logins tie up connections"),
+]
+SSHD_DEFAULTS = {"permitrootlogin": "prohibit-password", "passwordauthentication": "yes", "kbdinteractiveauthentication": "yes",
+                 "permitemptypasswords": "no", "x11forwarding": "no", "maxauthtries": "6", "pubkeyauthentication": "yes",
+                 "allowagentforwarding": "yes", "logingracetime": "120", "port": "22"}
+
+
+@tool("sshd-config", "gatehouse", "SSH server settings", "security", "The SSH server settings of this machine (or a pasted sshd_config) against a hardened baseline",
+      text("data", "sshd_config text (empty = read /etc/ssh/sshd_config)"))
+def sshd_config(data):
+    from pathlib import Path as P
+
+    if data.strip():
+        texts = [data]
+    else:
+        main = P("/etc/ssh/sshd_config")
+        if not main.is_file():
+            raise ToolError("No /etc/ssh/sshd_config here: paste the file's text")
+        texts = [main.read_text(errors="replace")]
+        for inc in sorted(P("/etc/ssh/sshd_config.d").glob("*.conf")) if P("/etc/ssh/sshd_config.d").is_dir() else []:
+            try:
+                texts.insert(0, inc.read_text(errors="replace"))
+            except OSError:
+                continue
+    conf = {}
+    for t in texts:
+        for ln in t.splitlines():
+            ln = ln.split("#", 1)[0].strip()
+            if not ln or ln.lower().startswith("match "):
+                if ln.lower().startswith("match "):
+                    break
+                continue
+            k, _, v = ln.partition(" ")
+            conf.setdefault(k.lower(), v.strip().lower())
+    rows, weak = [], 0
+    for key, ok, want, why in SSHD_RULES:
+        v = conf.get(key, SSHD_DEFAULTS.get(key, ""))
+        good = ok(v)
+        weak += not good
+        rows.append((key, v + ("" if key in conf else " (default)"), "ok" if good else f"WEAK → {want}", "" if good else why))
+    extra = [("port", conf.get("port", "22")), ("allowed users", conf.get("allowusers") or conf.get("allowgroups") or "everyone")]
+    return (f"{len(SSHD_RULES) - weak} of {len(SSHD_RULES)} settings hardened\n\n" + table(rows, ("setting", "value", "", "why"))
+            + "\n\n" + table(extra) + "\n\nFirst file wins in sshd_config.d; test changes with sudo sshd -t before reloading.")
+
+
+@tool("package-cves", "advisory", "Vulnerable packages", "security", "Installed system packages with known vulnerabilities and whether an update fixes them (arch-audit or debsecan)")
+def package_cves():
+    from .. import external
+
+    if external.find("arch-audit"):
+        raw = call("arch-audit", ["-c"], timeout=300, ok_codes=(0, 1))
+        rows = []
+        for m in re.finditer(r"Package (\S+) is affected by ([^\n]+?)\. (\w+) risk!(?: Update to (\S+?) from [\w-]+ repos!| Update to (\S+?)!)?", raw):
+            cves = m.group(2).split(", ")
+            rows.append((m.group(3), m.group(1), m.group(4) or m.group(5) or "no fix yet", f"{len(cves)} · {', '.join(cves[:3])}"))
+    elif external.find("debsecan"):
+        raw = call("debsecan", ["--format", "detail"], timeout=300)
+        rows = []
+        for m in re.finditer(r"^(CVE-\S+|TEMP-\S+) (.*?)\n\s+installed: (\S+) (\S+)\n(?:\s+\(.*\)\n)?\s+fixed in: (\S+)", raw, re.MULTILINE):
+            rows.append(("?", m.group(3), m.group(5), m.group(1)))
+        if not rows:
+            rows = [("?", ln.split()[1], "", ln.split()[0]) for ln in raw.splitlines() if ln.startswith("CVE-") and len(ln.split()) > 1]
+    else:
+        external.need("arch-audit" if external.manager() == "pacman" else "debsecan")
+        return ""
+    if not rows:
+        return "No installed package has a known vulnerability"
+    order = {"Critical": 0, "High": 1, "Medium": 2, "Low": 3}
+    rows.sort(key=lambda r: (order.get(r[0], 4), r[1]))
+    fixable = sum(1 for r in rows if r[2] not in ("no fix yet", ""))
+    return (f"{len(rows)} vulnerable packages, {fixable} fixed by an update\n\n" + table(rows, ("risk", "package", "fixed in", "CVEs"))
+            + ("\n\nUpdate the system to install the fixes." if fixable else ""))
+
+
+SYSTEM_SHELLS_OFF = ("nologin", "false", "sync", "shutdown", "halt", "git-shell")
+ADMIN_GROUPS = ("wheel", "sudo", "admin", "docker", "lxd", "libvirt", "disk")
+
+
+@tool("accounts", "roster", "Local accounts", "security",
+      "Who can log in to this machine: root-equivalent users, accounts without a password, admin group members and odd home folders",
+      text("data", "passwd text (empty = read /etc/passwd)"))
+def accounts(data):
+    if data.strip():
+        passwd, group, shadow = data, "", ""
+    else:
+        if not Path("/etc/passwd").is_file():
+            raise ToolError("No /etc/passwd here (Windows?): paste the file's text")
+        passwd = Path("/etc/passwd").read_text(errors="replace")
+        group = Path("/etc/group").read_text(errors="replace") if Path("/etc/group").is_file() else ""
+        try:
+            shadow = Path("/etc/shadow").read_text(errors="replace")
+        except OSError:
+            shadow = ""
+    admins = {}
+    for ln in group.splitlines():
+        f = ln.split(":")
+        if len(f) >= 4 and f[0] in ADMIN_GROUPS:
+            for u in filter(None, f[3].split(",")):
+                admins.setdefault(u, []).append(f[0])
+    empty = {f[0] for f in (ln.split(":") for ln in shadow.splitlines()) if len(f) > 1 and f[1] == ""}
+    rows, flagged, logins = [], 0, 0
+    for ln in passwd.splitlines():
+        f = ln.split(":")
+        if len(f) < 7 or not f[2].isdigit():
+            continue
+        name, pw, uid, home, shell = f[0], f[1], int(f[2]), f[5], f[6]
+        can_login = bool(shell) and not shell.endswith(SYSTEM_SHELLS_OFF)
+        notes = []
+        if uid == 0 and name != "root":
+            notes.append("UID 0: a second root")
+        if pw == "" or name in empty:
+            notes.append("NO PASSWORD")
+        elif pw not in ("x", "*") and not pw.startswith("!"):
+            notes.append("password hash in passwd")
+        if name in admins:
+            notes.append("admin via " + ",".join(admins[name]))
+        if can_login and 0 < uid < 1000:
+            notes.append("service account with a shell")
+        if can_login and home in ("/", "/tmp", "/var/tmp", "/dev/shm"):
+            notes.append(f"home is {home}")
+        logins += can_login
+        if not can_login and not notes:
+            continue
+        flagged += bool(notes)
+        rows.append((name, uid, shell.rsplit("/", 1)[-1] or "-", home, ", ".join(notes)))
+    rows.sort(key=lambda r: (not r[4], r[1]))
+    return f"{logins} accounts can log in, {flagged} worth a look\n\n" + table(rows, ("user", "uid", "shell", "home", "note"))
+
+
+@tool("world-writable", "loose", "World-writable files", "security",
+      "Files and folders any user can change: writable configs, scripts and folders without the sticky bit are how others plant code",
+      folder("folder", "Folder", "/etc"))
+def world_writable(folder):
+    import stat as st
+
+    root = directory(folder)
+    if os.name == "nt":
+        raise ToolError("Unix permission bits do not exist on Windows")
+    rows, seen = [], 0
+    for base, dirs, names in os.walk(root, onerror=lambda e: None):
+        dirs[:] = [d for d in dirs if os.path.join(base, d) not in ("/proc", "/sys", "/dev", "/run")]
+        for n in dirs + names:
+            full = os.path.join(base, n)
+            try:
+                s = os.lstat(full)
+            except OSError:
+                continue
+            seen += 1
+            if not (st.S_ISREG(s.st_mode) or st.S_ISDIR(s.st_mode)) or not s.st_mode & st.S_IWOTH:
+                continue
+            if st.S_ISDIR(s.st_mode):
+                if s.st_mode & st.S_ISVTX:
+                    continue
+                rank, note = 0, "FOLDER WITHOUT STICKY BIT: anyone can replace files in it"
+            elif s.st_mode & 0o111:
+                rank, note = 0, "EXECUTABLE anyone can rewrite"
+            else:
+                rank, note = 1, "anyone can rewrite"
+            rows.append((rank, st.filemode(s.st_mode), s.st_uid, full, note))
+        if seen > 2_000_000 or len(rows) > 500:
+            break
+    if not rows:
+        return f"Nothing under {root} is writable by every user ({seen} entries checked)"
+    rows.sort()
+    return (f"{len(rows)} world-writable entries under {root}\n\n" + table([r[1:] for r in rows], ("mode", "owner", "path", "note"))
+            + "\n\nFix with chmod o-w <path> (folders shared on purpose need chmod +t instead).")
+
+
+WATCHED_DOMAINS = ("google.", "microsoft.", "windowsupdate.", "apple.", "github.", "paypal.", "facebook.", "amazon.", "bank",
+                   "virustotal.", "kaspersky.", "eset.", "avast.", "malwarebytes.", "clamav.", "mozilla.", "archlinux.", "debian.",
+                   "ubuntu.", "python.org", "pypi.org", "npmjs.", "anthropic.", "openai.")
+LOCAL_NAMES = ("localhost", "localhost.localdomain", "ip6-localhost", "ip6-loopback", "broadcasthost")
+
+
+@tool("hosts-file", "signpost", "Hosts file", "security",
+      "Entries in the hosts file that send well-known sites (updates, banks, antivirus) somewhere else",
+      text("data", "hosts text (empty = read this machine's hosts file)"))
+def hosts_file(data):
+    if data.strip():
+        raw, where = data, "pasted text"
+    else:
+        p = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/drivers/etc/hosts" if os.name == "nt" else Path("/etc/hosts")
+        if not p.is_file():
+            raise ToolError(f"No hosts file at {p}")
+        raw, where = p.read_text(errors="replace"), str(p)
+    rows, blocked, odd = [], 0, 0
+    for ln in raw.splitlines():
+        parts = ln.split("#", 1)[0].split()
+        if len(parts) < 2:
+            continue
+        ip, names = parts[0], parts[1:]
+        try:
+            addr = ipaddress.ip_address(ip.split("%")[0])
+        except ValueError:
+            rows.append(("broken line", ip, " ".join(names)[:60]))
+            odd += 1
+            continue
+        if addr.is_loopback or addr.is_unspecified or addr.is_multicast:
+            blocked += sum(1 for n in names if n not in LOCAL_NAMES and "." in n)
+            continue
+        watched = [n for n in names if any(w in n.lower() for w in WATCHED_DOMAINS)]
+        if watched:
+            rows.append(("REDIRECTS A WELL-KNOWN SITE", ip, " ".join(watched)[:60]))
+            odd += 1
+        elif addr.is_global:
+            rows.append(("points to a public address", ip, " ".join(names)[:60]))
+            odd += 1
+        else:
+            rows.append(("local name", ip, " ".join(names)[:60]))
+    rows.sort(key=lambda r: r[0] == "local name")
+    head = f"{where}: {blocked} names blocked (sent to nowhere), {odd} worth a look"
+    return head + ("\n\n" + table(rows, ("", "address", "names")) if rows else "")
