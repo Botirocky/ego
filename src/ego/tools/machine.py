@@ -547,3 +547,75 @@ def boot_time():
     if crit:
         out += "\n\nCritical chain (what the desktop waited for)\n" + "\n".join(crit)
     return out
+
+
+RISKY_JOB = [
+    (re.compile(r"(curl|wget)[^|;]*\|\s*(ba|z|da)?sh\b"), "downloads and runs code"),
+    (re.compile(r"(^|\s)/(tmp|var/tmp|dev/shm)/"), "runs from a temp folder"),
+    (re.compile(r"base64\s+(-d|--decode)"), "decodes hidden content"),
+    (re.compile(r"\b(nc|ncat|socat)\b.*\s-e\s|/dev/tcp/"), "opens a shell over the network"),
+    (re.compile(r"chmod\s+[0-7]*[2367]{1}[0-7]{0,2}\s+/|chmod\s+\+s"), "loosens permissions"),
+]
+CRON_TIME = re.compile(r"^(@\w+|(\S+\s+){4}\S+)\s+")
+
+
+def _cron_jobs(raw: str, source: str, system: bool) -> list[tuple[str, str, str, str, str]]:
+    rows = []
+    for ln in raw.splitlines():
+        ln = ln.strip()
+        if not ln or ln.startswith("#") or re.match(r"^[A-Za-z_]+\s*=", ln):
+            continue
+        m = CRON_TIME.match(ln)
+        if not m:
+            continue
+        rest = ln[m.end():].strip()
+        user = "-"
+        if system:
+            user, _, rest = rest.partition(" ")
+        notes = ", ".join(why for rx, why in RISKY_JOB if rx.search(rest))
+        rows.append((m.group(1).strip(), user, rest.strip()[:70], source, notes))
+    return rows
+
+
+@tool("scheduled-jobs", "almanac", "Scheduled jobs", "machine",
+      "Everything that runs on a timer: cron tables and systemd timers, with jobs that download, hide or run from temp folders flagged")
+def scheduled_jobs():
+    import shutil
+    import subprocess
+
+    if os.name == "nt":
+        raise ToolError("Windows keeps its jobs in Task Scheduler: run schtasks /query /fo list /v")
+    rows = []
+    for p in [Path("/etc/crontab"), *sorted(Path("/etc/cron.d").glob("*"))] if Path("/etc/cron.d").is_dir() else [Path("/etc/crontab")]:
+        try:
+            rows += _cron_jobs(p.read_text(errors="replace"), p.name, True)
+        except OSError:
+            continue
+    if shutil.which("crontab"):
+        mine = subprocess.run(["crontab", "-l"], capture_output=True, text=True, errors="replace", timeout=10, check=False).stdout
+        rows += _cron_jobs(mine, "your crontab", False)
+    periodic = []
+    for period in ("hourly", "daily", "weekly", "monthly"):
+        d = Path(f"/etc/cron.{period}")
+        if d.is_dir():
+            periodic += [(period, f.name) for f in sorted(d.iterdir()) if f.is_file() and not f.name.startswith(".")]
+    timers = []
+    if shutil.which("systemctl"):
+        for scope in ([], ["--user"]):
+            raw = subprocess.run(["systemctl", *scope, "list-timers", "--all", "--no-pager", "--no-legend"],
+                                 capture_output=True, text=True, errors="replace", timeout=20, check=False).stdout
+            for ln in raw.splitlines():
+                units = re.findall(r"(\S+\.timer)\s+(\S+\.service)?", ln)
+                if units:
+                    nxt = re.match(r"\w{3} \d{4}-\d\d-\d\d \d\d:\d\d(:\d\d)?", ln.strip())
+                    timers.append(("user" if scope else "system", units[0][0], units[0][1] or "-", nxt.group(0) if nxt else "inactive"))
+    risky = sum(1 for r in rows if r[4])
+    out = [f"{len(rows)} cron jobs, {len(periodic)} periodic scripts, {len(timers)} systemd timers · {risky} worth a look"]
+    if rows:
+        rows.sort(key=lambda r: not r[4])
+        out.append("Cron\n" + table(rows, ("when", "user", "command", "from", "note")))
+    if periodic:
+        out.append("Periodic scripts\n" + table(periodic, ("every", "script")))
+    if timers:
+        out.append("systemd timers\n" + table(timers, ("scope", "timer", "runs", "next")))
+    return "\n\n".join(out)

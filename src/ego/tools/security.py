@@ -1017,3 +1017,143 @@ def package_cves():
     fixable = sum(1 for r in rows if r[2] not in ("no fix yet", ""))
     return (f"{len(rows)} vulnerable packages, {fixable} fixed by an update\n\n" + table(rows, ("risk", "package", "fixed in", "CVEs"))
             + ("\n\nUpdate the system to install the fixes." if fixable else ""))
+
+
+SYSTEM_SHELLS_OFF = ("nologin", "false", "sync", "shutdown", "halt", "git-shell")
+ADMIN_GROUPS = ("wheel", "sudo", "admin", "docker", "lxd", "libvirt", "disk")
+
+
+@tool("accounts", "roster", "Local accounts", "security",
+      "Who can log in to this machine: root-equivalent users, accounts without a password, admin group members and odd home folders",
+      text("data", "passwd text (empty = read /etc/passwd)"))
+def accounts(data):
+    if data.strip():
+        passwd, group, shadow = data, "", ""
+    else:
+        if not Path("/etc/passwd").is_file():
+            raise ToolError("No /etc/passwd here (Windows?): paste the file's text")
+        passwd = Path("/etc/passwd").read_text(errors="replace")
+        group = Path("/etc/group").read_text(errors="replace") if Path("/etc/group").is_file() else ""
+        try:
+            shadow = Path("/etc/shadow").read_text(errors="replace")
+        except OSError:
+            shadow = ""
+    admins = {}
+    for ln in group.splitlines():
+        f = ln.split(":")
+        if len(f) >= 4 and f[0] in ADMIN_GROUPS:
+            for u in filter(None, f[3].split(",")):
+                admins.setdefault(u, []).append(f[0])
+    empty = {f[0] for f in (ln.split(":") for ln in shadow.splitlines()) if len(f) > 1 and f[1] == ""}
+    rows, flagged, logins = [], 0, 0
+    for ln in passwd.splitlines():
+        f = ln.split(":")
+        if len(f) < 7 or not f[2].isdigit():
+            continue
+        name, pw, uid, home, shell = f[0], f[1], int(f[2]), f[5], f[6]
+        can_login = bool(shell) and not shell.endswith(SYSTEM_SHELLS_OFF)
+        notes = []
+        if uid == 0 and name != "root":
+            notes.append("UID 0: a second root")
+        if pw == "" or name in empty:
+            notes.append("NO PASSWORD")
+        elif pw not in ("x", "*") and not pw.startswith("!"):
+            notes.append("password hash in passwd")
+        if name in admins:
+            notes.append("admin via " + ",".join(admins[name]))
+        if can_login and 0 < uid < 1000:
+            notes.append("service account with a shell")
+        if can_login and home in ("/", "/tmp", "/var/tmp", "/dev/shm"):
+            notes.append(f"home is {home}")
+        logins += can_login
+        if not can_login and not notes:
+            continue
+        flagged += bool(notes)
+        rows.append((name, uid, shell.rsplit("/", 1)[-1] or "-", home, ", ".join(notes)))
+    rows.sort(key=lambda r: (not r[4], r[1]))
+    return f"{logins} accounts can log in, {flagged} worth a look\n\n" + table(rows, ("user", "uid", "shell", "home", "note"))
+
+
+@tool("world-writable", "loose", "World-writable files", "security",
+      "Files and folders any user can change: writable configs, scripts and folders without the sticky bit are how others plant code",
+      folder("folder", "Folder", "/etc"))
+def world_writable(folder):
+    import stat as st
+
+    root = directory(folder)
+    if os.name == "nt":
+        raise ToolError("Unix permission bits do not exist on Windows")
+    rows, seen = [], 0
+    for base, dirs, names in os.walk(root, onerror=lambda e: None):
+        dirs[:] = [d for d in dirs if os.path.join(base, d) not in ("/proc", "/sys", "/dev", "/run")]
+        for n in dirs + names:
+            full = os.path.join(base, n)
+            try:
+                s = os.lstat(full)
+            except OSError:
+                continue
+            seen += 1
+            if not (st.S_ISREG(s.st_mode) or st.S_ISDIR(s.st_mode)) or not s.st_mode & st.S_IWOTH:
+                continue
+            if st.S_ISDIR(s.st_mode):
+                if s.st_mode & st.S_ISVTX:
+                    continue
+                rank, note = 0, "FOLDER WITHOUT STICKY BIT: anyone can replace files in it"
+            elif s.st_mode & 0o111:
+                rank, note = 0, "EXECUTABLE anyone can rewrite"
+            else:
+                rank, note = 1, "anyone can rewrite"
+            rows.append((rank, st.filemode(s.st_mode), s.st_uid, full, note))
+        if seen > 2_000_000 or len(rows) > 500:
+            break
+    if not rows:
+        return f"Nothing under {root} is writable by every user ({seen} entries checked)"
+    rows.sort()
+    return (f"{len(rows)} world-writable entries under {root}\n\n" + table([r[1:] for r in rows], ("mode", "owner", "path", "note"))
+            + "\n\nFix with chmod o-w <path> (folders shared on purpose need chmod +t instead).")
+
+
+WATCHED_DOMAINS = ("google.", "microsoft.", "windowsupdate.", "apple.", "github.", "paypal.", "facebook.", "amazon.", "bank",
+                   "virustotal.", "kaspersky.", "eset.", "avast.", "malwarebytes.", "clamav.", "mozilla.", "archlinux.", "debian.",
+                   "ubuntu.", "python.org", "pypi.org", "npmjs.", "anthropic.", "openai.")
+LOCAL_NAMES = ("localhost", "localhost.localdomain", "ip6-localhost", "ip6-loopback", "broadcasthost")
+
+
+@tool("hosts-file", "signpost", "Hosts file", "security",
+      "Entries in the hosts file that send well-known sites (updates, banks, antivirus) somewhere else",
+      text("data", "hosts text (empty = read this machine's hosts file)"))
+def hosts_file(data):
+    if data.strip():
+        raw, where = data, "pasted text"
+    else:
+        p = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/drivers/etc/hosts" if os.name == "nt" else Path("/etc/hosts")
+        if not p.is_file():
+            raise ToolError(f"No hosts file at {p}")
+        raw, where = p.read_text(errors="replace"), str(p)
+    rows, blocked, odd = [], 0, 0
+    for ln in raw.splitlines():
+        parts = ln.split("#", 1)[0].split()
+        if len(parts) < 2:
+            continue
+        ip, names = parts[0], parts[1:]
+        try:
+            addr = ipaddress.ip_address(ip.split("%")[0])
+        except ValueError:
+            rows.append(("broken line", ip, " ".join(names)[:60]))
+            odd += 1
+            continue
+        if addr.is_loopback or addr.is_unspecified or addr.is_multicast:
+            blocked += sum(1 for n in names if n not in LOCAL_NAMES and "." in n)
+            continue
+        watched = [n for n in names if any(w in n.lower() for w in WATCHED_DOMAINS)]
+        if watched:
+            rows.append(("REDIRECTS A WELL-KNOWN SITE", ip, " ".join(watched)[:60]))
+            odd += 1
+        elif addr.is_global:
+            rows.append(("points to a public address", ip, " ".join(names)[:60]))
+            odd += 1
+        else:
+            rows.append(("local name", ip, " ".join(names)[:60]))
+    rows.sort(key=lambda r: r[0] == "local name")
+    head = f"{where}: {blocked} names blocked (sent to nowhere), {odd} worth a look"
+    return head + ("\n\n" + table(rows, ("", "address", "names")) if rows else "")

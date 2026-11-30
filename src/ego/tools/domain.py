@@ -815,3 +815,91 @@ def takeover(domain, extra):
     if risky:
         out += "\n\nRemove the DNS record or claim the resource again before someone else does."
     return out
+
+
+CSP_FETCH = ("script-src", "style-src", "img-src", "connect-src", "frame-src", "object-src", "base-uri", "form-action", "frame-ancestors")
+
+
+def _csp_findings(policy: str) -> list[tuple[str, str, str]]:
+    d = {}
+    for part in policy.split(";"):
+        bits = part.strip().split()
+        if bits:
+            d.setdefault(bits[0].lower(), [b.lower() for b in bits[1:]])
+    out = []
+    script = d.get("script-src", d.get("default-src"))
+    if script is None:
+        out.append(("HIGH", "script-src", "no script-src or default-src: any script may run"))
+    else:
+        nonce = any(s.startswith(("'nonce-", "'sha")) for s in script)
+        if "'unsafe-inline'" in script and not nonce:
+            out.append(("HIGH", "script-src", "'unsafe-inline' lets injected <script> run (XSS)"))
+        if "'unsafe-eval'" in script:
+            out.append(("medium", "script-src", "'unsafe-eval' allows eval()"))
+        wild = [s for s in script if s in ("*", "http:", "https:", "data:") or s.startswith("*.")]
+        if wild and "'strict-dynamic'" not in script:
+            out.append(("HIGH", "script-src", "scripts allowed from anywhere: " + " ".join(wild)))
+    if "object-src" not in d and "'none'" not in (d.get("default-src") or []):
+        out.append(("medium", "object-src", "missing: set object-src 'none' to block plugins"))
+    if "base-uri" not in d:
+        out.append(("medium", "base-uri", "missing: an injected <base> can redirect relative scripts"))
+    if "frame-ancestors" not in d:
+        out.append(("low", "frame-ancestors", "missing: the page can be framed (clickjacking) unless X-Frame-Options is set"))
+    if "form-action" not in d:
+        out.append(("low", "form-action", "missing: forms may post anywhere"))
+    for k in d:
+        if k not in CSP_FETCH and k not in ("default-src", "font-src", "media-src", "manifest-src", "worker-src", "child-src",
+                                            "upgrade-insecure-requests", "report-uri", "report-to", "require-trusted-types-for",
+                                            "trusted-types", "block-all-mixed-content", "sandbox", "script-src-elem",
+                                            "script-src-attr", "style-src-elem", "style-src-attr", "prefetch-src"):
+            out.append(("info", k, "unknown directive (typo?)"))
+    return out
+
+
+def _cookie_findings(cookie: str, https: bool) -> tuple[str, str]:
+    name = cookie.split("=", 1)[0].strip()
+    attrs = {a.strip().split("=", 1)[0].lower(): (a.split("=", 1)[1].strip().lower() if "=" in a else "") for a in cookie.split(";")[1:]}
+    miss = []
+    if "secure" not in attrs and (https or name.startswith(("__Secure-", "__Host-"))):
+        miss.append("no Secure")
+    if "httponly" not in attrs:
+        miss.append("no HttpOnly (JavaScript can read it)")
+    same = attrs.get("samesite")
+    if same is None:
+        miss.append("no SameSite")
+    elif same == "none" and "secure" not in attrs:
+        miss.append("SameSite=None without Secure (browsers drop it)")
+    return name[:30], ", ".join(miss) or "ok"
+
+
+@tool("csp", "palisade", "CSP and cookie check", "domain",
+      "A site's Content-Security-Policy and cookie flags: what would let injected scripts run or cookies leak",
+      text("target", "URL, or pasted response headers"), network=True)
+def csp(target):
+    t = required(target, "URL or headers").strip()
+    if "\n" in t or re.match(r"^[\w-]+:\s", t):
+        lines = [ln.split(":", 1) for ln in t.splitlines() if ":" in ln]
+        policy = " ".join(v.strip() for k, v in lines if k.strip().lower() == "content-security-policy")
+        report_only = " ".join(v.strip() for k, v in lines if k.strip().lower() == "content-security-policy-report-only")
+        cookies = [v.strip() for k, v in lines if k.strip().lower() == "set-cookie"]
+        where, https = "pasted headers", True
+    else:
+        u = t if "://" in t else "https://" + t
+        code, where, headers, _ = fetch(u, max_bytes=0)
+        where = f"{code} {where}"
+        policy = headers.get("content-security-policy", "")
+        report_only = headers.get("content-security-policy-report-only", "")
+        cookies = headers.get_all("set-cookie") or []
+        https = where.split(" ", 1)[1].lower().startswith("https")
+    out = [where]
+    if policy:
+        f = _csp_findings(policy)
+        out.append(f"CSP: {len(f)} findings\n" + (table(f, ("risk", "directive", "why")) if f else "strict, nothing to add"))
+    elif report_only:
+        out.append("CSP only in report-only mode: it logs, but blocks nothing\n" + table(_csp_findings(report_only), ("risk", "directive", "why")))
+    else:
+        out.append("No Content-Security-Policy: injected scripts run freely. Start with: default-src 'self'; object-src 'none'; base-uri 'self'")
+    if cookies:
+        rows = [_cookie_findings(c, https) for c in cookies]
+        out.append(f"Cookies: {sum(r[1] != 'ok' for r in rows)} of {len(rows)} missing flags\n" + table(rows, ("cookie", "issues")))
+    return "\n\n".join(out)
