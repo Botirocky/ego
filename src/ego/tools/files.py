@@ -1184,3 +1184,53 @@ def gitignore(folder, path):
     if tracked:
         out.append("Committed although .gitignore matches (the rule came later)\n" + "\n".join("  " + p for p in tracked[:30]))
     return "\n\n".join(out)
+
+
+def _ics_text(s: str) -> str:
+    return s.replace("\\n", " ").replace("\\N", " ").replace("\\,", ",").replace("\\;", ";").replace("\\\\", "\\")
+
+
+def _ics_time(value: str) -> tuple[str, str]:
+    v = value.rsplit(":", 1)[-1].strip()
+    m = re.fullmatch(r"(\d{4})(\d\d)(\d\d)(?:T(\d\d)(\d\d)(\d\d)?(Z)?)?", v)
+    if not m:
+        return v, v
+    y, mo, d, h, mi, _, z = m.groups()
+    shown = f"{y}-{mo}-{d}" + (f" {h}:{mi}" + (" UTC" if z else "") if h else "")
+    return f"{y}{mo}{d}{h or '00'}{mi or '00'}", shown
+
+
+@tool("calendar", "agenda", "Calendar file", "file", "Events in an .ics calendar file: when, where, repeats and reminders, oldest to newest",
+      path("path", "File (.ics)"))
+def calendar(path):
+    p = file(path, 20_000_000)
+    raw = p.read_text(errors="replace").replace("\r\n", "\n")
+    raw = re.sub(r"\n[ \t]", "", raw)
+    if "BEGIN:VCALENDAR" not in raw:
+        raise ToolError("Not an iCalendar file (no BEGIN:VCALENDAR)")
+    events = []
+    for block in re.findall(r"BEGIN:VEVENT\n(.*?)END:VEVENT", raw, re.DOTALL):
+        props = {}
+        for ln in block.split("\n"):
+            k, _, v = ln.partition(":")
+            name = k.split(";")[0].upper()
+            if name and name not in props:
+                props[name] = (k + ":" + v) if name in ("DTSTART", "DTEND") else v
+        key, when = _ics_time(props.get("DTSTART", ""))
+        extra = []
+        if props.get("RRULE"):
+            freq = re.search(r"FREQ=(\w+)", props["RRULE"])
+            extra.append("repeats " + (freq.group(1).lower() if freq else ""))
+        if "BEGIN:VALARM" in block:
+            extra.append("reminder")
+        if props.get("STATUS", "").upper() == "CANCELLED":
+            extra.append("CANCELLED")
+        events.append((key, when, _ics_text(props.get("SUMMARY", "(no title)"))[:50], _ics_text(props.get("LOCATION", ""))[:30], ", ".join(extra)))
+    if not events:
+        return "The calendar has no events"
+    events.sort()
+    name = re.search(r"^X-WR-CALNAME:(.+)$", raw, re.MULTILINE)
+    now = time.strftime("%Y%m%d%H%M")
+    upcoming = sum(1 for e in events if e[0] >= now)
+    head = f"{name.group(1).strip() + ': ' if name else ''}{len(events)} events, {upcoming} still ahead"
+    return head + "\n\n" + table([e[1:] for e in events[:200]], ("when", "what", "where", ""))

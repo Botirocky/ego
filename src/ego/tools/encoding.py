@@ -4,6 +4,7 @@ import hashlib
 import html
 import json
 import re
+import struct
 import time
 import unicodedata
 from urllib.parse import quote, unquote
@@ -378,3 +379,83 @@ def base58(data, mode):
     except UnicodeDecodeError:
         pass
     return table(rows)
+
+
+def _varint(buf: bytes, i: int) -> tuple[int, int]:
+    n = shift = 0
+    while True:
+        if i >= len(buf) or shift > 63:
+            raise ValueError("truncated varint")
+        b = buf[i]
+        n |= (b & 0x7F) << shift
+        i += 1
+        shift += 7
+        if not b & 0x80:
+            return n, i
+
+
+def _protobuf(buf: bytes, depth: int = 0) -> list[str]:
+    out, i, pad = [], 0, "  " * depth
+    while i < len(buf):
+        key, i = _varint(buf, i)
+        field, wire = key >> 3, key & 7
+        if field == 0:
+            raise ValueError("field number 0")
+        if wire == 0:
+            v, i = _varint(buf, i)
+            out.append(f"{pad}{field}: {v - (1 << 64) if v >= 1 << 63 else v}")
+        elif wire == 1:
+            if i + 8 > len(buf):
+                raise ValueError("truncated fixed64")
+            raw = buf[i:i + 8]
+            i += 8
+            out.append(f"{pad}{field}: fixed64 {int.from_bytes(raw, 'little')}  (double {struct.unpack('<d', raw)[0]:g})")
+        elif wire == 2:
+            n, i = _varint(buf, i)
+            if i + n > len(buf):
+                raise ValueError("length runs past the end")
+            chunk = buf[i:i + n]
+            i += n
+            nested = None
+            if chunk and depth < 8:
+                try:
+                    nested = _protobuf(chunk, depth + 1)
+                except (ValueError, IndexError):
+                    nested = None
+            try:
+                txt = chunk.decode()
+                printable = txt.isprintable()
+            except UnicodeDecodeError:
+                txt, printable = "", False
+            if printable and (nested is None or len(txt) < 3 or txt.isalnum() or " " in txt):
+                out.append(f'{pad}{field}: "{txt[:200]}"')
+            elif nested:
+                out.append(f"{pad}{field} {{")
+                out += nested
+                out.append(f"{pad}}}")
+            else:
+                out.append(f"{pad}{field}: bytes {chunk.hex()[:120]}")
+        elif wire == 5:
+            if i + 4 > len(buf):
+                raise ValueError("truncated fixed32")
+            raw = buf[i:i + 4]
+            i += 4
+            out.append(f"{pad}{field}: fixed32 {int.from_bytes(raw, 'little')}  (float {struct.unpack('<f', raw)[0]:g})")
+        else:
+            raise ValueError(f"unknown wire type {wire}")
+    return out
+
+
+@tool("protobuf", "loom", "Protobuf decoder", "encoding", "Read a Protocol Buffers message without its .proto schema: field numbers, numbers, text and nested messages",
+      text("data", "Message as hex or Base64"))
+def protobuf(data):
+    s = re.sub(r"\s+", "", required(data, "message"))
+    try:
+        buf = bytes.fromhex(s.removeprefix("0x")) if re.fullmatch(r"(0x)?([0-9a-fA-F]{2})+", s) else base64.b64decode(s + "=" * (-len(s) % 4), altchars=b"-_" if "-" in s or "_" in s else None, validate=True)
+    except (binascii.Error, ValueError):
+        raise ToolError("Give the message as hex (08 96 01) or Base64 (CJYB)") from None
+    try:
+        lines = _protobuf(buf)
+    except (ValueError, IndexError) as e:
+        raise ToolError(f"Not a valid protobuf message ({e})") from None
+    return f"{len(buf)} bytes\n\n" + "\n".join(lines)

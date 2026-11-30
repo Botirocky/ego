@@ -1213,3 +1213,29 @@ def kernel_trust(root="/"):
     if mods:
         out += "\n\nModules that taint the kernel\n" + table(mods, ("module", "flags", "meaning"))
     return out
+
+
+def _unit_scores(raw: str) -> list[tuple[str, float, str]]:
+    return [(m.group(1), float(m.group(2)), m.group(3)) for m in re.finditer(r"^(\S+\.service)\s+([\d.]+)\s+(\w+)", raw, re.MULTILINE)]
+
+
+@tool("service-hardening", "fortress", "Service sandboxing", "security",
+      "How exposed each systemd service is (0 = locked down, 10 = full access), from systemd-analyze security, worst first",
+      choice("scope", "Services", "system", "user"))
+def service_hardening(scope):
+    import shutil
+    import subprocess
+
+    if not shutil.which("systemd-analyze"):
+        raise ToolError("This needs systemd (Linux)")
+    raw = subprocess.run(["systemd-analyze", *(["--user"] if scope == "user" else []), "security", "--no-pager"],
+                         capture_output=True, text=True, errors="replace", timeout=120, check=False).stdout
+    units = _unit_scores(raw)
+    if not units:
+        raise ToolError("systemd-analyze security printed nothing")
+    units.sort(key=lambda u: -u[1])
+    count = Counter(u[2] for u in units)
+    head = f"{len(units)} services · " + ", ".join(f"{count[k]} {k}" for k in ("UNSAFE", "EXPOSED", "MEDIUM", "OK", "SAFE") if count[k])
+    out = head + "\n\n" + table([(n, f"{s:.1f}", p) for n, s, p in units[:30]], ("service", "exposure", "verdict"))
+    return out + ("\n\nSee one in detail: systemd-analyze security <service>. Most UNSAFE entries are system daemons shipped that way;"
+                  " your own units can add ProtectSystem=strict, PrivateTmp=yes, NoNewPrivileges=yes.")
