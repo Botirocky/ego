@@ -1,5 +1,6 @@
 import ipaddress
 import json
+import os
 import re
 import socket
 import statistics
@@ -7,6 +8,7 @@ import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
 from itertools import combinations
+from pathlib import Path
 
 from ..tool import (
     ToolError,
@@ -526,3 +528,127 @@ def ipv6_inspect(address):
         rows.append(("interface ID", "random or manual (no MAC inside)"))
     rows.append(("network /64", str(ipaddress.IPv6Network(f"{ip}/64", strict=False))))
     return table(rows)
+
+
+ARP_LINE = re.compile(r"(\d{1,3}(?:\.\d{1,3}){3})\D.*?([0-9a-fA-F]{2}(?:[:-][0-9a-fA-F]{2}){5})")
+
+
+def _gateway() -> str:
+    try:
+        for ln in Path("/proc/net/route").read_text().splitlines()[1:]:
+            f = ln.split()
+            if len(f) > 2 and f[1] == "00000000":
+                return socket.inet_ntoa(bytes.fromhex(f[2])[::-1])
+    except (OSError, ValueError):
+        pass
+    return ""
+
+
+@tool("arp-check", "doublet", "ARP conflict check", "network",
+      "One hardware address answering for several IPs, above all the router's: the sign of ARP spoofing (a man in the middle) or an IP conflict",
+      text("data", "ip neigh / arp -a output (empty = this machine)"))
+def arp_check(data):
+    raw, gw = data, ""
+    if not raw.strip():
+        if os.name == "nt":
+            raw = subprocess.run(["arp", "-a"], capture_output=True, text=True, errors="replace", timeout=15, check=False).stdout
+        else:
+            try:
+                raw = Path("/proc/net/arp").read_text()
+            except OSError:
+                raise ToolError("Cannot read the ARP table here: paste the output of ip neigh or arp -a") from None
+            gw = _gateway()
+    by_mac = {}
+    for m in ARP_LINE.finditer(raw):
+        mac = m.group(2).lower().replace("-", ":")
+        if mac in ("00:00:00:00:00:00", "ff:ff:ff:ff:ff:ff") or mac.startswith("01:00:5e"):
+            continue
+        by_mac.setdefault(mac, set()).add(m.group(1))
+    if not by_mac:
+        return "The ARP table is empty: no devices talked to this one lately"
+    rows, alarm = [], 0
+    for mac, ips in sorted(by_mac.items(), key=lambda kv: -len(kv[1])):
+        if len(ips) == 1:
+            continue
+        note = "IPs share one device (IP conflict, or a router with several addresses)"
+        if gw and gw in ips:
+            note = "THE ROUTER'S ADDRESS IS SHARED: possible ARP spoofing"
+            alarm += 1
+        rows.append((mac, ", ".join(sorted(ips, key=lambda i: tuple(map(int, i.split("."))))), note))
+    head = f"{sum(len(v) for v in by_mac.values())} addresses, {len(by_mac)} devices" + (f", router {gw}" if gw else "")
+    if not rows:
+        return head + "\n\nEvery IP has its own hardware address: no sign of ARP spoofing"
+    out = head + "\n\n" + table(rows, ("hardware address", "IPs", "note"))
+    if alarm:
+        out += "\n\nSomeone may be reading your traffic. Unplug unknown devices, compare with the router's own MAC on its label, use a VPN meanwhile."
+    return out
+
+
+DNS_NAMES = {"1.1.1.1": "Cloudflare", "1.0.0.1": "Cloudflare", "8.8.8.8": "Google", "8.8.4.4": "Google", "9.9.9.9": "Quad9",
+             "149.112.112.112": "Quad9", "208.67.222.222": "OpenDNS", "208.67.220.220": "OpenDNS", "100.100.100.100": "Tailscale MagicDNS",
+             "94.140.14.14": "AdGuard", "94.140.15.15": "AdGuard", "127.0.0.53": "systemd-resolved (local stub)"}
+
+
+def _dns_owner(ip: str) -> str:
+    if ip in DNS_NAMES:
+        return DNS_NAMES[ip]
+    if ip.startswith(("194.242.2.", "10.64.0.1", "2a07:e340:")):
+        return "Mullvad"
+    for prefix, owner in (("2606:4700:4700::", "Cloudflare"), ("2001:4860:4860::", "Google"), ("2620:fe::", "Quad9"),
+                          ("2620:119:35::", "OpenDNS"), ("2a10:50c0::", "AdGuard"), ("fd7a:115c:a1e0:", "Tailscale")):
+        if ip.lower().startswith(prefix):
+            return owner
+    try:
+        a = ipaddress.ip_address(ip.split("%")[0])
+    except ValueError:
+        return ""
+    if a.is_loopback:
+        return "local resolver on this machine"
+    if a.version == 4 and a in ipaddress.ip_network("100.64.0.0/10"):
+        return "Tailscale device (or carrier-grade NAT)"
+    return "your network (router, Pi-hole...)" if a.is_private else "internet provider or other"
+
+
+def _dot_on(resolvectl: str) -> bool:
+    return "+DNSOverTLS" in resolvectl or bool(re.search(r"DNSOverTLS setting:\s*(yes|opportunistic)", resolvectl))
+
+
+def _resolver_rows(resolv: str, resolvectl: str) -> tuple[list, list]:
+    servers = re.findall(r"^\s*nameserver\s+(\S+)", resolv, re.MULTILINE)
+    rows = []
+    if resolvectl:
+        current = re.findall(r"Current DNS Server:\s*(\S+)", resolvectl)
+        listed = [s for block in re.findall(r"DNS Servers:\s*(.+(?:\n\s{14,}.+)*)", resolvectl) for s in block.split()]
+        dnssec = re.findall(r"DNSSEC setting:\s*(\S+)", resolvectl)
+        servers = list(dict.fromkeys([*current, *listed])) or servers
+        rows = [("encrypted (DNS over TLS)", "yes" if _dot_on(resolvectl) else "no"), ("DNSSEC", dnssec[0] if dnssec else "unknown")]
+    if not servers:
+        raise ToolError("No DNS servers found")
+    srv = [(s.split("#")[0], _dns_owner(s.split("#")[0]), s.split("#")[1] if "#" in s else "") for s in servers]
+    return srv, rows
+
+
+@tool("dns-setup", "switchboard", "DNS setup", "network", "Which DNS servers this machine really asks, who runs them, and whether the lookups are encrypted")
+def dns_setup():
+    import shutil
+
+    if os.name == "nt":
+        raw = subprocess.run(["ipconfig", "/all"], capture_output=True, text=True, errors="replace", timeout=15, check=False).stdout
+        resolv = "\n".join(f"nameserver {ip}" for ip in re.findall(r"DNS Servers[ .:]+([\d.:a-fA-F]+)", raw))
+        ctl = ""
+    else:
+        try:
+            resolv = Path("/etc/resolv.conf").read_text()
+        except OSError:
+            resolv = ""
+        ctl = ""
+        if shutil.which("resolvectl") and "127.0.0.53" in resolv:
+            ctl = subprocess.run(["resolvectl", "status", "--no-pager"], capture_output=True, text=True, errors="replace", timeout=15,
+                                 check=False).stdout
+    srv, rows = _resolver_rows(resolv, ctl)
+    out = table(srv, ("server", "run by", "TLS name"))
+    if rows:
+        out += "\n\n" + table(rows)
+    if ctl and not _dot_on(ctl):
+        out += "\n\nLookups travel in plain text. To encrypt: set DNSOverTLS=yes and a DNS=1.1.1.1#cloudflare-dns.com in /etc/systemd/resolved.conf"
+    return out

@@ -872,3 +872,36 @@ def test_tools_0_22(tmp_path):
     (repo / ".env").write_text("TOKEN=x")
     out = go("gitignore", folder=str(repo), path="app.log")
     assert "app.log is IGNORED by *.log" in out and "Add these to .gitignore" in out and ".env" in out
+
+
+def test_tools_0_23(tmp_path):
+    from ego.tools.network import _dns_owner, _resolver_rows
+    from ego.tools.security import _unit_scores
+
+    neigh = "192.168.1.1 dev wlan0 lladdr aa:bb:cc:00:00:01 REACHABLE\n192.168.1.50 dev wlan0 lladdr aa:bb:cc:00:00:01 STALE\n192.168.1.7 dev wlan0 lladdr 11:22:33:44:55:66 STALE\n"
+    out = go("arp-check", data=neigh)
+    assert "3 addresses, 2 devices" in out and "192.168.1.1, 192.168.1.50" in out and "IP conflict" in out
+    win = "  192.168.0.1          00-11-22-33-44-55     dynamic\n  192.168.0.9          66-77-88-99-aa-bb     dynamic\n"
+    assert "no sign of ARP spoofing" in go("arp-check", data=win)
+    srv, rows = _resolver_rows("nameserver 127.0.0.53\n", "Global\n  Protocols: +LLMNR -mDNS +DNSOverTLS DNSSEC=no/unsupported\n"
+                               "Current DNS Server: 1.1.1.1#cloudflare-dns.com\n       DNS Servers: 1.1.1.1#cloudflare-dns.com 9.9.9.9\n")
+    assert srv[0] == ("1.1.1.1", "Cloudflare", "cloudflare-dns.com") and srv[1][1] == "Quad9" and ("encrypted (DNS over TLS)", "yes") in rows
+    assert _resolver_rows("nameserver 192.168.1.2\n", "")[0] == [("192.168.1.2", "your network (router, Pi-hole...)", "")]
+    assert _dns_owner("100.84.1.2").startswith("Tailscale") and _dns_owner("2606:4700:4700::1001") == "Cloudflare"
+    out = go("protobuf", data="0a0b48656c6c6f20776f726c641096011a0408011002")
+    assert '1: "Hello world"' in out and "2: 150" in out and "3 {" in out
+    assert go("protobuf", data="CgtIZWxsbyB3b3JsZBCWARoECAEQAg==") == out
+    with pytest.raises(ToolError):
+        go("protobuf", data="ffff")
+    raw = "UNIT                 EXPOSURE PREDICATE HAPPY\nsshd.service              9.6 UNSAFE    😨\ncups.service              4.2 OK        🙂\n"
+    assert _unit_scores(raw) == [("sshd.service", 9.6, "UNSAFE"), ("cups.service", 4.2, "OK")]
+    ics = tmp_path / "c.ics"
+    ics.write_bytes(("BEGIN:VCALENDAR\r\nX-WR-CALNAME:School\r\nBEGIN:VEVENT\r\nSUMMARY:Exam\\, maths\r\nDTSTART;TZID=Europe/Budapest:20991203T080000\r\n"
+                   "LOCATION:Room\r\n  12\r\nBEGIN:VALARM\r\nEND:VALARM\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nSUMMARY:Weekly\r\nDTSTART:20200901T090000Z\r\n"
+                   "RRULE:FREQ=WEEKLY\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n").encode())
+    out = go("calendar", path=str(ics))
+    assert "School: 2 events, 1 still ahead" in out and "Exam, maths" in out and "Room 12" in out and "reminder" in out and "repeats weekly" in out
+    assert out.index("Weekly") < out.index("Exam")
+    with pytest.raises(ToolError):
+        (tmp_path / "x.ics").write_text("hello")
+        go("calendar", path=str(tmp_path / "x.ics"))
