@@ -1157,3 +1157,59 @@ def hosts_file(data):
     rows.sort(key=lambda r: r[0] == "local name")
     head = f"{where}: {blocked} names blocked (sent to nowhere), {odd} worth a look"
     return head + ("\n\n" + table(rows, ("", "address", "names")) if rows else "")
+
+
+TAINT = {0: ("P", "proprietary module loaded"), 1: ("F", "module force-loaded"), 2: ("S", "kernel running on out-of-spec system"),
+         3: ("R", "module force-unloaded"), 4: ("M", "machine check (hardware error)"), 5: ("B", "bad page found"),
+         6: ("U", "user requested taint"), 7: ("D", "kernel died recently (OOPS/BUG)"), 8: ("A", "ACPI table overridden"),
+         9: ("W", "kernel warning issued"), 10: ("C", "staging driver loaded"), 11: ("I", "firmware bug workaround"),
+         12: ("O", "out-of-tree module loaded"), 13: ("E", "UNSIGNED module loaded"), 14: ("L", "soft lockup happened"),
+         15: ("K", "kernel live-patched"), 16: ("X", "auxiliary taint"), 17: ("T", "built with struct randomization"),
+         18: ("N", "in-kernel test loaded")}
+
+
+def _read(p: str) -> str:
+    try:
+        return Path(p).read_text(errors="replace").strip()
+    except OSError:
+        return ""
+
+
+@tool("kernel-trust", "bastion", "Boot and kernel trust", "security",
+      "Secure Boot, kernel lockdown, module signature enforcement and why the kernel is tainted (unsigned or out-of-tree drivers)")
+def kernel_trust(root="/"):
+    if os.name == "nt":
+        raise ToolError("This reads Linux /sys and /proc: on Windows run Confirm-SecureBootUEFI in PowerShell")
+    r = Path(root)
+    rows = []
+    efi = r / "sys/firmware/efi"
+    if not efi.is_dir():
+        rows.append(("Secure Boot", "legacy BIOS boot: not available"))
+    else:
+        var = next(iter((efi / "efivars").glob("SecureBoot-*")), None) if (efi / "efivars").is_dir() else None
+        try:
+            on = var.read_bytes()[-1] == 1 if var else None
+        except OSError:
+            on = None
+        rows.append(("Secure Boot", {True: "on", False: "OFF: any bootloader or kernel can start", None: "unknown"}[on]))
+    lock = _read(str(r / "sys/kernel/security/lockdown"))
+    mode = re.search(r"\[(\w+)\]", lock)
+    rows.append(("lockdown", (mode.group(1) if mode else "not available") + ("" if mode and mode.group(1) != "none" else ": root can still modify the running kernel")))
+    sig = _read(str(r / "sys/module/module/parameters/sig_enforce"))
+    rows.append(("module signatures", {"Y": "enforced", "N": "not enforced: unsigned modules load"}.get(sig, "unknown")))
+    raw = _read(str(r / "proc/sys/kernel/tainted"))
+    value = int(raw) if raw.isdigit() else 0
+    flags = [TAINT[b] for b in TAINT if value >> b & 1]
+    rows.append(("taint", f"{value} " + "".join(f[0] for f in flags) if value else "0 clean"))
+    out = table(rows)
+    if flags:
+        out += "\n\nWhy tainted\n" + table(flags, ("flag", "meaning"))
+    mods = []
+    if (r / "sys/module").is_dir():
+        for m in sorted((r / "sys/module").iterdir()):
+            t = _read(str(m / "taint"))
+            if t:
+                mods.append((m.name, t, ", ".join(desc for f, desc in TAINT.values() if f in t)))
+    if mods:
+        out += "\n\nModules that taint the kernel\n" + table(mods, ("module", "flags", "meaning"))
+    return out

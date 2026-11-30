@@ -831,3 +831,44 @@ def test_local_audits_0_21(tmp_path):
     assert "no HttpOnly" in _cookie_findings("t=1; SameSite=None", True)[1]
     out = go("csp", target="Content-Security-Policy: script-src 'nonce-a' 'strict-dynamic'; object-src 'none'; base-uri 'none'\nSet-Cookie: a=b")
     assert "CSP: 2 findings" in out and "1 of 1 missing flags" in out
+
+
+def test_tools_0_22(tmp_path):
+    import subprocess
+
+    from ego.tools.encoding import b58decode, b58encode
+    from ego.tools.security import kernel_trust
+
+    assert b58decode(b58encode(b"\0\0hello")) == b"\0\0hello"
+    out = go("base58", data="1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa", mode="decode")
+    assert "valid checksum" in out and "P2PKH" in out
+    assert "as text" in go("base58", data=go("base58", data="hi there", mode="encode"), mode="decode")
+    with pytest.raises(ToolError):
+        go("base58", data="0OIl", mode="decode")
+    out = go("semver", versions="1.10.0 1.2.0 2.0.0-rc.1 2.0.0 v1.9.3", range="^1.2")
+    assert out.index("1.9.3") < out.index("1.10.0") < out.index("2.0.0-rc.1") and "Newest in ^1.2: 1.10.0" in out and "3.0.0" in out
+    assert "Newest in ~1.9: v1.9.3" in go("semver", versions="1.9.0 v1.9.3 1.10.0", range="~1.9")
+    assert "Newest in >=1 <2: 1.10.0" in go("semver", versions="0.9 1.10.0 2.0.0", range=">=1 <2")
+    with pytest.raises(ToolError):
+        go("semver", versions="banana", range="")
+    out = go("slug", data="Őszi Fesztivál & Bál — 2026!", max="60")
+    assert "oszi-fesztival-and-bal-2026" in out and "OSZI_FESZTIVAL_AND_BAL_2026" in out
+    assert "a-b" in go("slug", data="a b ccccccccc", max="8")
+    sysroot = tmp_path / "sys"
+    (sysroot / "sys/kernel/security").mkdir(parents=True)
+    (sysroot / "sys/kernel/security/lockdown").write_text("[none] integrity confidentiality\n")
+    (sysroot / "proc/sys/kernel").mkdir(parents=True)
+    (sysroot / "proc/sys/kernel/tainted").write_text("12289\n")
+    (sysroot / "sys/module/nvidia").mkdir(parents=True)
+    (sysroot / "sys/module/nvidia/taint").write_text("POE\n")
+    if os.name != "nt":
+        out = kernel_trust(str(sysroot))
+        assert "legacy BIOS" in out and "UNSIGNED module loaded" in out and "proprietary" in out and "nvidia" in out
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    (repo / ".gitignore").write_text("*.log\n")
+    (repo / "app.log").write_text("x")
+    (repo / ".env").write_text("TOKEN=x")
+    out = go("gitignore", folder=str(repo), path="app.log")
+    assert "app.log is IGNORED by *.log" in out and "Add these to .gitignore" in out and ".env" in out
