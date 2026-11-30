@@ -896,9 +896,9 @@ def test_tools_0_23(tmp_path):
     raw = "UNIT                 EXPOSURE PREDICATE HAPPY\nsshd.service              9.6 UNSAFE    😨\ncups.service              4.2 OK        🙂\n"
     assert _unit_scores(raw) == [("sshd.service", 9.6, "UNSAFE"), ("cups.service", 4.2, "OK")]
     ics = tmp_path / "c.ics"
-    ics.write_text("BEGIN:VCALENDAR\r\nX-WR-CALNAME:School\r\nBEGIN:VEVENT\r\nSUMMARY:Exam\\, maths\r\nDTSTART;TZID=Europe/Budapest:20991203T080000\r\n"
+    ics.write_bytes(("BEGIN:VCALENDAR\r\nX-WR-CALNAME:School\r\nBEGIN:VEVENT\r\nSUMMARY:Exam\\, maths\r\nDTSTART;TZID=Europe/Budapest:20991203T080000\r\n"
                    "LOCATION:Room\r\n  12\r\nBEGIN:VALARM\r\nEND:VALARM\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nSUMMARY:Weekly\r\nDTSTART:20200901T090000Z\r\n"
-                   "RRULE:FREQ=WEEKLY\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")
+                   "RRULE:FREQ=WEEKLY\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n").encode())
     out = go("calendar", path=str(ics))
     assert "School: 2 events, 1 still ahead" in out and "Exam, maths" in out and "Room 12" in out and "reminder" in out and "repeats weekly" in out
     assert out.index("Weekly") < out.index("Exam")
