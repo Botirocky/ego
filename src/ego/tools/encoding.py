@@ -325,3 +325,56 @@ def deobfuscate(data):
     if risky:
         parts.append("Risky calls: " + ", ".join(risky))
     return "\n\n".join(parts)
+
+
+B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+
+
+def b58encode(raw: bytes) -> str:
+    n = int.from_bytes(raw, "big")
+    out = ""
+    while n:
+        n, r = divmod(n, 58)
+        out = B58[r] + out
+    return "1" * (len(raw) - len(raw.lstrip(b"\0"))) + out
+
+
+def b58decode(s: str) -> bytes:
+    n = 0
+    for ch in s:
+        if ch not in B58:
+            raise ToolError(f"“{ch}” is not a Base58 character (0, O, I and l are left out on purpose)")
+        n = n * 58 + B58.index(ch)
+    body = n.to_bytes((n.bit_length() + 7) // 8, "big")
+    return b"\0" * (len(s) - len(s.lstrip("1"))) + body
+
+
+@tool("base58", "cairn", "Base58", "encoding", "Base58 and Base58Check as used by Bitcoin addresses, IPFS hashes and Solana keys, with the checksum verified",
+      text("data", "Text or Base58"), choice("mode", "Mode", "decode", "encode", "encode with checksum"))
+def base58(data, mode):
+    if mode != "decode":
+        raw = required(data, "text").encode()
+        if mode == "encode with checksum":
+            raw += hashlib.sha256(hashlib.sha256(raw).digest()).digest()[:4]
+        return b58encode(raw)
+    raw = b58decode(required(data, "Base58").strip())
+    rows = [("bytes", len(raw)), ("hex", raw.hex()[:160])]
+    if len(raw) > 4:
+        body, check = raw[:-4], raw[-4:]
+        ok = hashlib.sha256(hashlib.sha256(body).digest()).digest()[:4] == check
+        rows.append(("Base58Check", "valid checksum" if ok else "no checksum (plain Base58)"))
+        if ok:
+            kind = {0: "Bitcoin address (P2PKH)", 5: "Bitcoin script address (P2SH)", 111: "Bitcoin testnet address", 128: "Bitcoin private key (WIF)"}
+            rows.append(("version byte", f"{body[0]} {kind.get(body[0], '')}".strip()))
+            raw = body[1:] if body[0] in kind else body
+    if raw[:2] == b"\x12\x20" and len(raw) == 34:
+        rows.append(("looks like", "IPFS CIDv0 (sha2-256 multihash)"))
+    elif len(raw) == 32:
+        rows.append(("looks like", "32-byte key or hash (Solana address?)"))
+    try:
+        txt = raw.decode()
+        if txt.isprintable():
+            rows.append(("as text", txt[:200]))
+    except UnicodeDecodeError:
+        pass
+    return table(rows)

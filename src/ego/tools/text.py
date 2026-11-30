@@ -291,3 +291,27 @@ def nato(data):
             name = NATO.get(ch.lower())
             out.append((name.upper() if ch.isupper() else name) if name else f"“{ch}”")
     return " ".join(out)
+
+
+SLUG_MAP = str.maketrans({"ß": "ss", "æ": "ae", "Æ": "AE", "ø": "o", "Ø": "O", "đ": "d", "Đ": "D", "ł": "l", "Ł": "L", "þ": "th", "&": " and "})
+
+
+@tool("slug", "nameplate", "Slug maker", "text", "Turn a title into a URL slug, file name, snake_case and kebab-case, accents removed",
+      line("data", "Title"), line("max", "Max length", "60"))
+def slug(data, max):
+    limit = number(max, "max length", 8, 200)
+    plain = unicodedata.normalize("NFKD", required(data, "title").translate(SLUG_MAP)).encode("ascii", "ignore").decode()
+    words = re.findall(r"[A-Za-z0-9]+", plain)
+    if not words:
+        raise ToolError("Nothing left after removing symbols")
+
+    def cut(sep, ws):
+        s = sep.join(ws)
+        while len(s) > limit and len(ws) > 1:
+            ws = ws[:-1]
+            s = sep.join(ws)
+        return s[:limit]
+
+    low = [w.lower() for w in words]
+    return table([("url slug", cut("-", low)), ("snake_case", cut("_", low)), ("CamelCase", cut("", [w.capitalize() for w in low])),
+                  ("file name", cut("_", words)), ("CONSTANT", cut("_", [w.upper() for w in words]))])

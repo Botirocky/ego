@@ -1141,3 +1141,46 @@ def office_inspect(path):
     if warn:
         out += "\n\n" + "\n".join("! " + w for w in warn)
     return out
+
+
+RISKY_UNIGNORED = re.compile(r"(^|/)(\.env(\..+)?|.*\.(pem|key|p12|pfx|kdbx|sqlite3?|db)|id_(rsa|ed25519|ecdsa)|credentials(\.json)?|\.npmrc|\.pypirc|secrets?\.(ya?ml|json|toml))$")
+
+
+@tool("gitignore", "blindfold", "gitignore check", "file",
+      "Which rule ignores a path, files that are committed although ignored, and secret-looking files git would still pick up",
+      folder("folder", "Repository"), line("path", "Path to explain (optional)"))
+def gitignore(folder, path):
+    d = directory(folder)
+    if not shutil.which("git"):
+        raise ToolError("git is not installed")
+
+    def g(*args, ok=(0,)):
+        r = subprocess.run(["git", "-C", str(d), *args], capture_output=True, text=True, errors="replace", timeout=60, check=False)
+        if r.returncode not in ok:
+            raise ToolError(r.stderr.strip().splitlines()[0] if r.stderr.strip() else "git failed")
+        return r.stdout
+
+    g("rev-parse", "--git-dir")
+    out = []
+    if path.strip():
+        why = g("check-ignore", "-v", "--no-index", "--", path.strip(), ok=(0, 1)).strip()
+        if why:
+            src, _, target = why.partition("\t")
+            out.append(f"{target} is IGNORED by {src.rsplit(':', 1)[-1]} ({src.rsplit(':', 1)[0]})")
+        else:
+            out.append(f"{path.strip()} is not ignored")
+    tracked = [p for p in g("ls-files", "-ci", "--exclude-standard").splitlines() if p]
+    untracked = [p for p in g("ls-files", "-o", "--exclude-standard").splitlines() if p]
+    ignored = g("ls-files", "-oi", "--exclude-standard", "--directory").splitlines()
+    exposed = [p for p in untracked if RISKY_UNIGNORED.search(p)]
+    committed = [p for p in g("ls-files").splitlines() if RISKY_UNIGNORED.search(p)]
+    out.append(table([("ignored paths", len(ignored)), ("untracked, not ignored", len(untracked)),
+                      ("committed but matching .gitignore", len(tracked)), ("secret-looking, NOT ignored", len(exposed)),
+                      ("secret-looking, already committed", len(committed))]))
+    if exposed:
+        out.append("Add these to .gitignore before the next git add .\n" + "\n".join("  " + p for p in exposed[:30]))
+    if committed:
+        out.append("Already in history (remove with git rm --cached, and rotate the secret)\n" + "\n".join("  " + p for p in committed[:30]))
+    if tracked:
+        out.append("Committed although .gitignore matches (the rule came later)\n" + "\n".join("  " + p for p in tracked[:30]))
+    return "\n\n".join(out)

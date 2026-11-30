@@ -1,6 +1,6 @@
 [project]
 name = "ego"
-version = "0.21.1"
+version = "0.22.0"
 description = "A terminal workshop for looking into your own files, data, domains and network"
 readme = "README.md"
 license = "MIT"

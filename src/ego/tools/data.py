@@ -800,3 +800,51 @@ def markdown_csv(data):
             raise ToolError(f"Line {n} has {len(cells)} cells but the header has {width}")
         w.writerow(cells + [""] * (width - len(cells)))
     return out.getvalue().rstrip("\n")
+
+
+SEMVER = re.compile(r"^v?(0|[1-9]\d*)(?:\.(0|[1-9]\d*))?(?:\.(0|[1-9]\d*))?(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?$")
+
+
+def _semver(v: str) -> tuple:
+    m = SEMVER.match(v.strip())
+    if not m:
+        raise ToolError(f"Not a version: {v} (expected like 1.4.2, v2.0.0-rc.1)")
+    pre = tuple((0, int(p), "") if p.isdigit() else (1, 0, p) for p in m.group(4).split(".")) if m.group(4) else None
+    return int(m.group(1)), int(m.group(2) or 0), int(m.group(3) or 0), pre
+
+
+def _semver_key(v: tuple):
+    return v[:3], (1,) if v[3] is None else (0, v[3])
+
+
+def _satisfies(v: tuple, rule: str) -> bool:
+    for part in rule.replace(",", " ").split():
+        m = re.match(r"^(\^|~|>=|<=|>|<|=)?(.+)$", part)
+        op, want = m.group(1) or "=", _semver(m.group(2))
+        a, b = _semver_key(v), _semver_key(want)
+        if op == "^":
+            top = (want[0] + 1, 0, 0) if want[0] else (0, want[1] + 1, 0) if want[1] else (0, 0, want[2] + 1)
+            ok = b <= a < ((top), (0,))
+        elif op == "~":
+            ok = b <= a < ((want[0], want[1] + 1, 0), (0,))
+        else:
+            ok = {"=": a[0] == b[0] and a[1] == b[1], ">=": a >= b, "<=": a <= b, ">": a > b, "<": a < b}[op]
+        if not ok:
+            return False
+    return True
+
+
+@tool("semver", "ladder", "Version compare", "data", "Sort versions the semantic-versioning way, check them against a range like ^1.2 or >=2 <3, and see the next bumps",
+      text("versions", "Versions (one per line or space-separated)"), line("range", "Range (optional): ^1.2.0, ~1.4, >=2.0.0 <3"))
+def semver(versions, range):
+    raw = required(versions, "versions").split()
+    parsed = sorted(((_semver(v), v) for v in raw), key=lambda p: _semver_key(p[0]))
+    rows = [(v, "pre-release" if p[3] else "", ("yes" if _satisfies(p, range) else "no") if range.strip() else "") for p, v in parsed]
+    out = "Oldest to newest\n" + table(rows, ("version", "", "in range" if range.strip() else ""))
+    top, name = parsed[-1]
+    if range.strip():
+        fit = [v for p, v in parsed if _satisfies(p, range)]
+        out += f"\n\nNewest in {range.strip()}: {fit[-1] if fit else 'none'}"
+    major, minor, patch, pre = top
+    bumps = [("patch", f"{major}.{minor}.{patch if pre else patch + 1}"), ("minor", f"{major}.{minor + 1}.0"), ("major", f"{major + 1}.0.0")]
+    return out + f"\n\nNext after {name}\n" + table(bumps)
