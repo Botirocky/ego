@@ -885,3 +885,98 @@ def dockerfile_audit(path):
     order = {"high": 0, "medium": 1, "low": 2}
     rows.sort(key=lambda r: (order[r[1]], int(r[0])))
     return f"{len(lines)} instructions, {len(rows)} finding{'s' * (len(rows) != 1)}\n\n" + table(rows, ("line", "level", "finding"))
+
+
+def _ip(s):
+    try:
+        return ipaddress.ip_address(s.strip())
+    except ValueError:
+        raise ToolError(f"Invalid IP address: {s.strip()}") from None
+
+
+@tool("ip-range", "tiler", "IP range to CIDR", "network", "Turn ranges like 10.0.0.5-10.0.0.20 into the fewest CIDR blocks, and merge a list of networks",
+      text("data", "Ranges, networks or addresses, one per line", "10.0.0.5-10.0.0.20\n192.168.1.0/25\n192.168.1.128/25"))
+def ip_range(data):
+    nets = []
+    for ln in required(data, "ranges").splitlines():
+        ln = ln.split("#", 1)[0].strip()
+        if not ln:
+            continue
+        a, dash, b = ln.partition("-")
+        if dash and "/" not in ln:
+            lo, hi = _ip(a), _ip(b)
+            if lo.version != hi.version:
+                raise ToolError(f"Mixed IPv4 and IPv6: {ln}")
+            if lo > hi:
+                lo, hi = hi, lo
+            nets += ipaddress.summarize_address_range(lo, hi)
+        else:
+            nets.append(_network(ln))
+    if not nets:
+        raise ToolError("Missing: ranges")
+    out = []
+    for v in (4, 6):
+        merged = list(ipaddress.collapse_addresses(n for n in nets if n.version == v))
+        if merged:
+            total = sum(n.num_addresses for n in merged)
+            out.append(f"IPv{v}: {len(merged)} block{'s' * (len(merged) != 1)}, {total:,} addresses\n" + table(
+                [(str(n), str(n[0]), str(n[-1]), f"{n.num_addresses:,}") for n in merged], ("CIDR", "first", "last", "addresses")))
+    return "\n\n".join(out)
+
+
+NGINX_WEAK = re.compile(r"\b(RC4|DES|3DES|MD5|NULL|EXPORT|aNULL|eNULL)\b")
+
+
+@tool("nginx-audit", "rampart", "nginx audit", "network", "Risky settings in an nginx config: old TLS, directory listing, the alias off-by-slash, missing security headers, version banner",
+      text("data", "nginx config text (empty = read /etc/nginx)"))
+def nginx_audit(data):
+    if data.strip():
+        files = [("pasted", data)]
+    else:
+        root = Path("/etc/nginx")
+        if not root.is_dir():
+            raise ToolError("No /etc/nginx here: paste the config text")
+        files = [(str(f), f.read_text(errors="replace")) for f in [root / "nginx.conf", *sorted(root.glob("conf.d/*.conf")), *sorted(root.glob("sites-enabled/*"))]
+                 if f.is_file() and os.access(f, os.R_OK)]
+    rows, all_text = [], ""
+    for name, src in files:
+        loc = ""
+        for n, s in ((n, part.strip()) for n, raw in enumerate(src.splitlines(), 1) for part in re.findall(r"[^{};]*[{};]?", raw.split("#", 1)[0])):
+            if not s:
+                continue
+            all_text += s + "\n"
+            where = f"{Path(name).name}:{n}"
+            m = re.match(r"location\s+(?:=\s*|\^~\s*)?(/\S*)\s*\{", s)
+            if m:
+                loc = m.group(1)
+            m = re.match(r"alias\s+(\S+?);", s)
+            if m and loc and not loc.endswith("/") and m.group(1).endswith("/"):
+                rows.append((where, "high", f"location {loc} without / but alias ends in /: {loc}../ reads the parent folder"))
+            if re.match(r"autoindex\s+on", s):
+                rows.append((where, "medium", "autoindex on: anyone can list the folder"))
+            m = re.match(r"ssl_protocols\s+(.+);", s)
+            if m and re.search(r"SSLv[23]|TLSv1(\.1)?\b(?!\.[23])", m.group(1)):
+                rows.append((where, "high", f"old TLS allowed: {m.group(1)} (keep TLSv1.2 TLSv1.3)"))
+            m = re.match(r"ssl_ciphers\s+(.+);", s)
+            if m and NGINX_WEAK.search(m.group(1).replace("!", " !")) and not all(f"!{w}" in m.group(1) for w in NGINX_WEAK.findall(m.group(1))):
+                rows.append((where, "high", f"weak ciphers allowed: {', '.join(sorted(set(NGINX_WEAK.findall(m.group(1)))))}"))
+            if re.match(r"server_tokens\s+on", s):
+                rows.append((where, "low", "server_tokens on: every error page shows the nginx version"))
+            if re.match(r"proxy_pass\s+https?://\$(host|http_|arg_|request)", s):
+                rows.append((where, "high", "proxy_pass target taken from the request: the server can be made to fetch any address"))
+            if re.match(r"client_max_body_size\s+0;", s):
+                rows.append((where, "low", "client_max_body_size 0: uploads of any size"))
+    low = all_text.lower()
+    if "server_tokens off" not in low and not any("server_tokens" in r[2] for r in rows):
+        rows.append(("-", "low", "server_tokens not set: nginx shows its version by default"))
+    if re.search(r"listen\s+[^;]*443|ssl_certificate\s", low) and "strict-transport-security" not in low:
+        rows.append(("-", "medium", "TLS on but no Strict-Transport-Security header"))
+    for h, why in (("x-content-type-options", "browsers may guess file types"), ("content-security-policy", "no CSP against injected scripts"),
+                   ("x-frame-options", "pages can be framed (clickjacking)")):
+        if h not in low and not (h == "x-frame-options" and "frame-ancestors" in low):
+            rows.append(("-", "low", f"no {h} header: {why}"))
+    if not re.search(r"location\s+~\*?\s+/\\\.", all_text):
+        rows.append(("-", "low", "no rule blocking dot files: a stray .git or .env in the web root is downloadable"))
+    order = {"high": 0, "medium": 1, "low": 2}
+    rows.sort(key=lambda r: order[r[1]])
+    return f"{len(files)} file{'s' * (len(files) != 1)} read\n\n" + table(rows, ("where", "level", "finding"))

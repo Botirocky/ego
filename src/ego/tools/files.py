@@ -1479,3 +1479,66 @@ def sri(path, algorithm):
     tag = (f'<link rel="stylesheet" href="{name}" integrity="{digest}" crossorigin="anonymous">' if p.suffix.lower() == ".css"
            else f'<script src="{name}" integrity="{digest}" crossorigin="anonymous"></script>')
     return f"{digest}\n\n{tag}\n\nThe browser refuses the file if a single byte changes. Recompute after every update."
+
+
+@tool("project-tasks", "rota", "Project tasks", "file", "Every runnable task in a project folder: Makefile targets, npm scripts, just recipes, Taskfile, pyproject and Cargo commands, CI workflows",
+      folder("folder", "Project folder", "."))
+def project_tasks(folder):
+    import tomllib
+
+    root = directory(folder)
+    rows = []
+    for name in ("Makefile", "makefile", "GNUmakefile"):
+        f = root / name
+        if f.is_file():
+            for ln in f.read_text(errors="replace").splitlines():
+                m = re.match(r"^([A-Za-z0-9][\w./-]*)\s*:(?!=)\s*([^#]*)", ln)
+                if m and m.group(1) not in (".PHONY", ".DEFAULT"):
+                    rows.append((name, m.group(1), f"make {m.group(1)}" + (f"  (needs {m.group(2).strip()[:40]})" if m.group(2).strip() else "")))
+            break
+    f = root / "package.json"
+    if f.is_file():
+        try:
+            scripts = json.loads(f.read_text(errors="replace")).get("scripts") or {}
+        except ValueError:
+            scripts = {}
+        tool_ = "pnpm" if (root / "pnpm-lock.yaml").exists() else "yarn" if (root / "yarn.lock").exists() else "bun" if (root / "bun.lockb").exists() else "npm run"
+        rows += [("package.json", k, f"{tool_} {k}  → {str(v)[:60]}") for k, v in scripts.items()]
+    for name in ("justfile", "Justfile", ".justfile"):
+        f = root / name
+        if f.is_file():
+            rows += [("justfile", m.group(1), f"just {m.group(1)}") for m in re.finditer(r"^@?([A-Za-z_][\w-]*)(?:\s+[^:=\n]*)?:(?!=)", f.read_text(errors="replace"), re.M)]
+            break
+    for name in ("Taskfile.yml", "Taskfile.yaml"):
+        f = root / name
+        if f.is_file():
+            ind, inside = None, False
+            for ln in f.read_text(errors="replace").splitlines():
+                if re.match(r"^tasks:\s*$", ln):
+                    inside = True
+                    continue
+                if inside and ln and not ln[0].isspace():
+                    break
+                m = re.match(r"^(\s+)([\w:.-]+):\s*$", ln)
+                if inside and m and (ind is None or len(m.group(1)) == ind):
+                    ind = len(m.group(1))
+                    rows.append(("Taskfile", m.group(2), f"task {m.group(2)}"))
+    for name, getter in (("pyproject.toml", lambda d: {**(d.get("project", {}).get("scripts") or {}), **(d.get("tool", {}).get("poe", {}).get("tasks") or {})}),
+                         ("Cargo.toml", lambda d: {b.get("name", "?"): "cargo run --bin " + b.get("name", "?") for b in d.get("bin", [])})):
+        f = root / name
+        if f.is_file():
+            try:
+                for k, v in getter(tomllib.loads(f.read_text(errors="replace"))).items():
+                    rows.append((name, k, str(v)[:70] if name == "Cargo.toml" else f"{k}  → {str(v)[:60]}"))
+            except tomllib.TOMLDecodeError:
+                rows.append((name, "-", "could not be read (invalid TOML)"))
+    if (root / "Cargo.toml").is_file():
+        rows += [("Cargo.toml", c, f"cargo {c}") for c in ("build", "test", "run")]
+    rows += [("script", f.name, f"./{f.name}") for f in sorted(root.glob("*.sh")) + sorted(root.glob("scripts/*.sh")) if f.is_file()]
+    wf = root / ".github/workflows"
+    for f in sorted(wf.glob("*.y*ml")) if wf.is_dir() else []:
+        m = re.search(r"^name:\s*['\"]?(.+?)['\"]?\s*$", f.read_text(errors="replace"), re.M)
+        rows.append(("CI", m.group(1) if m else f.stem, f".github/workflows/{f.name}"))
+    if not rows:
+        return "No task files found (Makefile, package.json, justfile, Taskfile, pyproject.toml, Cargo.toml, *.sh, CI workflows)"
+    return f"{len(rows)} tasks\n\n" + table(rows, ("from", "task", "run"))

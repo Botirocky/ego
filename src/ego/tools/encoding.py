@@ -673,3 +673,45 @@ def ansi(data, mode):
     if not rows:
         return "No escape codes found"
     return f"{len(rows)} escape codes\n\n" + table(rows, ("at", "code", "meaning")) + "\n\nPlain text:\n" + rx.sub("", s)
+
+
+@tool("data-uri", "capsule", "Data URI", "encoding", "Decode a data: URI (type, size, what is inside) or turn a small file into one for HTML or CSS",
+      text("data", "data: URI, or a file path to turn into one"))
+def data_uri(data):
+    import mimetypes
+    from pathlib import Path
+
+    from .files import kind
+
+    s = required(data, "data URI or file")
+    if s.lower().startswith("data:"):
+        head, comma, body = s[5:].partition(",")
+        if not comma:
+            raise ToolError("A data URI needs a comma before the content")
+        params = head.split(";")
+        mime = params[0] or "text/plain"
+        try:
+            raw = base64.b64decode(re.sub(r"\s+", "", body), validate=True) if "base64" in params[1:] else unquote(body).encode("latin-1", "replace")
+        except (binascii.Error, ValueError):
+            raise ToolError("The base64 part is not valid") from None
+        found = kind(raw[:32])
+        rows = [("declared type", mime), ("encoding", "base64" if "base64" in params[1:] else "percent-encoded"), ("size", f"{len(raw):,} bytes"),
+                ("content looks like", found), ("sha256", hashlib.sha256(raw).hexdigest())]
+        if found.startswith("text") or mime.startswith("text") or mime in ("image/svg+xml", "application/json"):
+            rows.append(("starts with", raw[:120].decode("utf-8", "replace").replace("\n", " ")))
+        out = table(rows)
+        if "svg" in mime and re.search(rb"<script|on\w+\s*=|javascript:", raw, re.I):
+            out += "\n\n! This SVG carries scripts or event handlers"
+        if mime.startswith("text/html") or found.startswith("PE") or found.startswith("ELF"):
+            out += "\n\n! Data URIs with HTML or programs are a common phishing trick"
+        return out
+    p = Path(s).expanduser()
+    if not p.is_file():
+        raise ToolError("Not a data: URI and no such file")
+    raw = p.read_bytes()
+    if len(raw) > 2_000_000:
+        raise ToolError("File too large for a data URI (limit 2 MB)")
+    mime = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
+    uri = f"data:{mime};base64," + base64.b64encode(raw).decode()
+    note = f"{len(raw):,} bytes become {len(uri):,} characters (+{len(uri) * 100 // max(len(raw), 1) - 100}%)"
+    return f"{note}\n\n{uri}"
