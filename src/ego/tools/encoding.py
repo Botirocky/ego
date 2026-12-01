@@ -512,3 +512,101 @@ def checksum(data, mode):
     rows += [("Adler-32", f"0x{(b << 16) | a:08X}"), ("Fletcher-16", f"0x{(f2 << 8) | f1:04X}"),
              ("XOR (LRC)", f"0x{xor:02X}"), ("sum mod 256", f"0x{sum(buf) & 0xFF:02X}"), ("two's complement", f"0x{-sum(buf) & 0xFF:02X}")]
     return f"{len(buf)} bytes\n\n" + table(rows, ("algorithm", "value"))
+
+
+def _cbor(buf: bytes, i: int, depth: int = 0) -> tuple[object, int]:
+    if depth > 64:
+        raise ToolError("Nested too deep")
+    if i >= len(buf):
+        raise ToolError("Data ends in the middle of an item")
+    ib = buf[i]
+    major, info = ib >> 5, ib & 31
+    i += 1
+    if info < 24:
+        val = info
+    elif info <= 27:
+        n = 1 << (info - 24)
+        if i + n > len(buf):
+            raise ToolError("Data ends in the middle of an item")
+        if major == 7 and info >= 25:
+            fmt = {25: ">e", 26: ">f", 27: ">d"}[info]
+            return struct.unpack(fmt, buf[i:i + n])[0], i + n
+        val = int.from_bytes(buf[i:i + n], "big")
+        i += n
+    elif info == 31 and major in (2, 3, 4, 5):
+        items, out = [], {} if major == 5 else None
+        while True:
+            if i >= len(buf):
+                raise ToolError("Indefinite item never closed")
+            if buf[i] == 0xFF:
+                i += 1
+                break
+            k, i = _cbor(buf, i, depth + 1)
+            if major == 5:
+                v, i = _cbor(buf, i, depth + 1)
+                out[repr(k) if isinstance(k, (dict, list)) else k] = v
+            else:
+                items.append(k)
+        if major == 5:
+            return out, i
+        if major == 4:
+            return items, i
+        return (b"".join(items) if major == 2 else "".join(items)), i
+    else:
+        raise ToolError(f"Reserved byte 0x{ib:02x} at {i - 1}")
+    if major == 0:
+        return val, i
+    if major == 1:
+        return -1 - val, i
+    if major in (2, 3):
+        if i + val > len(buf):
+            raise ToolError("Data ends in the middle of a string")
+        raw = buf[i:i + val]
+        return (raw if major == 2 else raw.decode("utf-8", errors="replace")), i + val
+    if major == 4:
+        out = []
+        for _ in range(val):
+            v, i = _cbor(buf, i, depth + 1)
+            out.append(v)
+        return out, i
+    if major == 5:
+        out = {}
+        for _ in range(val):
+            k, i = _cbor(buf, i, depth + 1)
+            v, i = _cbor(buf, i, depth + 1)
+            out[repr(k) if isinstance(k, (dict, list)) else k] = v
+        return out, i
+    if major == 6:
+        v, i = _cbor(buf, i, depth + 1)
+        names = {0: "date", 1: "epoch", 2: "bignum", 3: "-bignum", 32: "uri", 55799: "self-described"}
+        if val in (2, 3) and isinstance(v, bytes):
+            n = int.from_bytes(v, "big")
+            return (n if val == 2 else -1 - n), i
+        if val == 55799:
+            return v, i
+        return {f"tag {val}" + (f" ({names[val]})" if val in names else ""): v}, i
+    return {20: False, 21: True, 22: None}.get(val, f"simple({val})"), i
+
+
+def _cbor_json(v):
+    if isinstance(v, bytes):
+        return "h'" + v.hex() + "'"
+    if isinstance(v, dict):
+        return {str(k) if not isinstance(k, str) else k: _cbor_json(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_cbor_json(x) for x in v]
+    return v
+
+
+@tool("cbor", "rune", "CBOR decoder", "encoding", "Read a CBOR item (IoT, WebAuthn, COSE) from hex or Base64 as JSON, with tags and byte strings shown",
+      text("data", "CBOR (hex or Base64)"))
+def cbor(data):
+    s = re.sub(r"\s", "", required(data, "CBOR"))
+    try:
+        buf = bytes.fromhex(s.removeprefix("0x")) if re.fullmatch(r"(0x)?([0-9a-fA-F]{2})+", s) else base64.b64decode(
+            s + "=" * (-len(s) % 4), altchars=b"-_" if "-" in s or "_" in s else None, validate=True)
+    except (ValueError, binascii.Error):
+        raise ToolError("Not hex or Base64") from None
+    val, end = _cbor(buf, 0)
+    out = json.dumps(_cbor_json(val), indent=2, ensure_ascii=False, default=str)
+    return out + (f"\n\n! {len(buf) - end} extra bytes after the first item" if end < len(buf) else f"\n\n{len(buf)} bytes, one item")

@@ -336,3 +336,32 @@ def word_frequency(data, top, filler):
 FILLER = set("a an the and or but if then so of to in on at by for with from as is are was were be been being it its this that these those "
              "i you he she we they me him her us them my your his our their not no do does did have has had will would can could "
              "there here what which who when where how all any some just than too very also into about up out over".split())
+
+
+def _syllables(w: str) -> int:
+    w = w.lower()
+    n = len(re.findall(r"[aeiouy]+", w))
+    if w.endswith("e") and not w.endswith(("le", "ee")) and n > 1:
+        n -= 1
+    return max(n, 1)
+
+
+@tool("readability", "lucid", "Readability", "text", "Flesch reading ease, school grade, sentence length and the longest sentences of an English text",
+      text("data", "Text"))
+def readability(data):
+    sentences = [s for s in re.split(r"(?<=[.!?])\s+|\n{2,}", required(data, "text").strip()) if re.search(r"[A-Za-z]", s)]
+    words = re.findall(r"[A-Za-z]+(?:'[a-z]+)?", data)
+    if len(words) < 5:
+        raise ToolError("Too short: give at least a few sentences")
+    syl = sum(_syllables(w) for w in words)
+    wps, spw = len(words) / len(sentences), syl / len(words)
+    ease = 206.835 - 1.015 * wps - 84.6 * spw
+    grade = 0.39 * wps + 11.8 * spw - 15.59
+    hard = sum(1 for w in words if _syllables(w) >= 3)
+    level = next(n for lim, n in ((90, "very easy"), (70, "easy"), (60, "plain"), (50, "fairly hard"), (30, "hard"), (-999, "very hard")) if ease >= lim)
+    rows = [("reading ease", f"{ease:.0f} / 100, {level}"), ("school grade", f"{max(grade, 0):.1f}"), ("sentences", len(sentences)),
+            ("words", len(words)), ("words per sentence", f"{wps:.1f}"), ("long words (3+ syllables)", f"{hard} ({hard / len(words):.0%})"),
+            ("reading time", f"{max(1, round(len(words) / 230))} min")]
+    longest = sorted(sentences, key=lambda s: -len(s.split()))[:3]
+    tips = "\n".join(f"- {len(s.split())} words: {s[:90]}{'…' if len(s) > 90 else ''}" for s in longest if len(s.split()) > 25)
+    return table(rows) + ("\n\nSentences worth splitting:\n" + tips if tips else "")

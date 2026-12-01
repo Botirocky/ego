@@ -290,3 +290,32 @@ def mac_address(count, prefix, kind):
                      ".".join(h[i:i + 4] for i in range(0, 12, 4)), h))
     note = "vendor prefix kept" if p else "locally administered bit set, so it never clashes with a real vendor's address"
     return f"{note}\n\n" + table(rows, ("Linux / macOS", "Windows", "Cisco", "plain"))
+
+
+CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+NANO = "_-0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+
+def _ulid(ms: int) -> str:
+    n = (ms << 80) | int.from_bytes(secrets.token_bytes(10), "big")
+    return "".join(CROCKFORD[(n >> (5 * i)) & 31] for i in range(25, -1, -1))
+
+
+@tool("sortable-id", "sigil", "ULID and NanoID", "generate", "Time-sortable ULIDs and short URL-safe NanoIDs, or read the time out of an existing ULID",
+      line("count", "How many", "5"), line("ulid", "Decode a ULID (optional)"))
+def sortable_id(count, ulid):
+    if ulid and ulid.strip():
+        u = ulid.strip().upper().translate(str.maketrans("ILO", "110"))
+        if len(u) != 26 or any(c not in CROCKFORD for c in u) or u[0] > "7":
+            raise ToolError("A ULID is 26 Crockford Base32 characters starting with 0-7")
+        n = 0
+        for c in u:
+            n = n * 32 + CROCKFORD.index(c)
+        ms = n >> 80
+        when = datetime.fromtimestamp(ms / 1000, UTC)
+        return table([("time", when.strftime("%Y-%m-%d %H:%M:%S.") + f"{ms % 1000:03d} UTC"), ("unix ms", ms),
+                      ("random part", f"{n & ((1 << 80) - 1):020X}"), ("as UUID", str(uuid_lib.UUID(int=n)))])
+    k = number(count, "how many", 1, 100)
+    now = int(time.time() * 1000)
+    rows = [(_ulid(now), "".join(NANO[b & 63] for b in secrets.token_bytes(21))) for _ in range(k)]
+    return table(sorted(rows), ("ULID (sorts by time)", "NanoID (21 chars)"))

@@ -11,6 +11,7 @@ import time
 import zipfile
 from collections import Counter, defaultdict
 from pathlib import Path
+from urllib.parse import unquote
 
 from ..tool import (
     ToolError,
@@ -1267,3 +1268,49 @@ def line_endings(path):
     if not raw.endswith((b"\n", b"\r")) and raw:
         issues.append("no newline at the end")
     return table(rows) + "\n\n" + ("\n".join(f"! {i}" for i in issues) if issues else "Clean and consistent")
+
+
+def _anchor(heading: str) -> str:
+    return re.sub(r"[^\w\- ]", "", heading.strip().lower()).replace(" ", "-")
+
+
+@tool("markdown-links", "compass", "Markdown link check", "file", "Broken relative links, missing images and dead #anchors in a Markdown file or every .md file in a folder, offline",
+      folder("target", "File or folder", "."))
+def markdown_links(target):
+    root = Path(required(target, "file or folder")).expanduser()
+    if not root.exists():
+        raise ToolError(f"No such file or folder: {root}")
+    skip = {".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build"}
+    files = [root] if root.is_file() else [p for p in sorted(root.rglob("*.md")) if not skip & set(p.relative_to(root).parts)][:2000]
+    anchors: dict[Path, set[str]] = {}
+
+    def heads(p: Path) -> set[str]:
+        if p not in anchors:
+            txt = re.sub(r"```.*?```", "", p.read_text(errors="replace"), flags=re.S)
+            seen: Counter = Counter()
+            out = set()
+            for h in re.findall(r"^#{1,6}\s+(.+?)\s*#*\s*$", txt, re.M):
+                a = _anchor(re.sub(r"[`*_]|\[([^\]]*)\]\([^)]*\)", r"\1", h))
+                out.add(a if not seen[a] else f"{a}-{seen[a]}")
+                seen[a] += 1
+            out |= set(re.findall(r'<a\s+(?:name|id)="([^"]+)"', txt))
+            anchors[p] = out
+        return anchors[p]
+
+    rows, total = [], 0
+    for f in files:
+        text_ = re.sub(r"```.*?```", lambda m: "\n" * m.group().count("\n"), f.read_text(errors="replace"), flags=re.S)
+        for n, ln in enumerate(text_.splitlines(), 1):
+            for img, link in re.findall(r"(!?)\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)", ln):
+                total += 1
+                if re.match(r"[a-z][a-z0-9+.-]*:|//", link, re.I):
+                    continue
+                pth, _, frag = link.partition("#")
+                dest = f if not pth else (f.parent / unquote(pth)).resolve()
+                where = f"{f.relative_to(root) if root.is_dir() else f.name}:{n}"
+                if pth and not dest.exists():
+                    rows.append((where, link, "missing image" if img else "missing file"))
+                elif frag and dest.suffix.lower() in (".md", ".markdown") and dest.is_file() and frag.lower() not in heads(dest):
+                    rows.append((where, link, "no such heading"))
+    head = f"{len(files)} Markdown files, {total} links checked, web links skipped\n\n"
+    return head + (table(rows, ("where", "link", "problem")) if rows else "No broken links")
