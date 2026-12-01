@@ -892,3 +892,36 @@ def units(data):
         raise ToolError(f"Unknown unit: {m.group(2)}")
     base = value * UNITS[kind][unit]
     return f"{kind}\n\n" + table([(u, _fmt(base / f)) for u, f in UNITS[kind].items()], ("unit", "value"))
+
+
+def _int(s: str, what: str) -> int:
+    try:
+        return int(required(s, what).replace("_", "").replace(" ", ""), 0)
+    except ValueError:
+        raise ToolError(f"{what}: use 42, 0x2a, 0b101010 or 0o52") from None
+
+
+@tool("bitwise", "lattice", "Bit calculator", "data", "AND, OR, XOR, NOT and shifts of two numbers with every bit shown, which bits are set, for registers and flags",
+      line("a", "A (42, 0x2a, 0b1010)"), line("b", "B (optional)"), choice("width", "Width", "8", "16", "32", "64"))
+def bitwise(a, b, width):
+    w = int(width)
+    mask = (1 << w) - 1
+    x = _int(a, "A")
+    if not -(1 << (w - 1)) <= x <= mask:
+        raise ToolError(f"A does not fit in {w} bits")
+    x &= mask
+    y = _int(b, "B") & mask if b and b.strip() else None
+    sh = y if y is not None and y < w else 1
+
+    def show(v):
+        bits = f"{v & mask:0{w}b}"
+        return (" ".join(bits[i:i + 4] for i in range(0, w, 4)), f"0x{v & mask:0{w // 4}X}", v & mask)
+
+    rows = [("A", *show(x))]
+    if y is not None:
+        rows += [("B", *show(y)), ("A AND B", *show(x & y)), ("A OR B", *show(x | y)), ("A XOR B", *show(x ^ y)), ("A AND NOT B", *show(x & ~y))]
+    rows += [("NOT A", *show(~x)), (f"A << {sh}", *show(x << sh)), (f"A >> {sh}", *show(x >> sh))]
+    setbits = [str(i) for i in range(w) if x >> i & 1]
+    signed = x - (1 << w) if x >> (w - 1) else x
+    return (table(rows, ("", "binary", "hex", "decimal")) + f"\n\nA as signed {w}-bit: {signed}\nbits set in A: {len(setbits)}"
+            + (f" (bit {', '.join(setbits)})" if setbits else ""))

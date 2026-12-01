@@ -935,3 +935,38 @@ def test_tools_0_24(tmp_path):
     f.write_bytes(b"\xef\xbb\xbfa\nb\r\nc")
     out = go("line-endings", path=str(f))
     assert "mixed line endings" in out and "UTF-8 BOM" in out and "no newline at the end" in out
+
+
+def test_tools_0_25(tmp_path):
+    out = go("readability", data="The cat sat on the mat. The dog ran to the park. We all had fun in the sun.")
+    assert "easy" in out and "sentences                  3" in out
+    with pytest.raises(ToolError):
+        go("readability", data="Too short.")
+    out = go("bitwise", a="0b1010", b="0x0f", width="8")
+    assert "0000 0101" in out and "0xF5" in out and "bit 1, 3" in out
+    assert "signed 16-bit: -1" in go("bitwise", a="-1", b="", width="16")
+    for bad in ("banana", "256"):
+        with pytest.raises(ToolError):
+            go("bitwise", a=bad, b="", width="8")
+    assert '"b": [' in go("cbor", data="a26161016162820203")
+    assert "tag 1 (epoch)" in go("cbor", data="wRpRS2ew")
+    assert go("cbor", data="f93e00").startswith("1.5") and "18446744073709551616" in go("cbor", data="c249010000000000000000")
+    assert '"streaming"' in go("cbor", data="7f657374726561646d696e67ff")
+    assert "extra bytes" in go("cbor", data="0101")
+    for bad in ("18", "zz", "9f01"):
+        with pytest.raises(ToolError):
+            go("cbor", data=bad)
+    assert "2016-07-30 23:54:10.259 UTC" in go("sortable-id", count="1", ulid="01ARZ3NDEKTSV4RRFFQ69G5FAV")
+    ids = [r.split()[0] for r in go("sortable-id", count="5", ulid="").splitlines()[2:]]
+    assert len(ids) == 5 and ids == sorted(ids) and all(len(i) == 26 for i in ids)
+    assert go("sortable-id", count="1", ulid=ids[0]).count("UTC") == 1
+    with pytest.raises(ToolError):
+        go("sortable-id", count="1", ulid="81ARZ3NDEKTSV4RRFFQ69G5FAV")
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs/x.md").write_text("# Usage\n")
+    (tmp_path / "README.md").write_text("# Intro\n\n## Set up `ego`\n\n[a](docs/x.md#usage) [b](docs/none.md) ![i](img.png) "
+                                         "[c](#set-up-ego) [d](#nope) [w](https://x.y)\n\n```\n[e](skip.md)\n```\n")
+    out = go("markdown-links", target=str(tmp_path))
+    assert "2 Markdown files, 6 links" in out and "docs/none.md" in out and "missing image" in out and "#nope" in out
+    assert "docs/x.md#usage" not in out and "#set-up-ego" not in out and "skip.md" not in out
+    assert "No broken links" in go("markdown-links", target=str(tmp_path / "docs/x.md"))
