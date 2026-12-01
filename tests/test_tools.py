@@ -1165,3 +1165,65 @@ def test_tools_0_29(tmp_path):
     assert "tool  → a:b" in out and "./run.sh" in out and "X" not in out.split("\n")[0] and ".PHONY" not in out and "just set" not in out
     (tmp_path / "empty").mkdir()
     assert "No task files" in go("project-tasks", folder=str(tmp_path / "empty"))
+
+
+def test_tools_0_30(tmp_path):
+    import base64
+    import shutil
+    import struct
+
+    out = go("percent", x="15", y="80")
+    assert "12" in out and "18.75%" in out and "92" in out and "+433.333%" in out
+    assert "is what %" not in go("percent", x="5", y="0") and "-50%" in go("percent", x="10", y="5")
+    with pytest.raises(ToolError):
+        go("percent", x="a", y="1")
+    out = go("extract", data="see hxxps://evil[.]com/x.exe and a@b.org, 10.0.0.1 or fe80::1:2:3, mac 00:11:22:aa:bb:cc\n"
+                             f"hash {'a' * 64} {'b' * 32} CVE-2021-44228 ping evil.com 999.1.1.1")
+    assert "https://evil.com/x.exe" in out and "a@b.org" in out and "IPv4 (1)" in out and "fe80::1:2:3" in out and "00:11:22:aa:bb:cc" in out
+    assert "SHA-256 (1)" in out and "MD5 (1)" in out and "cve-2021-44228" in out and "domain (1)" in out and "999.1.1.1" not in out
+    assert go("extract", data="nothing here") == "Nothing found"
+
+    def ssh_blob(kind, *fields):
+        def s(b):
+            return struct.pack(">I", len(b)) + b
+        return base64.b64encode(s(kind.encode()) + b"".join(s(f) for f in fields)).decode()
+
+    rsa = ssh_blob("ssh-rsa", b"\x01\x00\x01", b"\x00" + b"\xff" * 128)
+    ed = ssh_blob("ssh-ed25519", b"k" * 32)
+    ed2 = ssh_blob("ssh-ed25519", b"j" * 32)
+    kh = f"pi,10.0.0.2 ssh-ed25519 {ed}\npi ssh-ed25519 {ed2}\nold ssh-rsa {rsa}\n|1|abc=|def= ssh-ed25519 {ed}\n@revoked bad ssh-ed25519 {ed}\nbroken x !!\n"
+    out = go("known-hosts", data=kh)
+    assert "5 keys: 4 with readable host names, 1 hashed" in out and "short (1024 bit)" in out and "revoked" in out
+    assert "pi has two different ssh-ed25519 keys" in out and "not valid base64" in out and "HashKnownHosts" in out and "SHA256:" in out
+    with pytest.raises(ToolError):
+        go("known-hosts", data="# only a comment")
+
+    name = b"Ego Sans"
+    name_tbl = struct.pack(">HHH", 0, 1, 18) + struct.pack(">HHHHHH", 1, 0, 0, 1, len(name), 0) + name
+    os2 = struct.pack(">HhH", 4, 0, 700) + struct.pack(">HH", 0, 2) + b"\0" * 20
+    maxp = struct.pack(">IH", 0x5000, 42)
+    tables = [(b"OS/2", os2), (b"maxp", maxp), (b"name", name_tbl)]
+    off = 12 + 16 * len(tables)
+    head, body = struct.pack(">4sHHHH", b"OTTO", len(tables), 0, 0, 0), b""
+    for tag, data in tables:
+        head += struct.pack(">4sIII", tag, 0, off + len(body), len(data))
+        body += data
+    f = tmp_path / "f.otf"
+    f.write_bytes(head + body)
+    out = go("font", path=str(f))
+    assert "Ego Sans" in out and re.search(r"glyphs +42", out) and re.search(r"weight +700", out) and "restricted" in out and "CFF" not in out
+    f.write_bytes(b"wOF2xxxx")
+    with pytest.raises(ToolError):
+        go("font", path=str(f))
+    f.write_bytes(b"PK\x03\x04")
+    with pytest.raises(ToolError):
+        go("font", path=str(f))
+    for bad in ("bad name!", "a;b"):
+        with pytest.raises(ToolError):
+            go("self-signed", names=bad, days="30", key="ec-p256")
+    if shutil.which("openssl") and os.name != "nt":
+        out = go("self-signed", names="srv.lan, 192.168.1.10", days="900", key="ec-p256")
+        assert "DNS:srv.lan, IP:192.168.1.10" in out and "825 days" in out
+        key = Path(re.search(r"key\s+(\S+key\.pem)", out).group(1))
+        assert key.stat().st_mode & 0o077 == 0
+        shutil.rmtree(key.parent)

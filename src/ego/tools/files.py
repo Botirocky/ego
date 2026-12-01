@@ -1542,3 +1542,75 @@ def project_tasks(folder):
     if not rows:
         return "No task files found (Makefile, package.json, justfile, Taskfile, pyproject.toml, Cargo.toml, *.sh, CI workflows)"
     return f"{len(rows)} tasks\n\n" + table(rows, ("from", "task", "run"))
+
+
+def _sfnt_tables(b: bytes, off: int) -> dict[str, tuple[int, int]]:
+    n = struct.unpack(">H", b[off + 4:off + 6])[0]
+    out = {}
+    for i in range(min(n, 200)):
+        t, _, o, ln = struct.unpack(">4sIII", b[off + 12 + 16 * i:off + 28 + 16 * i])
+        if o + ln <= len(b):
+            out[t.decode("latin-1")] = (o, ln)
+    return out
+
+
+def _font_names(b: bytes, o: int) -> dict[int, str]:
+    _, count, strings = struct.unpack(">HHH", b[o:o + 6])
+    best: dict[int, tuple[int, str]] = {}
+    for i in range(min(count, 500)):
+        pid, eid, lang, nid, ln, so = struct.unpack(">HHHHHH", b[o + 6 + 12 * i:o + 18 + 12 * i])
+        raw = b[o + strings + so:o + strings + so + ln]
+        if pid == 3 or pid == 0:
+            rank, val = (0 if lang == 0x409 else 1), raw.decode("utf-16-be", "replace")
+        elif pid == 1 and eid == 0:
+            rank, val = 2, raw.decode("latin-1")
+        else:
+            continue
+        if nid not in best or rank < best[nid][0]:
+            best[nid] = (rank, val.strip())
+    return {k: v for k, (_, v) in best.items()}
+
+
+@tool("font", "typeface", "Font file", "file", "Name, style, version, glyph count, variable axes and the embedding licence bits of a TTF, OTF or TTC font",
+      path("path", "Font (.ttf, .otf, .ttc)"))
+def font(path):
+    b = file(path, 100_000_000).read_bytes()
+    sig = b[:4]
+    if sig in (b"wOFF", b"wOF2"):
+        raise ToolError("WOFF web fonts are compressed: convert to TTF first (for example with fonttools)")
+    offsets = [struct.unpack(">I", b[12 + 4 * i:16 + 4 * i])[0] for i in range(min(struct.unpack(">I", b[8:12])[0], 64))] if sig == b"ttcf" else [0]
+    if sig != b"ttcf" and sig not in (b"\x00\x01\x00\x00", b"OTTO", b"true"):
+        raise ToolError("Not a TrueType or OpenType font")
+    parts = []
+    for i, off in enumerate(offsets[:8]):
+        try:
+            t = _sfnt_tables(b, off)
+            names = _font_names(b, t["name"][0]) if "name" in t else {}
+        except struct.error:
+            raise ToolError("The font file is damaged") from None
+        rows = [("family", names.get(16) or names.get(1, "?")), ("style", names.get(17) or names.get(2, "?")), ("full name", names.get(4, "?")),
+                ("version", names.get(5, "?")), ("outlines", "CFF (PostScript)" if "CFF " in t or "CFF2" in t else "TrueType")]
+        if "maxp" in t:
+            rows.append(("glyphs", f"{struct.unpack('>H', b[t['maxp'][0] + 4:t['maxp'][0] + 6])[0]:,}"))
+        if "head" in t:
+            rows.append(("units per em", struct.unpack(">H", b[t["head"][0] + 18:t["head"][0] + 20])[0]))
+        if "fvar" in t:
+            fo = t["fvar"][0]
+            ax_off, n_ax, ax_size = struct.unpack(">HxxHH", b[fo + 4:fo + 12])
+            axes = []
+            for k in range(min(n_ax, 16)):
+                tag, lo, df, hi = struct.unpack(">4siii", b[fo + ax_off + k * ax_size:fo + ax_off + k * ax_size + 16])
+                axes.append(f"{tag.decode('latin-1')} {lo / 65536:g}–{hi / 65536:g}")
+            rows.append(("variable axes", ", ".join(axes)))
+        if "OS/2" in t:
+            oo = t["OS/2"][0]
+            weight, fs = struct.unpack(">H", b[oo + 4:oo + 6])[0], struct.unpack(">H", b[oo + 8:oo + 10])[0]
+            emb = ("installable: may be embedded freely" if not fs & 0xE else "restricted: may NOT be embedded" if fs & 2 and not fs & 0xC
+                   else "preview & print only" if fs & 4 else "editable embedding allowed")
+            rows += [("weight", weight), ("embedding", emb + (", no subsetting" if fs & 0x100 else "") + (", bitmap only" if fs & 0x200 else ""))]
+        for nid, label in ((0, "copyright"), (8, "maker"), (13, "licence"), (14, "licence URL")):
+            if names.get(nid):
+                rows.append((label, names[nid][:110]))
+        rows.append(("tables", " ".join(sorted(t))[:110]))
+        parts.append((f"font {i + 1} of {len(offsets)}\n" if len(offsets) > 1 else "") + table(rows))
+    return "\n\n".join(parts)
