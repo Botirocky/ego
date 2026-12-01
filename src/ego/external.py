@@ -23,6 +23,7 @@ PROGRAMS = {p.name: p for p in [
     Program("nmap", "port and service scanner", ("nmap",), "nmap", "nmap", "nmap", "nmap", "Insecure.Nmap"),
     Program("testssl", "TLS configuration audit", ("testssl", "testssl.sh"), "testssl.sh", "testssl.sh", "testssl", "testssl"),
     Program("sslscan", "TLS cipher and protocol scanner", ("sslscan",), "sslscan", "sslscan", "sslscan", "sslscan"),
+    Program("ssh-keyscan", "fetches SSH host keys", ("ssh-keyscan",), "openssh", "openssh-client", "openssh-clients", "openssh", "Microsoft.OpenSSH.Beta"),
     Program("ssh-audit", "SSH server configuration audit", ("ssh-audit",), "ssh-audit", "ssh-audit", "ssh-audit", "ssh-audit"),
     Program("nuclei", "template-based vulnerability scanner", ("nuclei",), "nuclei", "", "", "nuclei", "ProjectDiscovery.Nuclei"),
     Program("nikto", "web server misconfiguration scanner", ("nikto", "nikto.pl"), "nikto", "nikto", "nikto", "nikto"),

@@ -1614,3 +1614,56 @@ def font(path):
         rows.append(("tables", " ".join(sorted(t))[:110]))
         parts.append((f"font {i + 1} of {len(offsets)}\n" if len(offsets) > 1 else "") + table(rows))
     return "\n\n".join(parts)
+
+
+@tool("iso-image", "platter", "ISO image", "file", "Label, size, creation date, publisher and boot support (BIOS, UEFI, hybrid USB) of an .iso disc image, without mounting it",
+      path("path", ".iso file"))
+def iso_image(path):
+    p = file(path)
+    with p.open("rb") as fh:
+        mbr = fh.read(512)
+        fh.seek(32768)
+        descs = []
+        for _ in range(32):
+            d = fh.read(2048)
+            if len(d) < 2048 or d[1:6] != b"CD001":
+                break
+            descs.append(d)
+            if d[0] == 255:
+                break
+        pvd = next((d for d in descs if d[0] == 1), None)
+        if not pvd:
+            raise ToolError("Not an ISO 9660 image (no CD001 volume descriptor)")
+        boot = next((d for d in descs if d[0] == 0 and d[7:30].startswith(b"EL TORITO")), None)
+        plats = []
+        if boot:
+            cat = struct.unpack("<I", boot[71:75])[0]
+            fh.seek(cat * 2048)
+            c = fh.read(2048)
+            plat_names = {0: "BIOS", 1: "PowerPC", 2: "Mac", 0xEF: "UEFI"}
+            plats.append(plat_names.get(c[1], f"platform {c[1]}"))
+            for i in range(64, 2048, 32):
+                e = c[i:i + 32]
+                if e[0] in (0x90, 0x91):
+                    plats.append(plat_names.get(e[1], f"platform {e[1]}"))
+                elif e[0] not in (0x88, 0x00, 0x44):
+                    break
+
+    def s(b):
+        return b.decode("ascii", "replace").strip(" \0") or "-"
+
+    def when(b):
+        t = b[:14].decode("ascii", "replace")
+        return f"{t[:4]}-{t[4:6]}-{t[6:8]} {t[8:10]}:{t[10:12]}" if t.strip("0 ") and t[:4].isdigit() else "-"
+
+    blocks, bsize = struct.unpack("<I", pvd[80:84])[0], struct.unpack("<H", pvd[128:130])[0]
+    rows = [("label", s(pvd[40:72])), ("system", s(pvd[8:40])), ("volume size", size(blocks * bsize)), ("file size", size(p.stat().st_size)),
+            ("created", when(pvd[813:830])), ("publisher", s(pvd[318:446])), ("made with", s(pvd[446:574])),
+            ("boot", " + ".join(dict.fromkeys(plats)) if plats else "not bootable"),
+            ("USB hybrid", "yes (can be written to a USB stick with dd)" if mbr[510:512] == b"\x55\xaa" else "no (disc only, unless the tool converts it)")]
+    extras = [{2: "Joliet (long Windows names)"}.get(d[0], "") for d in descs if d[0] == 2]
+    if extras:
+        rows.append(("extensions", ", ".join(x for x in extras if x)))
+    if blocks * bsize > p.stat().st_size:
+        rows.append(("! warning", "the file is smaller than the volume: the download is incomplete"))
+    return table(rows)
