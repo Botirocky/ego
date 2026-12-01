@@ -1398,7 +1398,7 @@ def _htpasswd_kind(h: str) -> tuple[str, str]:
 def htpasswd_audit(data):
     src, f = required(data, "htpasswd"), None
     one = src.strip()
-    if "\n" not in one and ":" not in one and Path(one).expanduser().is_file():
+    if "\n" not in one and len(one) < 4096 and Path(one).expanduser().is_file():
         f = Path(one).expanduser()
         src = f.read_text(errors="replace")
     rows, users, notes = [], Counter(), []
