@@ -702,3 +702,111 @@ def port_lookup(data):
     risky = ("never expose", "keep internal", "no auth", "plain", "weak", "left open", "abused", "brute")
     rows = [(p, PORTS[p][0], PORTS[p][1], "!" if any(r in PORTS[p][1] for r in risky) else "") for p in hits]
     return table(rows, ("port", "service", "what", "risk")) if rows else "No common service in that range"
+
+
+@tool("wireguard", "conduit", "WireGuard config check", "network", "Peers, allowed IPs, full or split tunnel, overlapping routes, keepalive and DNS of a wg0.conf, keys never shown",
+      path("path", "WireGuard .conf file"))
+def wireguard(path):
+    p = file(path, 1_000_000)
+    sections, cur = [], None
+    for ln in p.read_text(errors="replace").splitlines():
+        ln = ln.split("#", 1)[0].strip()
+        if re.fullmatch(r"\[(Interface|Peer)\]", ln, re.I):
+            cur = {"_": ln[1:-1].lower()}
+            sections.append(cur)
+        elif "=" in ln and cur is not None:
+            k, v = (x.strip() for x in ln.split("=", 1))
+            cur[k.lower()] = v
+    iface = next((s for s in sections if s["_"] == "interface"), None)
+    peers = [s for s in sections if s["_"] == "peer"]
+    if not iface:
+        raise ToolError("No [Interface] section: not a WireGuard config")
+    notes = []
+    if "privatekey" not in iface and "postup" not in iface:
+        notes.append("no PrivateKey in [Interface]")
+    elif re.fullmatch(r"[A-Za-z0-9+/]{43}=", iface.get("privatekey", "")) is None and "privatekey" in iface:
+        notes.append("PrivateKey is not a 44-character WireGuard key")
+    if os.name != "nt" and p.stat().st_mode & 0o077:
+        notes.append(f"file is readable by others (mode {p.stat().st_mode & 0o777:o}): chmod 600")
+    rows, nets = [], []
+    for i, peer in enumerate(peers, 1):
+        allowed = [a.strip() for a in peer.get("allowedips", "").split(",") if a.strip()]
+        full = any(a in ("0.0.0.0/0", "::/0") for a in allowed)
+        for a in allowed:
+            try:
+                nets.append((i, ipaddress.ip_network(a, strict=False)))
+            except ValueError:
+                notes.append(f"peer {i}: bad AllowedIPs entry {a}")
+        rows.append((i, peer.get("endpoint", "(none: they connect to you)"), ", ".join(allowed)[:50] or "NONE",
+                     "full tunnel" if full else "split", peer.get("persistentkeepalive", "off"), "yes" if "presharedkey" in peer else "no"))
+        if "publickey" not in peer:
+            notes.append(f"peer {i}: no PublicKey")
+        if not allowed:
+            notes.append(f"peer {i}: no AllowedIPs, no traffic will reach it")
+        if "endpoint" in peer and "persistentkeepalive" not in peer:
+            notes.append(f"peer {i}: no PersistentKeepalive, the tunnel may go quiet behind NAT (25 is usual)")
+    for (i, a), (j, b) in combinations(nets, 2):
+        if i != j and a.version == b.version and a.overlaps(b) and a.prefixlen and b.prefixlen:
+            notes.append(f"peers {i} and {j} both claim {a if a.prefixlen >= b.prefixlen else b}: only one gets that traffic")
+    if any(r[3] == "full tunnel" for r in rows) and "dns" not in iface:
+        notes.append("full tunnel but no DNS line: DNS questions may leak outside the tunnel")
+    head = table([("address", iface.get("address", "not set")), ("listen port", iface.get("listenport", "random")), ("DNS", iface.get("dns", "not set")),
+                  ("MTU", iface.get("mtu", "auto")), ("peers", len(peers))])
+    out = head + "\n\n" + (table(rows, ("peer", "endpoint", "allowed IPs", "tunnel", "keepalive", "preshared")) if rows else "No peers")
+    return out + "\n\n" + ("\n".join(f"! {n}" for n in notes) if notes else "Looks fine")
+
+
+@tool("compose-audit", "quarry", "Docker Compose audit", "network", "Risky settings in a docker-compose.yml: privileged, docker.sock, ports open on every interface, host network, :latest, passwords in plain text",
+      path("path", "docker-compose.yml"))
+def compose_audit(path):
+    lines = file(path, 5_000_000).read_text(errors="replace").splitlines()
+    rows, service, services, in_services, key, svc_ind = [], "", 0, False, "", 0
+    for n, raw in enumerate(lines, 1):
+        ln = raw.split(" #", 1)[0].rstrip()
+        if not ln.strip() or ln.lstrip().startswith("#"):
+            continue
+        ind = len(ln) - len(ln.lstrip())
+        if ind == 0:
+            in_services = ln.startswith("services:")
+            continue
+        m = re.match(r"^ +([\w.-]+):\s*$", ln)
+        if in_services and m and ind == (svc_ind or ind):
+            svc_ind = ind
+            service, services, key = m.group(1), services + 1, ""
+            continue
+        s = ln.strip()
+        m = re.match(r"([\w_]+):", s)
+        if m and not s.startswith("-"):
+            key = m.group(1)
+
+        def add(level, what):
+            rows.append((f"{n}", service or "-", level, what))
+
+        if re.match(r"privileged:\s*true", s):
+            add("high", "privileged: full access to the host")
+        if "docker.sock" in s:
+            add("high", "docker.sock mounted: whoever controls this container controls the host" + (" (read-only does not help)" if ":ro" in s else ""))
+        if re.match(r"network_mode:\s*['\"]?host", s):
+            add("medium", "host network: every port it opens is open on the host")
+        if re.match(r"pid:\s*['\"]?host", s):
+            add("medium", "shares the host's process list")
+        if key == "cap_add" and s.lstrip("- ").strip("'\"") in ("SYS_ADMIN", "NET_ADMIN", "SYS_PTRACE", "ALL"):
+            add("medium", f"extra capability {s.lstrip('- ')}")
+        if re.match(r"-?\s*['\"]?/:/", s.lstrip("- ")) or re.match(r"-\s*['\"]?/(etc|root|var/run|proc|sys)?:", s):
+            add("high", f"host folder mounted: {s.lstrip('- ')[:40]}")
+        if key == "ports" and s.startswith("-"):
+            port = s.lstrip("- ").strip("'\"")
+            if re.fullmatch(r"\d+(-\d+)?:\d+(-\d+)?(/\w+)?|0\.0\.0\.0:.*", port):
+                add("low", f"port {port} open on every interface (bind to 127.0.0.1: or a LAN IP if only local)")
+        m = re.match(r"image:\s*['\"]?([^'\"\s]+)", s)
+        if m and (m.group(1).endswith(":latest") or ":" not in m.group(1).rsplit("/", 1)[-1]) and "@sha256" not in m.group(1):
+            add("low", f"{m.group(1)} has no fixed version: an update can change it under you")
+        m = re.match(r"-?\s*['\"]?([A-Z0-9_]*(PASSWORD|SECRET|TOKEN|API_KEY|PASS)[A-Z0-9_]*)['\"]?\s*[:=]\s*['\"]?([^'\"\s]+)", s.lstrip("- "))
+        if m and not m.group(3).startswith("${") and m.group(3) not in ("''", '""'):
+            add("medium", f"{m.group(1)} written in the file: use an .env file or secrets")
+    if not services:
+        raise ToolError("No services: found: not a Compose file")
+    order = {"high": 0, "medium": 1, "low": 2}
+    rows.sort(key=lambda r: (order[r[2]], int(r[0])))
+    head = f"{services} services, {len(rows)} findings\n\n"
+    return head + (table(rows, ("line", "service", "risk", "what")) if rows else "Nothing risky found")

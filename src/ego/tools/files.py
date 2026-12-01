@@ -1388,3 +1388,38 @@ def torrent(path):
     if risky:
         out += f"\n\n! {len(risky)} runnable files inside (e.g. {risky[0]}): a video or music torrent should not need these"
     return out
+
+
+def _env(p: Path) -> dict[str, str]:
+    out = {}
+    for ln in p.read_text(errors="replace").splitlines():
+        m = re.match(r"\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.]*)\s*=\s*(.*)$", ln)
+        if m:
+            v = m.group(2).strip()
+            out[m.group(1)] = v[1:-1] if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"" else re.sub(r"\s+#.*$", "", v)
+    return out
+
+
+@tool("env-compare", "rivals", "Env file compare", "file", "Which keys a .env is missing or has extra compared to .env.example, empty and placeholder values, values never shown",
+      path("path", ".env file"), path("example", ".env.example (empty = next to it)"))
+def env_compare(path, example):
+    env = file(path, 5_000_000)
+    ex = file(example, 5_000_000) if example and example.strip() else next(
+        (env.parent / n for n in (".env.example", ".env.sample", ".env.dist", ".env.template") if (env.parent / n).is_file()), None)
+    if ex is None:
+        raise ToolError("No .env.example next to it: give the example file")
+    a, b = _env(env), _env(ex)
+    if not a and env.read_text(errors="replace").strip():
+        raise ToolError(f"{env.name} has no KEY=value lines: not an env file")
+    rows = [(k, "missing from .env") for k in b if k not in a]
+    rows += [(k, "only in .env (add it to the example?)") for k in a if k not in b]
+    rows += [(k, "empty") for k in a if k in b and not a[k] and b[k]]
+    placeholder = re.compile(r"^(changeme|change_me|xxx+|todo|your[_-].*|<.*>|example|secret|password|\*+)$", re.I)
+    rows += [(k, "still the placeholder value") for k in a if a[k] and (placeholder.match(a[k]) or (k in b and a[k] == b[k] and re.search(r"KEY|SECRET|TOKEN|PASS", k)))]
+    dup = [k for k, n in Counter(re.findall(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.]*)\s*=", env.read_text(errors="replace"), re.M)).items() if n > 1]
+    rows += [(k, "set twice, the last one wins") for k in dup]
+    head = f"{env.name}: {len(a)} keys, {ex.name}: {len(b)} keys\n\n"
+    out = head + (table(rows, ("key", "problem")) if rows else "Same keys, nothing empty")
+    if os.name != "nt" and env.stat().st_mode & 0o004:
+        out += f"\n\n! {env.name} is readable by every user on this machine (chmod 600)"
+    return out

@@ -959,3 +959,99 @@ def aspect_ratio(size, target):
         rows.append(("resized", f"{nw:.0f}x{nh:.0f}" + (" (rounded)" if nw != round(nw) or nh != round(nh) else "")))
         rows.append(("even, for video", f"{round(nw / 2) * 2}x{round(nh / 2) * 2}"))
     return table(rows)
+
+
+BANDS = ["black", "brown", "red", "orange", "yellow", "green", "blue", "violet", "grey", "white"]
+MULT = {**{c: 10 ** i for i, c in enumerate(BANDS)}, "gold": 0.1, "silver": 0.01}
+TOL = {"brown": "±1%", "red": "±2%", "green": "±0.5%", "blue": "±0.25%", "violet": "±0.1%", "grey": "±0.05%", "gold": "±5%", "silver": "±10%"}
+E12 = [1.0, 1.2, 1.5, 1.8, 2.2, 2.7, 3.3, 3.9, 4.7, 5.6, 6.8, 8.2]
+E24 = [1.0, 1.1, 1.2, 1.3, 1.5, 1.6, 1.8, 2.0, 2.2, 2.4, 2.7, 3.0, 3.3, 3.6, 3.9, 4.3, 4.7, 5.1, 5.6, 6.2, 6.8, 7.5, 8.2, 9.1]
+
+
+def _ohms(v: float) -> str:
+    for lim, suf in ((1e6, "M"), (1e3, "k")):
+        if v >= lim:
+            return f"{v / lim:g}{suf}Ω"
+    return f"{v:g}Ω"
+
+
+def _parse_ohms(s: str, what: str = "value") -> float:
+    m = re.fullmatch(r"\s*(\d+(?:[.,]\d+)?)\s*([kKmMrR]?)(\d*)\s*(?:ohms?|Ω)?\s*", s)
+    if not m:
+        raise ToolError(f"{what}: write it like 220, 4.7k, 4k7 or 1M")
+    v = float(m.group(1).replace(",", ".") + ("." + m.group(3) if m.group(3) else ""))
+    return v * {"k": 1e3, "m": 1e6, "r": 1, "": 1}[m.group(2).lower()]
+
+
+def _nearest(v: float, series: list[float]) -> float:
+    if v <= 0:
+        raise ToolError("Value must be above zero")
+    d = 10 ** math.floor(math.log10(v))
+    return min((x * d for x in series + [10.0]), key=lambda x: abs(x - v))
+
+
+@tool("resistor", "stripe", "Resistor color code", "data", "Color bands to ohms, or ohms to the bands to look for, with the nearest E12 and E24 values",
+      line("data", "Bands (brown black red gold) or value (4.7k)"))
+def resistor(data):
+    words = re.findall(r"[a-z]+", required(data, "bands or value").lower().replace("gray", "grey").replace("purple", "violet"))
+    if len(words) >= 3 and all(w in MULT or w in TOL for w in words):
+        digits = words[:-2] if len(words) >= 4 else words[:-1]
+        mult = words[-2] if len(words) >= 4 else words[-1]
+        if len(words) >= 4 and len(digits) not in (2, 3) or any(w not in BANDS for w in digits) or mult not in MULT:
+            raise ToolError("Bands: 2 or 3 digit colors, a multiplier, then the tolerance")
+        v = int("".join(str(BANDS.index(w)) for w in digits)) * MULT[mult]
+        tol = TOL.get(words[-1], "?") if len(words) >= 4 else "±20%"
+        return table([("value", _ohms(round(v, 4))), ("tolerance", tol), ("in E12", "yes" if abs(_nearest(v, E12) - v) < v * 1e-6 else "no")])
+    v = _parse_ohms(data)
+    if v < 0.1 or v > 1e9:
+        raise ToolError("Value: between 0.1 Ω and 1 GΩ")
+
+    def bands(x, n):
+        e = math.floor(math.log10(x)) - (n - 1)
+        sig = round(x / 10 ** e)
+        if sig >= 10 ** n:
+            sig, e = sig // 10, e + 1
+        if e < -2:
+            return "—"
+        return " ".join([BANDS[int(c)] for c in str(sig).zfill(n)] + [next(k for k, m in MULT.items() if math.isclose(m, 10 ** e))])
+
+    rows = [("value", _ohms(v)), ("4 bands (±5%)", bands(v, 2) + " gold"), ("5 bands (±1%)", bands(v, 3) + " brown"),
+            ("nearest E12", _ohms(round(_nearest(v, E12), 3))), ("nearest E24", _ohms(round(_nearest(v, E24), 3)))]
+    return table(rows)
+
+
+@tool("circuit", "volta", "Circuit helper", "data", "LED series resistor, voltage divider and Ohm's law, with the nearest real resistor and the power it burns",
+      choice("mode", "Calculate", "LED resistor", "voltage divider", "Ohm's law"), line("a", "LED: supply V / divider: Vin / Ohm: V"),
+      line("b", "LED: LED V (2) / divider: R1 / Ohm: R"), line("c", "LED: current mA (10) / divider: R2"))
+def circuit(mode, a, b, c):
+    def num(s, what):
+        try:
+            return float(required(s, what).replace(",", ".").rstrip("VvAa "))
+        except ValueError:
+            raise ToolError(f"{what}: expected a number") from None
+
+    if mode == "LED resistor":
+        vs, vf, ma = num(a, "supply voltage"), num(b or "2", "LED voltage"), num(c or "10", "current")
+        if vf >= vs or ma <= 0:
+            raise ToolError("The supply must be higher than the LED voltage, and the current above 0")
+        r = (vs - vf) / (ma / 1000)
+        d = 10 ** math.floor(math.log10(r))
+        real = next(x * d for x in E24 + [10.0] if x * d >= r * 0.999)
+        i = (vs - vf) / real
+        p = i * i * real
+        return table([("exact", _ohms(round(r, 1))), ("use", _ohms(round(real, 2)) + f" (≥, gives {i * 1000:.1f} mA)"),
+                      ("power in resistor", f"{p * 1000:.0f} mW, " + ("1/4 W is fine" if p < 0.125 else "1/2 W" if p < 0.25 else "1 W or more"))])
+    if mode == "voltage divider":
+        vin, r1, r2 = num(a, "Vin"), _parse_ohms(b, "R1"), _parse_ohms(c, "R2")
+        if r1 + r2 == 0:
+            raise ToolError("R1 + R2 cannot be 0")
+        vout = vin * r2 / (r1 + r2)
+        i = vin / (r1 + r2)
+        rows = [("Vout", f"{vout:.3f} V"), ("ratio", f"{r2 / (r1 + r2):.4f}"), ("current", f"{i * 1000:.3f} mA"), ("power", f"{vin * i * 1000:.1f} mW")]
+        if vout > 3.3 and vin > 3.3:
+            rows.append(("note", "above 3.3 V: too much for an ESP32 or Pico ADC pin"))
+        return table(rows)
+    v, r = num(a, "V"), _parse_ohms(b, "R")
+    if r == 0:
+        raise ToolError("R cannot be 0")
+    return table([("current", f"{v / r * 1000:.3f} mA"), ("power", f"{v * v / r * 1000:.1f} mW")])
