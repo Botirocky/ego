@@ -848,3 +848,47 @@ def semver(versions, range):
     major, minor, patch, pre = top
     bumps = [("patch", f"{major}.{minor}.{patch if pre else patch + 1}"), ("minor", f"{major}.{minor + 1}.0"), ("major", f"{major + 1}.0.0")]
     return out + f"\n\nNext after {name}\n" + table(bumps)
+
+
+UNITS = {
+    "length": {"mm": 0.001, "cm": 0.01, "m": 1, "km": 1000, "in": 0.0254, "ft": 0.3048, "yd": 0.9144, "mi": 1609.344, "nmi": 1852},
+    "mass": {"mg": 1e-6, "g": 0.001, "kg": 1, "t": 1000, "oz": 0.028349523125, "lb": 0.45359237, "st": 6.35029318},
+    "volume": {"ml": 0.001, "cl": 0.01, "dl": 0.1, "l": 1, "m3": 1000, "tsp": 0.00492892, "tbsp": 0.0147868, "floz": 0.0295735, "cup": 0.236588, "gal": 3.78541},
+    "area": {"mm2": 1e-6, "cm2": 1e-4, "m2": 1, "ha": 1e4, "km2": 1e6, "ft2": 0.09290304, "acre": 4046.8564224},
+    "speed": {"m/s": 1, "km/h": 1 / 3.6, "mph": 0.44704, "kn": 1852 / 3600, "ft/s": 0.3048},
+    "pressure": {"pa": 1, "hpa": 100, "kpa": 1000, "bar": 1e5, "mbar": 100, "psi": 6894.757, "atm": 101325, "mmhg": 133.322},
+    "energy": {"j": 1, "kj": 1000, "cal": 4.184, "kcal": 4184, "wh": 3600, "kwh": 3.6e6, "ev": 1.602176634e-19},
+    "power": {"w": 1, "kw": 1000, "mw": 1e6, "hp": 745.69987},
+    "angle": {"deg": 1, "rad": 180 / math.pi, "grad": 0.9, "arcmin": 1 / 60, "arcsec": 1 / 3600, "turn": 360},
+}
+UNIT_ALIASES = {"meter": "m", "metre": "m", "meters": "m", "inch": "in", "inches": "in", '"': "in", "feet": "ft", "foot": "ft", "'": "ft",
+                "mile": "mi", "miles": "mi", "kilo": "kg", "pound": "lb", "lbs": "lb", "ounce": "oz", "liter": "l", "litre": "l",
+                "kmh": "km/h", "kph": "km/h", "knot": "kn", "knots": "kn", "°": "deg", "degree": "deg", "degrees": "deg",
+                "°c": "c", "°f": "f", "celsius": "c", "fahrenheit": "f", "kelvin": "k", "m²": "m2", "km²": "km2", "m³": "m3"}
+TEMPS = {"c": (lambda v: v, lambda v: v), "f": (lambda v: (v - 32) * 5 / 9, lambda v: v * 9 / 5 + 32),
+         "k": (lambda v: v - 273.15, lambda v: v + 273.15)}
+
+
+def _fmt(v: float) -> str:
+    return f"{v:.6g}" if v and (abs(v) >= 1e9 or abs(v) < 1e-4) else f"{v:,.6f}".rstrip("0").rstrip(".").replace(",", " ")
+
+
+@tool("units", "gauge", "Unit converter", "data", "A value in every unit of its kind: length, mass, volume, area, speed, pressure, energy, power, angle and temperature",
+      line("data", "Value with unit (5 km, 72 F, 1013 hPa)"))
+def units(data):
+    m = re.fullmatch(r"\s*(-?[\d\s]*[.,]?\d+(?:e-?\d+)?)\s*(.+?)\s*", required(data, "value"), re.I)
+    if not m:
+        raise ToolError("Write a number then a unit, like 5 km")
+    value = float(m.group(1).replace(" ", "").replace(",", "."))
+    unit = m.group(2).lower().replace("^2", "2").replace("^3", "3")
+    unit = UNIT_ALIASES.get(unit, unit.rstrip("s") if unit.rstrip("s") in {u for g in UNITS.values() for u in g} else unit)
+    if unit in TEMPS:
+        c = TEMPS[unit][0](value)
+        if c < -273.15:
+            raise ToolError("Below absolute zero")
+        return table([(u.upper() if u != "c" else "C", _fmt(TEMPS[u][1](c))) for u in TEMPS], ("unit", "value"))
+    kind = next((k for k, g in UNITS.items() if unit in g), None)
+    if not kind:
+        raise ToolError(f"Unknown unit: {m.group(2)}")
+    base = value * UNITS[kind][unit]
+    return f"{kind}\n\n" + table([(u, _fmt(base / f)) for u, f in UNITS[kind].items()], ("unit", "value"))

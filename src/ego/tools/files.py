@@ -1234,3 +1234,36 @@ def calendar(path):
     upcoming = sum(1 for e in events if e[0] >= now)
     head = f"{name.group(1).strip() + ': ' if name else ''}{len(events)} events, {upcoming} still ahead"
     return head + "\n\n" + table([e[1:] for e in events[:200]], ("when", "what", "where", ""))
+
+
+@tool("line-endings", "tide", "Line endings and whitespace", "file", "CRLF, LF or mixed line endings, BOM, tabs against spaces, trailing spaces and the last newline of a text file",
+      path("path", "File"))
+def line_endings(path):
+    raw = file(path, 200_000_000).read_bytes()
+    if b"\0" in raw[:8000] and not raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        raise ToolError("Looks like a binary file")
+    bom = next((n for b, n in ((b"\xef\xbb\xbf", "UTF-8"), (b"\xff\xfe", "UTF-16 LE"), (b"\xfe\xff", "UTF-16 BE")) if raw.startswith(b)), "")
+    crlf = raw.count(b"\r\n")
+    lf, cr = raw.count(b"\n") - crlf, raw.count(b"\r") - crlf
+    kinds = [n for n, c in (("CRLF (Windows)", crlf), ("LF (Unix)", lf), ("CR (old Mac)", cr)) if c]
+    lines = raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n").split(b"\n")
+    tab = sum(1 for x in lines if x.startswith(b"\t"))
+    space = sum(1 for x in lines if x.startswith(b"  "))
+    trailing = [i + 1 for i, x in enumerate(lines) if x.rstrip(b" \t") != x]
+    mixed = sum(1 for x in lines if re.match(rb"^(\t+ +| +\t)", x))
+    rows = [("line endings", " + ".join(kinds) or "none (single line)"), ("lines", len(lines) - (lines[-1] == b"")),
+            ("byte order mark", f"yes, {bom}" if bom else "no"), ("ends with newline", "yes" if raw.endswith((b"\n", b"\r")) else "no"),
+            ("indented with tabs", tab), ("indented with spaces", space), ("tab and space on one line", mixed),
+            ("trailing spaces", f"{len(trailing)} lines" + (f" (first: {', '.join(map(str, trailing[:8]))})" if trailing else ""))]
+    issues = []
+    if len(kinds) > 1:
+        issues.append("mixed line endings: git diffs and shell scripts will misbehave")
+    if crlf and not lf and raw.startswith(b"#!"):
+        issues.append("a script with CRLF endings fails on Linux (bad interpreter: ^M)")
+    if tab and space:
+        issues.append("both tabs and spaces used for indentation")
+    if bom == "UTF-8":
+        issues.append("UTF-8 BOM: some tools (shell, PHP, JSON parsers) choke on it")
+    if not raw.endswith((b"\n", b"\r")) and raw:
+        issues.append("no newline at the end")
+    return table(rows) + "\n\n" + ("\n".join(f"! {i}" for i in issues) if issues else "Clean and consistent")

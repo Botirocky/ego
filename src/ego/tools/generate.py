@@ -271,3 +271,22 @@ def test_data(count, format, seed):
 
     cols = ", ".join(rows[0])
     return "\n".join(f"INSERT INTO customers ({cols}) VALUES ({', '.join(lit(v) for v in r.values())});" for r in rows)
+
+
+@tool("mac-address", "mimic", "MAC address maker", "generate", "Random locally administered MAC addresses in every notation, optionally keeping a vendor prefix",
+      line("count", "How many", "5"), line("prefix", "Keep vendor prefix (optional)"), choice("kind", "Kind", "unicast", "multicast"))
+def mac_address(count, prefix, kind):
+    n = number(count, "how many", 1, 100)
+    p = re.sub(r"[^0-9a-fA-F]", "", prefix or "").lower()
+    if p and (len(p) % 2 or len(p) > 10):
+        raise ToolError("Prefix: 1 to 5 whole bytes, like 00:1a:2b")
+    rows = []
+    for _ in range(n):
+        raw = bytearray(bytes.fromhex(p) + secrets.token_bytes(6 - len(p) // 2))
+        if not p:
+            raw[0] = (raw[0] | 0x02) & 0xFE | (kind == "multicast")
+        h = raw.hex()
+        rows.append((":".join(h[i:i + 2] for i in range(0, 12, 2)), "-".join(h[i:i + 2] for i in range(0, 12, 2)).upper(),
+                     ".".join(h[i:i + 4] for i in range(0, 12, 4)), h))
+    note = "vendor prefix kept" if p else "locally administered bit set, so it never clashes with a real vendor's address"
+    return f"{note}\n\n" + table(rows, ("Linux / macOS", "Windows", "Cisco", "plain"))
