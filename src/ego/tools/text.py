@@ -365,3 +365,44 @@ def readability(data):
     longest = sorted(sentences, key=lambda s: -len(s.split()))[:3]
     tips = "\n".join(f"- {len(s.split())} words: {s[:90]}{'…' if len(s) > 90 else ''}" for s in longest if len(s.split()) > 25)
     return table(rows) + ("\n\nSentences worth splitting:\n" + tips if tips else "")
+
+
+CC_TYPES = ("feat", "fix", "docs", "style", "refactor", "perf", "test", "build", "ci", "chore", "revert")
+
+
+@tool("commit-message", "herald", "Commit message check", "text", "Subject length, imperative mood, Conventional Commits type and scope, blank line and body width of commit messages",
+      text("data", "Commit message (several: separate with a line of ---)"))
+def commit_message(data):
+    msgs = [m.strip("\n") for m in re.split(r"^-{3,}\s*$", required(data, "message"), flags=re.M) if m.strip()]
+    rows = []
+    for i, msg in enumerate(msgs[:50], 1):
+        lines = msg.splitlines()
+        subj = lines[0].strip()
+        issues = []
+        cc = re.match(r"^(\w+)(\([\w./-]+\))?(!)?: (.+)$", subj)
+        text_ = cc.group(4) if cc else subj
+        if cc and cc.group(1) not in CC_TYPES:
+            issues.append(f"type '{cc.group(1)}' is not a Conventional Commits type")
+        if len(subj) > 72:
+            issues.append(f"subject {len(subj)} chars (keep under 72, ideally 50)")
+        elif len(subj) > 50:
+            issues.append(f"subject {len(subj)} chars (50 reads best)")
+        if subj.endswith("."):
+            issues.append("subject ends with a period")
+        first = text_.split()[0] if text_.split() else ""
+        if re.fullmatch(r"\w+(ed|ing)", first, re.I) and first.lower() not in ("embed", "feed", "need", "seed", "speed", "bring", "string"):
+            issues.append(f"'{first}': write it as a command (Add, Fix), not past or -ing")
+        if cc and text_[:1].isupper():
+            issues.append("Conventional Commits subjects usually start lowercase")
+        if re.fullmatch(r"(wip|fix|update|changes?|stuff|asdf|test|misc)\.?", text_.strip(), re.I):
+            issues.append("says nothing about the change")
+        if len(lines) > 1 and lines[1].strip():
+            issues.append("no blank line after the subject")
+        long_body = [n for n, ln in enumerate(lines[2:], 3) if len(ln) > 72 and not re.match(r"\s*(https?://|\S+:\s*\S+@)", ln)]
+        if long_body:
+            issues.append(f"body lines over 72 chars (line {long_body[0]})")
+        if cc and cc.group(3) and not any(ln.startswith("BREAKING CHANGE") for ln in lines):
+            issues.append("'!' without a BREAKING CHANGE: footer explaining it")
+        rows.append((i, subj[:50], "ok" if not issues else "; ".join(issues)))
+    good = sum(1 for r in rows if r[2] == "ok")
+    return f"{good} of {len(rows)} messages fine\n\n" + table(rows, ("#", "subject", "verdict"))

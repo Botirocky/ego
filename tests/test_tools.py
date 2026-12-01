@@ -1008,3 +1008,69 @@ def test_tools_0_26(tmp_path):
     if os.name != "nt":
         out = mounts(str(tmp_path))
         assert "3 mounted" in out and "/mnt/my share" in out and "read-only" in out and "/tmp allows running" in out and "without nosuid" in out
+
+
+def test_tools_0_27(tmp_path):
+    wg = tmp_path / "wg0.conf"
+    wg.write_bytes(b"[Interface]\nPrivateKey = yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=\nAddress = 10.0.0.2/24\n\n[Peer]\nPublicKey = x\n"
+                   b"Endpoint = vpn.example:51820\nAllowedIPs = 0.0.0.0/0, ::/0\n\n[Peer]\nPublicKey = y\nAllowedIPs = 10.1.0.0/16\n\n"
+                   b"[Peer]\nPublicKey = z\nAllowedIPs = 10.1.2.0/24, banana\n")
+    out = go("wireguard", path=str(wg))
+    assert "full tunnel" in out and "PersistentKeepalive" in out and "no DNS line" in out and "peers 2 and 3 both claim 10.1.2.0/24" in out
+    assert "banana" in out and "yAnz5" not in out
+    wg.write_text("[Peer]\nPublicKey = x\n")
+    with pytest.raises(ToolError):
+        go("wireguard", path=str(wg))
+    cf = tmp_path / "compose.yml"
+    cf.write_text("services:\n  web:\n    image: nginx\n    ports:\n      - \"8080:80\"\n      - \"127.0.0.1:9000:9000\"\n    environment:\n"
+                  "      - DB_PASSWORD=hunter2\n      - API_TOKEN=${TOKEN}\n  agent:\n    image: portainer/agent:2.19.4\n    privileged: true\n"
+                  "    network_mode: host\n    cap_add:\n      - NET_ADMIN\n    volumes:\n      - /var/run/docker.sock:/var/run/docker.sock:ro\n      - /:/host\n")
+    out = go("compose-audit", path=str(cf))
+    assert "2 services, 8 findings" in out and "8080:80" in out and "9000" not in out and "API_TOKEN" not in out and "NET_ADMIN" in out
+    assert out.index("privileged") < out.index("DB_PASSWORD") < out.index("nginx")
+    cf.write_text("name: x\n")
+    with pytest.raises(ToolError):
+        go("compose-audit", path=str(cf))
+    assert "1kΩ" in go("resistor", data="brown black red gold") and "±5%" in go("resistor", data="Brown, Black, Red, Gold")
+    assert "47kΩ" in go("resistor", data="yellow violet orange") and "±20%" in go("resistor", data="yellow violet orange")
+    out = go("resistor", data="4k7")
+    assert "yellow violet red gold" in out and "yellow violet black brown brown" in out
+    assert "4.7kΩ" in go("resistor", data="4500") and "4.3kΩ" in go("resistor", data="4.4k")
+    for bad in ("pink black red", "abc", "0"):
+        with pytest.raises(ToolError):
+            go("resistor", data=bad)
+    out = go("circuit", mode="LED resistor", a="5", b="2", c="20")
+    assert "150Ω" in out and "1/4 W" in out
+    assert "use                110Ω" in go("circuit", mode="LED resistor", a="3.3", b="2", c="12")
+    out = go("circuit", mode="voltage divider", a="12", b="10k", c="3.3k")
+    assert "2.977 V" in out and "ESP32" not in out
+    assert "15.000 mA" in go("circuit", mode="Ohm's law", a="3.3", b="220", c="")
+    with pytest.raises(ToolError):
+        go("circuit", mode="LED resistor", a="2", b="3", c="10")
+    sub = tmp_path / "gate.sub"
+    sub.write_text("Filetype: Flipper SubGhz Key File\nVersion: 1\nFrequency: 315000000\nPreset: FuriHalSubGhzPresetOok650Async\nProtocol: Princeton\nBit: 24\nKey: 00 95 D5 D4\nTE: 400\n")
+    out = go("flipper-signal", path=str(sub))
+    assert "315.000 MHz" in out and "not allowed to transmit in the EU" in out and "Princeton" in out and "400 µs" in out
+    sub.write_text("Filetype: Flipper SubGhz RAW File\nVersion: 1\nFrequency: 433920000\nPreset: FuriHalSubGhzPresetOok270Async\nProtocol: RAW\nRAW_Data: 500 -1000 200\nRAW_Data: -300\n")
+    out = go("flipper-signal", path=str(sub))
+    assert "pulses          4" in out and "200 µs" in out and "licence-free" in out
+    ir = tmp_path / "tv.ir"
+    ir.write_text("Filetype: IR signals file\nVersion: 1\n#\nname: Power\ntype: parsed\nprotocol: NEC\naddress: 04 00 00 00\ncommand: 08 00 00 00\n"
+                  "#\nname: Vol_up\ntype: raw\nfrequency: 38000\nduty_cycle: 0.33\ndata: 9000 4500 560\n")
+    out = go("flipper-signal", path=str(ir))
+    assert "buttons         2" in out and "NEC" in out and "38 kHz raw" in out
+    (tmp_path / "x.rfid").write_text("Filetype: Flipper RFID key\nVersion: 1\nKey type: EM4100\nData: 01 23 45 67 89\n")
+    assert "EM4100" in go("flipper-signal", path=str(tmp_path / "x.rfid"))
+    with pytest.raises(ToolError):
+        go("flipper-signal", path=str(cf))
+    (tmp_path / ".env").write_text("DB_HOST=localhost\nDB_PASSWORD=changeme\nSECRET_KEY=\nEXTRA=1\nEXTRA=2\nexport QUOTED=\"a b\"\n")
+    (tmp_path / ".env.example").write_text("DB_HOST=localhost\nDB_PASSWORD=changeme\nSECRET_KEY=xxx\nREDIS_URL=redis://\nQUOTED=\n")
+    out = go("env-compare", path=str(tmp_path / ".env"), example="")
+    for s in ("REDIS_URL    missing", "EXTRA        only in .env", "SECRET_KEY   empty", "DB_PASSWORD  still the placeholder", "set twice"):
+        assert s in out
+    assert "localhost" not in out and "QUOTED" not in out
+    with pytest.raises(ToolError):
+        go("env-compare", path=str(sub), example="")
+    out = go("commit-message", data="Added new feature.\nmore text\n---\nfeat(ui): add dark theme\n---\nwip\n---\nfeat!: drop py3.10\n---\nfeet: x")
+    assert "1 of 5 messages fine" in out and "write it as a command" in out and "no blank line" in out and "says nothing" in out
+    assert "BREAKING CHANGE" in out and "'feet' is not" in out
