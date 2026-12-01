@@ -905,3 +905,33 @@ def test_tools_0_23(tmp_path):
     with pytest.raises(ToolError):
         (tmp_path / "x.ics").write_text("hello")
         go("calendar", path=str(tmp_path / "x.ics"))
+
+
+def test_tools_0_24(tmp_path):
+    out = go("checksum", data="123456789", mode="text")
+    for v in ("0xCBF43926", "0x29B1", "0x4B37", "0xE3069283", "0xF4", "0x091E01DE"):
+        assert v in out
+    assert "0xC8F0" in go("checksum", data="61 62 63 64 65", mode="hex")
+    with pytest.raises(ToolError):
+        go("checksum", data="zz", mode="hex")
+    out = go("units", data="5 km")
+    assert "length" in out and "3.106856" in out and "5 000" in out
+    assert "22.222222" in go("units", data="72 °F") and "1.013" in go("units", data="1013 hPa")
+    for bad in ("5 parsecs", "-300 C", "km"):
+        with pytest.raises(ToolError):
+            go("units", data=bad)
+    out = go("word-frequency", data="The cat and the cat and a dog. Dog!", top="5", filler="skip")
+    assert "cat" in out and "50.0%" in out and "the " not in out.split("\n\n")[1]
+    assert "the" in go("word-frequency", data="the the cat", top="5", filler="keep").split("\n\n")[1]
+    macs = go("mac-address", count="20", prefix="", kind="unicast").split("\n\n")[1].splitlines()[2:]
+    assert len(macs) == 20 and all(int(m.split()[0][:2], 16) & 3 == 2 for m in macs)
+    assert all(m.startswith("00:1a:2b") for m in go("mac-address", count="3", prefix="00-1A-2B", kind="unicast").split("\n\n")[1].splitlines()[2:])
+    with pytest.raises(ToolError):
+        go("mac-address", count="1", prefix="abc", kind="unicast")
+    f = tmp_path / "s.sh"
+    f.write_bytes(b"#!/bin/sh\r\n\techo a \r\n  echo b\r\n")
+    out = go("line-endings", path=str(f))
+    assert "CRLF (Windows)" in out and "bad interpreter" in out and "tabs and spaces" in out and "first: 2" in out
+    f.write_bytes(b"\xef\xbb\xbfa\nb\r\nc")
+    out = go("line-endings", path=str(f))
+    assert "mixed line endings" in out and "UTF-8 BOM" in out and "no newline at the end" in out

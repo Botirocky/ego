@@ -459,3 +459,56 @@ def protobuf(data):
     except (ValueError, IndexError) as e:
         raise ToolError(f"Not a valid protobuf message ({e})") from None
     return f"{len(buf)} bytes\n\n" + "\n".join(lines)
+
+
+def _crc(buf: bytes, width: int, poly: int, init: int, refin: bool, xorout: int) -> int:
+    top, mask = 1 << (width - 1), (1 << width) - 1
+    if refin:
+        rpoly = int(f"{poly:0{width}b}"[::-1], 2)
+        c = int(f"{init:0{width}b}"[::-1], 2)
+        for b in buf:
+            c ^= b
+            for _ in range(8):
+                c = (c >> 1) ^ rpoly if c & 1 else c >> 1
+    else:
+        c = init
+        for b in buf:
+            c ^= b << (width - 8)
+            for _ in range(8):
+                c = ((c << 1) ^ poly) & mask if c & top else (c << 1) & mask
+    return c ^ xorout
+
+
+CRCS = [("CRC-8", 8, 0x07, 0, False, 0), ("CRC-8/MAXIM (1-Wire)", 8, 0x31, 0, True, 0),
+        ("CRC-16/CCITT-FALSE", 16, 0x1021, 0xFFFF, False, 0), ("CRC-16/XMODEM", 16, 0x1021, 0, False, 0),
+        ("CRC-16/MODBUS", 16, 0x8005, 0xFFFF, True, 0), ("CRC-16/ARC", 16, 0x8005, 0, True, 0),
+        ("CRC-32C (Castagnoli)", 32, 0x1EDC6F41, 0xFFFFFFFF, True, 0xFFFFFFFF)]
+
+
+@tool("checksum", "ripple", "Checksums", "encoding", "CRC-8, CRC-16 (Modbus, XMODEM, CCITT), CRC-32, CRC-32C, Adler-32, Fletcher and XOR of text or hex bytes, for firmware and serial protocols",
+      text("data", "Data"), choice("mode", "Read as", "text", "hex"))
+def checksum(data, mode):
+    if mode == "hex":
+        s = re.sub(r"0x|[\s,:]", "", required(data, "hex"))
+        try:
+            buf = bytes.fromhex(s)
+        except ValueError:
+            raise ToolError("Not valid hex: use pairs like 01 a3 ff") from None
+    else:
+        buf = data.encode()
+    if not buf:
+        raise ToolError("Missing: data")
+    a, b = 1, 0
+    f1 = f2 = 0
+    for x in buf:
+        a, b = (a + x) % 65521, (b + a + x) % 65521
+        f1 = (f1 + x) % 255
+        f2 = (f2 + f1) % 255
+    rows = [(n, f"0x{_crc(buf, w, p, i, r, x):0{w // 4}X}") for n, w, p, i, r, x in CRCS]
+    rows.insert(2, ("CRC-32 (zip, Ethernet)", f"0x{binascii.crc32(buf):08X}"))
+    xor = 0
+    for x in buf:
+        xor ^= x
+    rows += [("Adler-32", f"0x{(b << 16) | a:08X}"), ("Fletcher-16", f"0x{(f2 << 8) | f1:04X}"),
+             ("XOR (LRC)", f"0x{xor:02X}"), ("sum mod 256", f"0x{sum(buf) & 0xFF:02X}"), ("two's complement", f"0x{-sum(buf) & 0xFF:02X}")]
+    return f"{len(buf)} bytes\n\n" + table(rows, ("algorithm", "value"))

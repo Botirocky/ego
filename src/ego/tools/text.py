@@ -315,3 +315,24 @@ def slug(data, max):
     low = [w.lower() for w in words]
     return table([("url slug", cut("-", low)), ("snake_case", cut("_", low)), ("CamelCase", cut("", [w.capitalize() for w in low])),
                   ("file name", cut("_", words)), ("CONSTANT", cut("_", [w.upper() for w in words]))])
+
+
+@tool("word-frequency", "harvest", "Word frequency", "text", "The most used words in a text with counts and share, common filler words skipped if you like",
+      text("data", "Text"), line("top", "How many", "25"), choice("filler", "Filler words", "skip", "keep"))
+def word_frequency(data, top, filler):
+    n = number(top, "how many", 1, 500)
+    words = [w.lower() for w in re.findall(r"[^\W\d_]+(?:['’-][^\W\d_]+)*", required(data, "text"))]
+    if not words:
+        raise ToolError("No words found")
+    counts = Counter(w for w in words if filler == "keep" or w not in FILLER)
+    if not counts:
+        raise ToolError("Only filler words left; set Filler words to keep")
+    total = sum(counts.values())
+    rows = [(i + 1, w, c, f"{c / total:.1%}") for i, (w, c) in enumerate(counts.most_common(n))]
+    head = f"{len(words)} words, {len(set(words))} different, longest: {max(words, key=len)}\n\n"
+    return head + table(rows, ("#", "word", "count", "share"))
+
+
+FILLER = set("a an the and or but if then so of to in on at by for with from as is are was were be been being it its this that these those "
+             "i you he she we they me him her us them my your his our their not no do does did have has had will would can could "
+             "there here what which who when where how all any some just than too very also into about up out over".split())
