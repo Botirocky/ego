@@ -1227,3 +1227,56 @@ def test_tools_0_30(tmp_path):
         key = Path(re.search(r"key\s+(\S+key\.pem)", out).group(1))
         assert key.stat().st_mode & 0o077 == 0
         shutil.rmtree(key.parent)
+
+
+def test_tools_0_31(tmp_path):
+    import gzip
+    import zlib
+    from base64 import b64encode
+
+    from ego.tools.machine import _journal_summary
+
+    out = go("interest", mode="loan", amount="10000000", rate="6.5", years="20", monthly="0")
+    assert "74,557.31" in out and "17,893,755" in out and "year 20" in out and "…" in out
+    assert "7,764,114" in go("interest", mode="savings", amount="0", rate="5", years="10", monthly="50000")
+    assert "1,000.00" in go("interest", mode="loan", amount="12000", rate="0", years="1", monthly="")
+    for bad in (("loan", "-5", "5", "1"), ("loan", "100", "5", "0"), ("loan", "0", "5", "1")):
+        with pytest.raises(ToolError):
+            go("interest", mode=bad[0], amount=bad[1], rate=bad[2], years=bad[3], monthly="0")
+    assert '"a": 1' in go("decompress", data=b64encode(gzip.compress(b'{"a":1}')).decode()) and "gzip:" in go("decompress", data=b64encode(gzip.compress(b"x")).decode())
+    raw = zlib.compressobj(wbits=-15)
+    saml = b64encode(raw.compress(b"<samlp:AuthnRequest/>") + raw.flush()).decode()
+    assert "raw deflate" in go("decompress", data=saml.replace("+", "%2B")) and "AuthnRequest" in go("decompress", data=saml)
+    assert "zlib" in go("decompress", data=zlib.compress(b"hello").hex())
+    for bad in ("!!!", b64encode(b"plain").decode()):
+        with pytest.raises(ToolError):
+            go("decompress", data=bad)
+    cmd = ("curl 'https://api.x.org/v1/items?q=1' -X POST -H 'Authorization: Bearer abc' -H 'Content-Type: application/json' "
+           "--data-raw '{\"name\":\"ego\"}' --compressed -k")
+    out = go("curl-convert", data=cmd)
+    assert "requests.request(" in out and "'POST'" in out and "json={'name': 'ego'}" in out and "verify=False" in out and "fetch(" in out
+    assert "login data" in out and "certificate checks" in out
+    out = go("curl-convert", data="curl -G https://a.org/s -d q=ego -u me:pw -L")
+    assert "https://a.org/s?q=ego" in out and "'GET'" in out and "auth=('me', 'pw')" in out and "Basic bWU6cHc=" in out
+    assert "files={'f': open('a.txt'" in go("curl-convert", data="curl -F f=@a.txt https://u.org")
+    for bad in ("wget x", "curl -s", "curl 'unclosed"):
+        with pytest.raises(ToolError):
+            go("curl-convert", data=bad)
+    ht = ("admin:$2y$05$abcdefghijklmnopqrstuuVkXrMUnhcGeEdc.F1.zW1WxV9V6Ld6\nbob:$apr1$x$y\ncarl:{SHA}abc=\nold:abCDEfgh12345\n"
+          "eve:hunter2\nok:$2y$12$xxx\nbob:$2y$12$yyy\nbroken\n")
+    out = go("htpasswd", data=ht)
+    assert "7 users, 5 to redo" in out and "bcrypt cost 5" in out and "apr1" in out and "SHA-1" in out and "DES" in out and "plain text" in out
+    assert "bob is listed 2 times" in out and "not user:hash" in out and "hunter2" not in out
+    f = tmp_path / ".htpasswd"
+    f.write_text("a:$2y$12$xx\n")
+    f.chmod(0o644)
+    out = go("htpasswd", data=str(f))
+    assert "1 users, 0 to redo" in out and ("readable by every user" in out or os.name == "nt")
+    with pytest.raises(ToolError):
+        go("htpasswd", data="# empty")
+    lines = [json.dumps({"_SYSTEMD_UNIT": "a.service", "MESSAGE": "boom", "PRIORITY": "3"}),
+             json.dumps({"_SYSTEMD_UNIT": "a.service", "MESSAGE": [104, 105], "PRIORITY": "2"}),
+             json.dumps({"SYSLOG_IDENTIFIER": "kernel", "MESSAGE": "x", "PRIORITY": "3"}), "not json"]
+    out = _journal_summary(lines)
+    assert "3 error messages from 2 sources" in out and "1 critical" in out and "critical  hi" in out
+    assert _journal_summary([]) == "No errors in this period"
