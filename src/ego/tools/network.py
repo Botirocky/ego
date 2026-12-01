@@ -652,3 +652,53 @@ def dns_setup():
     if ctl and not _dot_on(ctl):
         out += "\n\nLookups travel in plain text. To encrypt: set DNSOverTLS=yes and a DNS=1.1.1.1#cloudflare-dns.com in /etc/systemd/resolved.conf"
     return out
+
+
+PORTS = {20: ("ftp-data", "FTP data"), 21: ("ftp", "FTP, plain text logins"), 22: ("ssh", "SSH remote shell"), 23: ("telnet", "Telnet, plain text, never expose"),
+         25: ("smtp", "mail between servers"), 53: ("dns", "DNS"), 67: ("dhcp", "DHCP server"), 68: ("dhcp", "DHCP client"), 69: ("tftp", "TFTP, no auth"),
+         80: ("http", "web"), 110: ("pop3", "mail download, plain"), 123: ("ntp", "time sync"), 135: ("msrpc", "Windows RPC, keep internal"),
+         137: ("netbios-ns", "Windows names"), 139: ("netbios-ssn", "old Windows sharing"), 143: ("imap", "mail, plain"), 161: ("snmp", "device monitoring, often default community"),
+         389: ("ldap", "directory"), 443: ("https", "web over TLS"), 445: ("smb", "Windows/Samba file sharing, never expose to the internet"),
+         465: ("smtps", "mail submission over TLS"), 500: ("isakmp", "IPsec VPN"), 514: ("syslog", "logs"), 548: ("afp", "Apple file sharing"),
+         587: ("submission", "mail submission"), 631: ("ipp", "printing (CUPS)"), 853: ("dns-over-tls", "encrypted DNS"), 873: ("rsync", "rsync daemon"),
+         993: ("imaps", "mail over TLS"), 995: ("pop3s", "mail over TLS"), 1080: ("socks", "SOCKS proxy"), 1194: ("openvpn", "OpenVPN"),
+         1433: ("mssql", "SQL Server, keep internal"), 1883: ("mqtt", "IoT messages, plain"), 1900: ("ssdp", "UPnP discovery"), 2049: ("nfs", "NFS file sharing"),
+         2375: ("docker", "Docker API WITHOUT TLS: full root, never expose"), 2376: ("docker-tls", "Docker API over TLS"), 3000: ("dev", "Grafana, Node dev servers"),
+         3306: ("mysql", "MySQL/MariaDB, keep internal"), 3389: ("rdp", "Windows Remote Desktop, brute-forced constantly"), 3478: ("stun", "STUN/TURN (calls)"),
+         4443: ("https-alt", "web over TLS, alternative"), 5000: ("dev", "Flask, Docker registry, UPnP"), 5060: ("sip", "VoIP"), 5353: ("mdns", "local name discovery (.local)"),
+         5432: ("postgresql", "PostgreSQL, keep internal"), 5900: ("vnc", "VNC remote desktop, weak auth"), 6379: ("redis", "Redis, no auth by default"),
+         6443: ("kubernetes", "Kubernetes API"), 8006: ("proxmox", "Proxmox web UI"), 8080: ("http-alt", "web, proxies, admin panels"),
+         8123: ("home-assistant", "Home Assistant"), 8443: ("https-alt", "web over TLS, admin panels"), 8883: ("mqtts", "MQTT over TLS"),
+         9000: ("dev", "Portainer, PHP-FPM, MinIO"), 9090: ("prometheus", "Prometheus, Cockpit"), 9100: ("jetdirect", "printer raw / node exporter"),
+         9200: ("elasticsearch", "Elasticsearch, often left open"), 11211: ("memcached", "Memcached, abused for DDoS"), 25565: ("minecraft", "Minecraft server"),
+         27017: ("mongodb", "MongoDB, often left open"), 41641: ("tailscale", "Tailscale WireGuard"), 51820: ("wireguard", "WireGuard VPN")}
+
+
+@tool("port-lookup", "berth", "Port lookup", "network", "What runs on a port number, or which port a service uses, and whether it is risky to expose, offline",
+      line("data", "Port, range or service (445, 8000-8100, redis)"))
+def port_lookup(data):
+    q = required(data, "port or service").lower()
+    m = re.fullmatch(r"(\d+)\s*(?:-\s*(\d+))?", q)
+    if m:
+        a, b = int(m.group(1)), int(m.group(2) or m.group(1))
+        if not 0 < a <= b <= 65535 or b - a > 5000:
+            raise ToolError("Ports go from 1 to 65535, ranges up to 5000 wide")
+        hits = [p for p in range(a, b + 1) if p in PORTS]
+        if a == b and not hits:
+            try:
+                name = socket.getservbyport(a)
+            except OSError:
+                name = ""
+            kind = "well-known (system)" if a < 1024 else "registered" if a < 49152 else "dynamic (temporary client ports)"
+            return table([("port", a), ("service", name or "nothing common"), ("range", kind)])
+    else:
+        hits = [p for p, (n, d) in PORTS.items() if q in n or q in d.lower()]
+        if not hits:
+            try:
+                hits = [socket.getservbyname(q)]
+                PORTS.setdefault(hits[0], (q, "from the system list"))
+            except OSError:
+                raise ToolError(f"No port known for {q}") from None
+    risky = ("never expose", "keep internal", "no auth", "plain", "weak", "left open", "abused", "brute")
+    rows = [(p, PORTS[p][0], PORTS[p][1], "!" if any(r in PORTS[p][1] for r in risky) else "") for p in hits]
+    return table(rows, ("port", "service", "what", "risk")) if rows else "No common service in that range"

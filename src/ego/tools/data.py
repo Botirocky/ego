@@ -925,3 +925,37 @@ def bitwise(a, b, width):
     signed = x - (1 << w) if x >> (w - 1) else x
     return (table(rows, ("", "binary", "hex", "decimal")) + f"\n\nA as signed {w}-bit: {signed}\nbits set in A: {len(setbits)}"
             + (f" (bit {', '.join(setbits)})" if setbits else ""))
+
+
+RATIOS = {(16, 9): "widescreen (HD, 4K, YouTube)", (4, 3): "classic TV, iPad, many sensors", (3, 2): "35 mm photo, DSLR", (1, 1): "square (Instagram)",
+          (9, 16): "vertical video (TikTok, Reels, Shorts)", (21, 9): "ultrawide", (16, 10): "laptop screen", (4, 5): "Instagram portrait",
+          (2, 3): "portrait photo", (5, 4): "old monitor, large format", (32, 9): "super ultrawide", (64, 27): "ultrawide (2560x1080)"}
+
+
+@tool("aspect-ratio", "lens", "Aspect ratio", "data", "Simplify a size like 1920x1080 to its ratio and name, and get the other side for a new width or height",
+      line("size", "Size (1920x1080)"), line("target", "New width or height (w=1280 or h=720, optional)"))
+def aspect_ratio(size, target):
+    m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*[x×:*/ ]\s*(\d+(?:\.\d+)?)\s*", required(size, "size"))
+    if not m or not float(m.group(1)) or not float(m.group(2)):
+        raise ToolError("Write a size like 1920x1080 or 16:9")
+    w, h = float(m.group(1)), float(m.group(2))
+    if w == int(w) and h == int(h):
+        g = math.gcd(int(w), int(h))
+        rw, rh = int(w) // g, int(h) // g
+    else:
+        rw, rh = w, h
+    near = min(RATIOS, key=lambda r: abs(r[0] / r[1] - w / h))
+    close = abs(near[0] / near[1] - w / h) / (w / h) < 0.01
+    rows = [("ratio", f"{rw}:{rh}" if (rw, rh) != near else f"{rw}:{rh}, {RATIOS[near]}"), ("as a number", f"{w / h:.4f}"),
+            ("orientation", "landscape" if w > h else "portrait" if h > w else "square"), ("pixels", f"{w * h / 1e6:.2f} MP")]
+    if close and (rw, rh) != near:
+        rows.append(("closest common", f"{near[0]}:{near[1]}, {RATIOS[near]}"))
+    if target and target.strip():
+        t = re.fullmatch(r"\s*([wh])\s*=?\s*(\d+)\s*", target.lower())
+        if not t:
+            raise ToolError("New size: w=1280 or h=720")
+        n = int(t.group(2))
+        nw, nh = (n, n * h / w) if t.group(1) == "w" else (n * w / h, n)
+        rows.append(("resized", f"{nw:.0f}x{nh:.0f}" + (" (rounded)" if nw != round(nw) or nh != round(nh) else "")))
+        rows.append(("even, for video", f"{round(nw / 2) * 2}x{round(nh / 2) * 2}"))
+    return table(rows)

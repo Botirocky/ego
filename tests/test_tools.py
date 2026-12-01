@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import re
@@ -970,3 +971,40 @@ def test_tools_0_25(tmp_path):
     assert "2 Markdown files, 6 links" in out and "docs/none.md" in out and "missing image" in out and "#nope" in out
     assert "docs/x.md#usage" not in out and "#set-up-ego" not in out and "skip.md" not in out
     assert "No broken links" in go("markdown-links", target=str(tmp_path / "docs/x.md"))
+
+
+def test_tools_0_26(tmp_path):
+    from ego.tools.machine import mounts
+
+    out = go("aspect-ratio", size="1920x1080", target="w=1280")
+    assert "16:9, widescreen" in out and "1280x720" in out
+    assert "64:27" in go("aspect-ratio", size="2560 x 1080", target="") and "portrait" in go("aspect-ratio", size="1080x1920", target="h=1280")
+    assert "closest common" in go("aspect-ratio", size="1366x768", target="")
+    for size_, tgt in (("0x5", ""), ("big", ""), ("4:3", "q=1")):
+        with pytest.raises(ToolError):
+            go("aspect-ratio", size=size_, target=tgt)
+    out = go("ansi", data=r"\x1b[1;31mERROR\x1b[0m \e[38;2;255;128;0mo\e[0m ^[[?25l \x1b]0;title\x07end", mode="explain")
+    assert "bold, red" in out and "#ff8000" in out and "cursor visible" in out and "window title: title" in out and "ERROR o  end" in out
+    assert go("ansi", data="\x1b[32mok\x1b[0m", mode="strip") == "ok" and go("ansi", data="plain", mode="explain") == "No escape codes found"
+    assert "never expose" in go("port-lookup", data="445") and "6379" in go("port-lookup", data="redis")
+    assert "8080" in go("port-lookup", data="8000-8100") and "dynamic" in go("port-lookup", data="54321")
+    for bad in ("0", "1-9000", "notaservicexyz"):
+        with pytest.raises(ToolError):
+            go("port-lookup", data=bad)
+    info = b"d5:filesld6:lengthi100e4:pathl5:movie9:video.mkveed6:lengthi5e4:pathl9:setup.exeeee4:name4:pack12:piece lengthi16384e6:pieces20:" + b"x" * 20 + b"7:privatei1ee"
+    t = tmp_path / "a.torrent"
+    t.write_bytes(b"d8:announce14:udp://t.org:8013:announce-listll14:udp://t.org:80el13:http://b.org/ee4:info" + info + b"e")
+    out = go("torrent", path=str(t))
+    assert hashlib.sha1(info).hexdigest() in out and "movie/video.mkv" in out and "http://b.org/" in out and "runnable files" in out and "yes (no DHT" in out
+    t.write_bytes(b"d3:foo3:bare")
+    with pytest.raises(ToolError):
+        go("torrent", path=str(t))
+    t.write_bytes(b"d4:infod")
+    with pytest.raises(ToolError):
+        go("torrent", path=str(t))
+    (tmp_path / "proc").mkdir()
+    (tmp_path / "proc/mounts").write_text("/dev/sda2 / ext4 ro,relatime 0 0\nproc /proc proc rw 0 0\ntmpfs /tmp tmpfs rw,nosuid 0 0\n"
+                                          "//pi/share /mnt/my\\040share cifs rw,relatime 0 0\n/dev/loop1 /snap/x squashfs ro 0 0\n")
+    if os.name != "nt":
+        out = mounts(str(tmp_path))
+        assert "3 mounted" in out and "/mnt/my share" in out and "read-only" in out and "/tmp allows running" in out and "without nosuid" in out
