@@ -1074,3 +1074,51 @@ def test_tools_0_27(tmp_path):
     out = go("commit-message", data="Added new feature.\nmore text\n---\nfeat(ui): add dark theme\n---\nwip\n---\nfeat!: drop py3.10\n---\nfeet: x")
     assert "1 of 5 messages fine" in out and "write it as a command" in out and "no blank line" in out and "says nothing" in out
     assert "BREAKING CHANGE" in out and "'feet' is not" in out
+
+
+def test_tools_0_28(tmp_path):
+    from ego.tools.files import base64 as b64
+
+    entries = [{"time": 1200, "request": {"method": "GET", "url": "https://a.org/x?token=abc", "headers": [{"name": "Authorization", "value": "Bearer z"}]},
+                "response": {"status": 200, "bodySize": 5000, "headers": [{"name": "Set-Cookie", "value": "s=1"}], "content": {"size": 9000}}},
+               {"time": 30, "request": {"method": "POST", "url": "https://b.org/api"}, "response": {"status": 503, "bodySize": -1}},
+               {"time": 5, "request": {"method": "GET", "url": "https://a.org/y"}, "response": {"status": 0}}]
+    h = tmp_path / "x.har"
+    h.write_text(json.dumps({"log": {"entries": entries}}))
+    out = go("har", path=str(h))
+    assert "3 requests to 2 hosts" in out and "1200 ms" in out and "2 failed" in out and "authorization header sent to a.org" in out
+    assert "cookie set by a.org" in out and "URL parameter to a.org" in out and "Bearer z" not in out
+    h.write_text('{"log": {}}')
+    with pytest.raises(ToolError):
+        go("har", path=str(h))
+    js = tmp_path / "app.js"
+    js.write_bytes(b"alert(1)")
+    out = go("sri", path=str(js), algorithm="sha384")
+    assert "sha384-" + b64.b64encode(hashlib.sha384(b"alert(1)").digest()).decode() in out and "<script" in out
+    assert "<link" in go("sri", path=str(js.rename(tmp_path / "s.css")), algorithm="sha256")
+    out = go("transfer-time", size="4.7 GB", speed="100 Mbit/s")
+    assert "6 min 16 s" in out and "12.5 MB/s" in out and "NVMe" in out
+    assert "time at full speed  1 h\n" in go("transfer-time", size="45 GB", speed="12.5MB/s") and "12.5 MB/s" in go("transfer-time", size="1 GB", speed="100")
+    assert "8 s" in go("transfer-time", size="1GB", speed="1 Gbps")
+    for s_, v in (("0 GB", "1"), ("big", "1"), ("1 GB", "fast")):
+        with pytest.raises(ToolError):
+            go("transfer-time", size=s_, speed=v)
+    d = tmp_path / "Dockerfile"
+    d.write_text("FROM python AS build\nFROM build\nENV DB_PASSWORD=hunter2\nARG API_KEY=$X\nRUN apt-get update\n"
+                 "RUN apt-get install -y curl \\\n && curl -fsSL https://x.sh | bash\nADD https://e.com/a.tgz /a\nCOPY . /app\nEXPOSE 22 80\n")
+    out = go("dockerfile-audit", path=str(d))
+    assert "python has no fixed version" in out and "build has no" not in out and "DB_PASSWORD" in out and "API_KEY" not in out
+    assert "pipes a download" in out and "line  level" in out and "\n6     high    pipes" in out and "no .dockerignore" in out and "runs as root" in out
+    assert "exposes SSH" in out and "own RUN" in out and "no-install-recommends" in out and "ADD from a URL" in out
+    (tmp_path / ".dockerignore").write_text(".git\n")
+    d.write_text("FROM debian:12-slim\nCOPY . /app\nUSER app\nHEALTHCHECK CMD true\n")
+    assert "nothing risky" in go("dockerfile-audit", path=str(d))
+    key = tmp_path / "id_ed25519"
+    key.write_text("k")
+    key.chmod(0o644)
+    cfg = (f"ForwardAgent yes\nHost pi\n  HostName 192.168.1.185\n  User botond\n  IdentityFile {key}\nHost lab\n"
+           "  StrictHostKeyChecking no\n  UserKnownHostsFile /dev/null\n  Ciphers +aes128-cbc\n  ForwardX11Trusted yes\n")
+    out = go("ssh-client", data=cfg)
+    assert "2 host entries" in out and "192.168.1.185" in out and "(all)" in out and "host key check off" in out and "thrown away" in out
+    assert "cbc" in out and "trusted X11" in out and ("can be read by other users" in out or os.name == "nt")
+    assert "Nothing risky" in go("ssh-client", data="Host x\n  HostName x.org\n  StrictHostKeyChecking accept-new\n")

@@ -810,3 +810,78 @@ def compose_audit(path):
     rows.sort(key=lambda r: (order[r[2]], int(r[0])))
     head = f"{services} services, {len(rows)} findings\n\n"
     return head + (table(rows, ("line", "service", "risk", "what")) if rows else "Nothing risky found")
+
+
+@tool("dockerfile-audit", "hull", "Dockerfile audit", "network", "Risky lines in a Dockerfile: root user, unpinned base images, curl | sh, secrets in ENV/ARG, ADD from a URL, COPY . without .dockerignore",
+      path("path", "Dockerfile"))
+def dockerfile_audit(path):
+    p = file(path, 2_000_000)
+    lines, buf, start = [], "", 0
+    for n, raw in enumerate(p.read_text(errors="replace").splitlines(), 1):
+        s = raw.strip()
+        if not buf and (not s or s.startswith("#")):
+            continue
+        start = start or n
+        if s.endswith("\\"):
+            buf += s[:-1] + " "
+            continue
+        lines.append((start, buf + s))
+        buf, start = "", 0
+    if buf:
+        lines.append((start, buf))
+    rows, stages, user, health = [], set(), "", False
+
+    def add(n, level, what):
+        rows.append((str(n), level, what))
+
+    for n, ln in lines:
+        op, _, arg = ln.partition(" ")
+        op, arg = op.upper(), arg.strip()
+        if op == "FROM":
+            parts = [a for a in arg.split() if not a.startswith("--")]
+            image = parts[0] if parts else ""
+            if len(parts) >= 3 and parts[1].lower() == "as":
+                stages.add(parts[2].lower())
+            user = ""
+            if image.lower() not in stages and image != "scratch" and "@sha256:" not in image and not image.startswith("$"):
+                tag = image.rsplit("/", 1)[-1].partition(":")[2]
+                if not tag or tag == "latest":
+                    add(n, "low", f"{image} has no fixed version: rebuilds can pull a different image")
+        elif op == "USER":
+            user = arg.split(":")[0]
+        elif op == "HEALTHCHECK":
+            health = True
+        elif op in ("ENV", "ARG"):
+            m = re.search(r"([A-Za-z0-9_]*(PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|PRIVATE_KEY)[A-Za-z0-9_]*)\s*[= ]\s*['\"]?([^'\"\s]+)", arg, re.I)
+            if m and not m.group(3).startswith("$"):
+                add(n, "high", f"{op} {m.group(1)} has a value: it stays readable in the image layers (use a build secret)")
+        elif op == "ADD":
+            if re.search(r"\bhttps?://", arg):
+                add(n, "medium", "ADD from a URL: no checksum (use --checksum= or curl + sha256sum)" if "--checksum" not in arg else "")
+            elif not re.search(r"\.(tar|tgz|gz|bz2|xz|zst)\b", arg):
+                add(n, "low", "ADD of local files: COPY is plainer and does not unpack or download")
+        elif op == "EXPOSE" and re.search(r"\b22\b", arg):
+            add(n, "medium", "exposes SSH: use docker exec instead of an SSH server in the container")
+        if op in ("RUN", "CMD", "ENTRYPOINT"):
+            if re.search(r"(curl|wget)[^|;&]*\|\s*(sudo\s+)?(ba|z)?sh\b", arg):
+                add(n, "high", "pipes a download straight into a shell: nothing checks what runs")
+            if re.search(r"chmod\s+(-R\s+)?(0?777|a\+rwx)", arg):
+                add(n, "medium", "chmod 777: every user and process can change these files")
+            if re.search(r"\bsudo\b", arg):
+                add(n, "low", "sudo in a build step: build steps already run as the current USER")
+            if "apt-get update" in arg and "install" not in arg:
+                add(n, "low", "apt-get update in its own RUN: the cached layer goes stale, put it in the same RUN as install")
+            if re.search(r"apt-get\s+(-\S+\s+)*install", arg) and "--no-install-recommends" not in arg:
+                add(n, "low", "apt-get install without --no-install-recommends: a larger image with more to patch")
+        if op in ("COPY", "ADD") and re.search(r"(^|\s)\.\s+\S", arg + " ") and not (p.parent / ".dockerignore").exists():
+            add(n, "medium", "copies the whole folder and there is no .dockerignore: .git and .env can end up in the image")
+    rows = [r for r in rows if r[2]]
+    if user in ("", "root", "0"):
+        add(lines[-1][0] if lines else 0, "medium", "the final image runs as root (add a USER line)")
+    if not health and lines:
+        add(lines[-1][0], "low", "no HEALTHCHECK: Docker cannot tell a hung container from a working one")
+    if not rows:
+        return f"{len(lines)} instructions, nothing risky found"
+    order = {"high": 0, "medium": 1, "low": 2}
+    rows.sort(key=lambda r: (order[r[1]], int(r[0])))
+    return f"{len(lines)} instructions, {len(rows)} finding{'s' * (len(rows) != 1)}\n\n" + table(rows, ("line", "level", "finding"))

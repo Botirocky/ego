@@ -1239,3 +1239,62 @@ def service_hardening(scope):
     out = head + "\n\n" + table([(n, f"{s:.1f}", p) for n, s, p in units[:30]], ("service", "exposure", "verdict"))
     return out + ("\n\nSee one in detail: systemd-analyze security <service>. Most UNSAFE entries are system daemons shipped that way;"
                   " your own units can add ProtectSystem=strict, PrivateTmp=yes, NoNewPrivileges=yes.")
+
+
+WEAK_SSH = re.compile(r"cbc|arcfour|3des|blowfish|diffie-hellman-group1|diffie-hellman-group14-sha1|hmac-md5|hmac-sha1-96|\+ssh-rsa|\+ssh-dss", re.I)
+
+
+@tool("ssh-client", "passport", "SSH client settings", "security", "Your ~/.ssh/config: hosts, agent and X11 forwarding, disabled host key checks, weak ciphers and key file permissions",
+      text("data", "ssh config text (empty = read ~/.ssh/config)"))
+def ssh_client(data):
+    conf = Path.home() / ".ssh/config"
+    if data.strip():
+        src, conf = data, None
+    elif conf.is_file():
+        src = conf.read_text(errors="replace")
+    else:
+        raise ToolError("No ~/.ssh/config here: paste the file's text")
+    hosts, rows, cur = [], [], None
+    for n, raw in enumerate(src.splitlines(), 1):
+        s = raw.split("#", 1)[0].strip()
+        if not s:
+            continue
+        k, _, v = s.replace("=", " ", 1).partition(" ")
+        k, v = k.lower(), v.strip().strip('"')
+        if k in ("host", "match"):
+            cur = {"host": v if k == "host" else f"match {v}", "hostname": "", "user": "", "port": "", "identity": ""}
+            hosts.append(cur)
+            continue
+        name = cur["host"] if cur else "(all)"
+        wide = name == "*" or name == "(all)"
+
+        def add(level, what):
+            rows.append((str(n), name, level, what))
+
+        if k == "forwardagent" and v.lower() == "yes":
+            add("high" if wide else "medium", "agent forwarding: root on that server can use your keys while you are logged in")
+        elif k == "stricthostkeychecking" and v.lower() in ("no", "off"):
+            add("high", "host key check off: a man in the middle is accepted silently (accept-new is the safe middle ground)")
+        elif k in ("userknownhostsfile", "globalknownhostsfile") and v == "/dev/null":
+            add("high", "known hosts thrown away: every connection trusts whatever key it sees")
+        elif k == "forwardx11trusted" and v.lower() == "yes":
+            add("medium", "trusted X11 forwarding: the server can read your keyboard and screen")
+        elif k == "forwardx11" and v.lower() == "yes":
+            add("low", "X11 forwarding on")
+        elif k in ("ciphers", "kexalgorithms", "macs", "hostkeyalgorithms", "pubkeyacceptedalgorithms", "pubkeyacceptedkeytypes") and WEAK_SSH.search(v):
+            add("medium", f"weak algorithm allowed in {k}: {', '.join(sorted(set(WEAK_SSH.findall(v))))}")
+        elif k == "identityfile":
+            if cur:
+                cur["identity"] = v
+            key = Path(v).expanduser()
+            if os.name != "nt" and key.is_file() and key.stat().st_mode & 0o077:
+                add("high", f"{v} can be read by other users (chmod 600)")
+        if cur and k in ("hostname", "user", "port"):
+            cur[k] = v
+    if conf and os.name != "nt" and conf.stat().st_mode & 0o022:
+        rows.append(("-", "-", "high", "~/.ssh/config can be changed by other users (chmod 600)"))
+    out = f"{len(hosts)} host entries\n\n"
+    if hosts:
+        out += table([(h["host"], h["hostname"] or "-", h["user"] or "-", h["port"] or "22", h["identity"] or "-") for h in hosts[:40]],
+                     ("host", "hostname", "user", "port", "key")) + "\n\n"
+    return out + (table(rows, ("line", "host", "level", "finding")) if rows else "Nothing risky found")

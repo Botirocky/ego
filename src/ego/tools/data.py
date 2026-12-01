@@ -1055,3 +1055,37 @@ def circuit(mode, a, b, c):
     if r == 0:
         raise ToolError("R cannot be 0")
     return table([("current", f"{v / r * 1000:.3f} mA"), ("power", f"{v * v / r * 1000:.1f} mW")])
+
+
+def _amount(value, what, speed=False):
+    m = re.fullmatch(r"\s*(\d+(?:[.,]\d+)?)\s*([KMGTkmgt]?)(i?)(bits?|b|B|bytes?)?\s*(/s|ps)?\s*", required(value, what))
+    if not m:
+        raise ToolError(f"{what}: write it like {'100 Mbit/s or 12 MB/s' if speed else '4.7 GB or 700 MB'}")
+    n = float(m.group(1).replace(",", "."))
+    unit = m.group(4) or ("bit" if speed else "B")
+    n *= (1024 if m.group(3) else 1000) ** " KMGT".index(m.group(2).upper() or ("M" if speed and not m.group(4) else " "))
+    bits = unit.startswith("bit") or (speed and unit == "b")
+    if not n:
+        raise ToolError(f"{what}: must be more than 0")
+    return n / 8 if bits else n
+
+
+def _clock(sec):
+    sec = round(sec)
+    if sec < 60:
+        return f"{max(sec, 1)} s"
+    d, r = divmod(sec, 86400)
+    h, r = divmod(r, 3600)
+    m, s = divmod(r, 60)
+    return " ".join(f"{v} {u}" for v, u in ((d, "d"), (h, "h"), (m, "min"), (s, "s")) if v)
+
+
+@tool("transfer-time", "courier", "Transfer time", "data", "How long a download or copy takes at a given speed, and the same size on common links and drives",
+      line("size", "Size (4.7 GB, 700 MB, 2 TiB)"), line("speed", "Speed (100 Mbit/s, 12 MB/s; a bare number = Mbit/s)", "100 Mbit/s"))
+def transfer_time(size, speed):
+    b, bps = _amount(size, "size"), _amount(speed, "speed", True)
+    rows = [("size", f"{b / 1e9:.3g} GB = {b / 2**30:.3g} GiB"), ("speed", f"{bps * 8 / 1e6:.4g} Mbit/s = {bps / 1e6:.4g} MB/s"),
+            ("time at full speed", _clock(b / bps)), ("in practice (~90%)", _clock(b / bps / 0.9))]
+    common = [("20 Mbit/s mobile", 2.5e6), ("100 Mbit/s", 12.5e6), ("1 Gbit/s", 125e6), ("Wi-Fi 5, real", 40e6),
+              ("USB 2 drive", 35e6), ("hard disk", 150e6), ("SATA SSD", 500e6), ("NVMe SSD", 3e9)]
+    return table(rows) + "\n\n" + table([(n, _clock(b / v)) for n, v in common], ("over", "takes"))
