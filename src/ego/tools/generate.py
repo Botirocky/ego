@@ -8,6 +8,7 @@ import time
 import uuid as uuid_lib
 from datetime import UTC, datetime
 
+from ..external import call
 from ..state import OUTPUT
 from ..tool import ToolError, choice, line, number, required, table, text, tool
 
@@ -319,3 +320,36 @@ def sortable_id(count, ulid):
     now = int(time.time() * 1000)
     rows = [(_ulid(now), "".join(NANO[b & 63] for b in secrets.token_bytes(21))) for _ in range(k)]
     return table(sorted(rows), ("ULID (sorts by time)", "NanoID (21 chars)"))
+
+
+@tool("self-signed", "kiln", "Self-signed certificate", "generate", "A certificate and key for a home server or test site (names and IPs in SAN), with openssl; the key is saved with owner-only access",
+      line("names", "Names and IPs, comma separated (first = common name)", "server.lan, 192.168.1.10"), line("days", "Valid for days", "825"),
+      choice("key", "Key", "ec-p256", "rsa-3072", "ed25519"))
+def self_signed(names, days, key):
+    import ipaddress
+
+    items = [n.strip() for n in required(names, "names").split(",") if n.strip()]
+    san = []
+    for n in items:
+        try:
+            san.append(f"IP:{ipaddress.ip_address(n)}")
+        except ValueError:
+            if not re.fullmatch(r"(\*\.)?[A-Za-z0-9]([A-Za-z0-9-]{0,62})(\.[A-Za-z0-9]([A-Za-z0-9-]{0,62}))*", n):
+                raise ToolError(f"Not a host name or IP: {n}") from None
+            san.append(f"DNS:{n}")
+    d = number(days, "days", 1, 3650)
+    folder = OUTPUT / "self-signed" / time.strftime("%Y%m%d-%H%M%S")
+    folder.mkdir(parents=True, exist_ok=True)
+    crt, kf = folder / "cert.pem", folder / "key.pem"
+    algo = {"ec-p256": ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256"], "rsa-3072": ["-newkey", "rsa:3072"], "ed25519": ["-newkey", "ed25519"]}[key]
+    call("openssl", ["req", "-x509", *algo, "-nodes", "-sha256", "-days", str(d), "-keyout", str(kf), "-out", str(crt),
+                     "-subj", "/CN=" + items[0], "-addext", "subjectAltName=" + ",".join(san), "-addext", "basicConstraints=critical,CA:FALSE",
+                     "-addext", "extendedKeyUsage=serverAuth"], timeout=60)
+    os.chmod(kf, 0o600)
+    fp = call("openssl", ["x509", "-in", str(crt), "-noout", "-fingerprint", "-sha256"], timeout=30).strip().partition("=")[2]
+    rows = [("certificate", str(crt)), ("key", f"{kf} (only you can read it)"), ("names", ", ".join(san)), ("valid", f"{d} days"),
+            ("key type", key), ("SHA-256", fp)]
+    note = "\n\nBrowsers warn until you trust it; compare the SHA-256 above when they ask."
+    if d > 825:
+        note += "\nOver 825 days: some browsers and Apple devices refuse such long certificates."
+    return table(rows) + note

@@ -1,3 +1,4 @@
+import ipaddress
 import json
 import random
 import re
@@ -453,3 +454,50 @@ def number_spell(number):
         cents = (m.group(3) or "0")[:2].ljust(2, "0")
         rows.append(("cheque", f"{_spell(n)} and {cents}/100".capitalize()))
     return table(rows)
+
+
+INDICATORS = [
+    ("URL", re.compile(r"\b(?:https?|ftp)://[^\s<>\"'()]+", re.I)),
+    ("e-mail", re.compile(r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b", re.I)),
+    ("IPv4", re.compile(r"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b")),
+    ("IPv6", re.compile(r"(?<![\w:.])[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}(?![\w:])", re.I)),
+    ("MAC", re.compile(r"\b[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}\b", re.I)),
+    ("SHA-256", re.compile(r"\b[0-9a-f]{64}\b", re.I)),
+    ("SHA-1", re.compile(r"\b[0-9a-f]{40}\b", re.I)),
+    ("MD5", re.compile(r"\b[0-9a-f]{32}\b", re.I)),
+    ("CVE", re.compile(r"\bCVE-\d{4}-\d{4,7}\b", re.I)),
+    ("domain", re.compile(r"\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com|net|org|io|dev|app|hu|de|uk|ru|cn|info|xyz|top|online|site|biz|co|me|tk|ly|gov|edu|eu|lan|local)\b", re.I)),
+]
+
+
+@tool("extract", "trawl", "Extract indicators", "text", "Pull every URL, e-mail, IP, MAC, hash, CVE and domain out of a log or report, defanged ones too",
+      text("data", "Text"))
+def extract(data):
+    src = required(data, "text")
+    src = re.sub(r"\bhxxp", "http", src, flags=re.I)
+    src = re.sub(r"\[(\.|dot)\]|\((\.|dot)\)|\{\.\}", ".", src, flags=re.I).replace("[@]", "@").replace("[:]", ":").replace("[at]", "@")
+    found, taken = {}, []
+    for name, rx in INDICATORS:
+        hits = []
+        for m in rx.finditer(src):
+            if any(a <= m.start() < b for a, b in taken):
+                continue
+            v = m.group(0).rstrip(".,;:")
+            if name == "IPv6":
+                if re.fullmatch(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}", v, re.I):
+                    continue
+                try:
+                    ipaddress.IPv6Address(v)
+                except ValueError:
+                    continue
+            hits.append(v.lower() if name not in ("URL",) else v)
+            if name in ("URL", "e-mail"):
+                taken.append(m.span())
+        if hits:
+            found[name] = list(dict.fromkeys(hits))
+    if not found:
+        return "Nothing found"
+    out = []
+    for name, vals in found.items():
+        out.append(f"{name} ({len(vals)})\n" + "\n".join(f"  {v}" for v in vals[:200]) + (f"\n  … {len(vals) - 200} more" if len(vals) > 200 else ""))
+    return "\n\n".join(out)

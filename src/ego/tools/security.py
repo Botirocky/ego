@@ -1,3 +1,4 @@
+import base64
 import ipaddress
 import json
 import os
@@ -1298,3 +1299,74 @@ def ssh_client(data):
         out += table([(h["host"], h["hostname"] or "-", h["user"] or "-", h["port"] or "22", h["identity"] or "-") for h in hosts[:40]],
                      ("host", "hostname", "user", "port", "key")) + "\n\n"
     return out + (table(rows, ("line", "host", "level", "finding")) if rows else "Nothing risky found")
+
+
+def _ssh_blob_bits(blob: bytes) -> tuple[str, int]:
+    import struct as st
+
+    def field(o):
+        n = st.unpack(">I", blob[o:o + 4])[0]
+        return blob[o + 4:o + 4 + n], o + 4 + n
+
+    kind, o = field(0)
+    kind = kind.decode("ascii", "replace")
+    if kind == "ssh-rsa":
+        _, o = field(o)
+        n, _ = field(o)
+        return kind, int.from_bytes(n, "big").bit_length()
+    if kind == "ssh-dss":
+        p, _ = field(o)
+        return kind, int.from_bytes(p, "big").bit_length()
+    return kind, {"ssh-ed25519": 256, "ecdsa-sha2-nistp256": 256, "ecdsa-sha2-nistp384": 384, "ecdsa-sha2-nistp521": 521}.get(kind, 0)
+
+
+@tool("known-hosts", "guestbook", "Known SSH hosts", "security", "Your ~/.ssh/known_hosts: every server key with its fingerprint, weak or short keys, hosts with conflicting keys, unhashed names",
+      text("data", "known_hosts text (empty = read ~/.ssh/known_hosts)"))
+def known_hosts(data):
+    import hashlib
+
+    if data.strip():
+        src = data
+    else:
+        f = Path.home() / ".ssh/known_hosts"
+        if not f.is_file():
+            raise ToolError("No ~/.ssh/known_hosts here: paste the file's text")
+        src = f.read_text(errors="replace")
+    rows, seen, notes, plain, hashed = [], {}, [], 0, 0
+    for n, raw in enumerate(src.splitlines(), 1):
+        parts = raw.split()
+        if not parts or parts[0].startswith("#"):
+            continue
+        marker = parts.pop(0) if parts[0].startswith("@") else ""
+        if len(parts) < 3:
+            notes.append(f"line {n}: not a known_hosts entry")
+            continue
+        hosts, ktype, b64 = parts[:3]
+        try:
+            blob = base64.b64decode(b64, validate=True)
+            kind, bits = _ssh_blob_bits(blob)
+        except (ValueError, IndexError):
+            notes.append(f"line {n}: the key is not valid base64")
+            continue
+        fp = "SHA256:" + base64.b64encode(hashlib.sha256(blob).digest()).decode().rstrip("=")
+        if hosts.startswith("|1|"):
+            hashed += 1
+            shown = "(hashed)"
+        else:
+            plain += 1
+            shown = hosts[:40]
+            for h in hosts.split(","):
+                prev = seen.setdefault((h, kind), fp)
+                if prev != fp:
+                    notes.append(f"{h} has two different {kind} keys (line {n}): a reinstalled server, or someone in between. Check before connecting")
+        risk = ("weak (DSA)" if kind == "ssh-dss" else f"short ({bits} bit)" if kind == "ssh-rsa" and bits < 2048
+                else "revoked" if marker == "@revoked" else "CA" if marker == "@cert-authority" else "")
+        rows.append((str(n), shown, kind.replace("ecdsa-sha2-", "ecdsa-"), str(bits or "?"), fp, risk))
+    if not rows:
+        raise ToolError("No host keys found")
+    out = f"{len(rows)} keys: {plain} with readable host names, {hashed} hashed\n\n" + table(rows[:60], ("line", "host", "type", "bits", "fingerprint", "note"))
+    if len(rows) > 60:
+        out += f"\n… {len(rows) - 60} more"
+    if plain:
+        notes.append("readable host names list every server you use to anyone who reads this file (HashKnownHosts yes, then ssh-keygen -H)")
+    return out + ("\n\n" + "\n".join(f"! {x}" for x in notes) if notes else "")

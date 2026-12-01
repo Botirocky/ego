@@ -1089,3 +1089,28 @@ def transfer_time(size, speed):
     common = [("20 Mbit/s mobile", 2.5e6), ("100 Mbit/s", 12.5e6), ("1 Gbit/s", 125e6), ("Wi-Fi 5, real", 40e6),
               ("USB 2 drive", 35e6), ("hard disk", 150e6), ("SATA SSD", 500e6), ("NVMe SSD", 3e9)]
     return table(rows) + "\n\n" + table([(n, _clock(b / v)) for n, v in common], ("over", "takes"))
+
+
+def _pnum(v, what):
+    try:
+        return float(required(v, what).replace(",", ".").replace(" ", "").rstrip("%"))
+    except ValueError:
+        raise ToolError(f"{what}: expected a number") from None
+
+
+def _g(x):
+    return f"{x:,.6g}" if abs(x) < 1e15 else f"{x:.6e}"
+
+
+@tool("percent", "tithe", "Percent calculator", "data", "X% of Y, what percent X is of Y, the change from X to Y, and Y raised or cut by X%",
+      line("x", "X", "15"), line("y", "Y", "80"))
+def percent(x, y):
+    a, b = _pnum(x, "X"), _pnum(y, "Y")
+    rows = [(f"{_g(a)}% of {_g(b)}", _g(a * b / 100)), (f"{_g(b)} + {_g(a)}%", _g(b * (1 + a / 100))), (f"{_g(b)} - {_g(a)}%", _g(b * (1 - a / 100)))]
+    if b:
+        rows.insert(1, (f"{_g(a)} is what % of {_g(b)}", f"{_g(a / b * 100)}%"))
+    if a:
+        rows.append((f"change from {_g(a)} to {_g(b)}", f"{'+' if b >= a else ''}{_g((b - a) / abs(a) * 100)}%"))
+    if b * (1 + a / 100):
+        rows.append((f"before a {_g(a)}% rise to {_g(b)}", _g(b / (1 + a / 100))))
+    return table(rows)
