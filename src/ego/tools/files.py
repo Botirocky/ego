@@ -11,7 +11,7 @@ import time
 import zipfile
 from collections import Counter, defaultdict
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import quote_plus, unquote
 
 from ..tool import (
     ToolError,
@@ -1314,3 +1314,77 @@ def markdown_links(target):
                     rows.append((where, link, "no such heading"))
     head = f"{len(files)} Markdown files, {total} links checked, web links skipped\n\n"
     return head + (table(rows, ("where", "link", "problem")) if rows else "No broken links")
+
+
+def _bdecode(b: bytes, i: int = 0, spans: dict | None = None, depth: int = 0):
+    if depth > 50 or i >= len(b):
+        raise ToolError("Not a valid torrent file")
+    c = b[i:i + 1]
+    if c == b"i":
+        e = b.index(b"e", i)
+        return int(b[i + 1:e]), e + 1
+    if c in (b"l", b"d"):
+        i += 1
+        out = [] if c == b"l" else {}
+        while b[i:i + 1] != b"e":
+            if i >= len(b):
+                raise ToolError("Not a valid torrent file")
+            if c == b"l":
+                v, i = _bdecode(b, i, spans, depth + 1)
+                out.append(v)
+            else:
+                k, i = _bdecode(b, i, spans, depth + 1)
+                start = i
+                v, i = _bdecode(b, i, spans, depth + 1)
+                out[k] = v
+                if spans is not None and k == b"info" and depth == 0:
+                    spans["info"] = (start, i)
+        return out, i + 1
+    if c.isdigit():
+        colon = b.index(b":", i)
+        n = int(b[i:colon])
+        return b[colon + 1:colon + 1 + n], colon + 1 + n
+    raise ToolError("Not a valid torrent file")
+
+
+@tool("torrent", "cargo", "Torrent file", "file", "Name, files, total size, trackers, piece size and info hash (magnet link) of a .torrent, without downloading anything",
+      path("path", ".torrent file"))
+def torrent(path):
+    raw = file(path, 50_000_000).read_bytes()
+    spans: dict = {}
+    try:
+        meta, _ = _bdecode(raw, 0, spans)
+    except (ValueError, IndexError):
+        raise ToolError("Not a valid torrent file") from None
+    if not isinstance(meta, dict) or not isinstance(meta.get(b"info"), dict):
+        raise ToolError("No info section: not a torrent file")
+    info = meta[b"info"]
+
+    def s(v):
+        return v.decode("utf-8", errors="replace") if isinstance(v, bytes) else str(v)
+
+    name = s(info.get(b"name", b"?"))
+    if b"files" in info:
+        files_ = [("/".join(s(x) for x in f.get(b"path", [])), f.get(b"length", 0)) for f in info[b"files"]]
+    else:
+        files_ = [(name, info.get(b"length", 0))]
+    total = sum(n for _, n in files_)
+    a, z = spans["info"]
+    v1 = hashlib.sha1(raw[a:z]).hexdigest()
+    trackers = [s(meta[b"announce"])] if b"announce" in meta else []
+    for tier in meta.get(b"announce-list", []):
+        trackers += [s(t) for t in tier if s(t) not in trackers]
+    plen = info.get(b"piece length", 0)
+    rows = [("name", name), ("files", len(files_)), ("total size", size(total)), ("piece size", f"{size(plen)}, {len(info.get(b'pieces', b'')) // 20} pieces"),
+            ("info hash", v1), ("private", "yes (no DHT, tracker only)" if info.get(b"private") == 1 else "no"),
+            ("created", time.strftime("%Y-%m-%d %H:%M", time.gmtime(meta[b"creation date"])) if isinstance(meta.get(b"creation date"), int) else "unknown"),
+            ("created by", s(meta.get(b"created by", b"unknown"))), ("comment", s(meta.get(b"comment", b""))[:80] or "none"),
+            ("v2 (BitTorrent 2)", "yes" if b"file tree" in info else "no")]
+    risky = [f for f, _ in files_ if re.search(r"\.(exe|scr|bat|cmd|msi|vbs|js|lnk|ps1|com)$", f, re.I)]
+    magnet = f"magnet:?xt=urn:btih:{v1}&dn={quote_plus(name)}" + "".join(f"&tr={quote_plus(t)}" for t in trackers[:3])
+    out = table(rows) + f"\n\nmagnet: {magnet}\n\n" + table([(f[:70], size(n)) for f, n in sorted(files_, key=lambda x: -x[1])[:25]], ("file", "size"))
+    if trackers:
+        out += "\n\nTrackers:\n" + "\n".join(trackers[:15])
+    if risky:
+        out += f"\n\n! {len(risky)} runnable files inside (e.g. {risky[0]}): a video or music torrent should not need these"
+    return out

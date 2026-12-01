@@ -619,3 +619,56 @@ def scheduled_jobs():
     if timers:
         out.append("systemd timers\n" + table(timers, ("scope", "timer", "runs", "next")))
     return "\n\n".join(out)
+
+
+VIRTUAL_FS = {"proc", "sysfs", "devtmpfs", "devpts", "securityfs", "cgroup", "cgroup2", "pstore", "bpf", "debugfs", "tracefs", "configfs", "fusectl",
+              "mqueue", "hugetlbfs", "autofs", "efivarfs", "binfmt_misc", "nsfs", "ramfs", "rpc_pipefs", "selinuxfs", "fuse.portal", "fuse.gvfsd-fuse", "squashfs", "overlay", "nsfs", "fuse.snapfuse"}
+
+NETWORK_FS = {"cifs", "smb3", "nfs", "nfs4", "sshfs", "fuse.sshfs", "fuse.rclone", "davfs"}
+
+
+@tool("mounts", "anchor", "Mounted file systems", "machine", "Every mounted disk, network share and tmpfs with read-only, noexec and nosuid flags, how full it is, and failed mounts")
+def mounts(root="/"):
+    if os.name == "nt":
+        raise ToolError("This reads Linux /proc/mounts: on Windows use the terrain tool or Get-Volume")
+    src = Path(root) / "proc/mounts"
+    if not src.is_file():
+        raise ToolError("No /proc/mounts here")
+    rows, notes = [], []
+    for ln in src.read_text(errors="replace").splitlines():
+        parts = ln.split()
+        if len(parts) < 4 or parts[2] in VIRTUAL_FS:
+            continue
+        dev, mnt, fs, opts = parts[0], parts[1].replace("\\040", " "), parts[2], set(parts[3].split(","))
+        if fs == "tmpfs" and not mnt.startswith(("/tmp", "/dev/shm")):
+            continue
+        flags = [f for f in ("ro", "noexec", "nosuid", "nodev") if f in opts]
+        full = ""
+        if root == "/":
+            try:
+                st = os.statvfs(mnt)
+                if st.f_blocks:
+                    used = 1 - st.f_bavail / st.f_blocks
+                    full = f"{used:.0%} of {size(st.f_blocks * st.f_frsize)}"
+                    if used > 0.9 and "ro" not in opts:
+                        notes.append(f"{mnt} is {used:.0%} full")
+            except OSError:
+                full = "not reachable"
+                notes.append(f"{mnt} ({fs}) does not answer" + (": the share dropped?" if fs in NETWORK_FS else ""))
+        rows.append((mnt[:40], fs, dev[-30:], " ".join(flags) or "rw", full))
+        if "ro" in opts and fs in ("ext4", "btrfs", "xfs", "f2fs") and mnt in ("/", "/home", "/var"):
+            notes.append(f"{mnt} is read-only: the kernel may have remounted it after disk errors (check dmesg)")
+        if mnt in ("/tmp", "/dev/shm") and "noexec" not in opts:
+            notes.append(f"{mnt} allows running programs (no noexec)")
+        if fs in NETWORK_FS and "nosuid" not in opts:
+            notes.append(f"{mnt} is a network share without nosuid")
+    if root == "/":
+        import shutil
+        import subprocess
+
+        if shutil.which("systemctl"):
+            r = subprocess.run(["systemctl", "--failed", "--type=mount,automount", "--no-legend", "--plain", "--no-pager"], capture_output=True,
+                               text=True, errors="replace", timeout=20, check=False)
+            notes += [f"failed mount unit: {ln.split()[0]}" for ln in r.stdout.splitlines() if ln.strip()]
+    out = f"{len(rows)} mounted file systems\n\n" + table(rows, ("mount point", "type", "device", "flags", "used"))
+    return out + ("\n\n" + "\n".join(f"! {n}" for n in notes) if notes else "\n\nNothing unusual")

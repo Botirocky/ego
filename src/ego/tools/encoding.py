@@ -610,3 +610,66 @@ def cbor(data):
     val, end = _cbor(buf, 0)
     out = json.dumps(_cbor_json(val), indent=2, ensure_ascii=False, default=str)
     return out + (f"\n\n! {len(buf) - end} extra bytes after the first item" if end < len(buf) else f"\n\n{len(buf)} bytes, one item")
+
+
+SGR = {0: "reset", 1: "bold", 2: "dim", 3: "italic", 4: "underline", 5: "blink", 7: "reverse", 8: "hidden", 9: "strike", 22: "normal weight",
+       23: "no italic", 24: "no underline", 27: "no reverse", 39: "default color", 49: "default background"}
+COLORS = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"]
+
+
+def _sgr(params: str) -> str:
+    p = [int(x) if x.isdigit() else 0 for x in (params or "0").split(";")]
+    out, i = [], 0
+    while i < len(p):
+        c = p[i]
+        if c in (38, 48) and i + 1 < len(p):
+            where = "color" if c == 38 else "background"
+            if p[i + 1] == 5 and i + 2 < len(p):
+                out.append(f"{where} {p[i + 2]} (256)")
+                i += 3
+                continue
+            if p[i + 1] == 2 and i + 4 < len(p):
+                out.append(f"{where} #{p[i + 2]:02x}{p[i + 3]:02x}{p[i + 4]:02x}")
+                i += 5
+                continue
+        if 30 <= c <= 37 or 90 <= c <= 97:
+            out.append(("bright " if c >= 90 else "") + COLORS[c % 10])
+        elif 40 <= c <= 47 or 100 <= c <= 107:
+            out.append(("bright " if c >= 100 else "") + COLORS[c % 10] + " background")
+        else:
+            out.append(SGR.get(c, f"code {c}"))
+        i += 1
+    return ", ".join(out)
+
+
+@tool("ansi", "prism", "ANSI escape codes", "encoding", "Explain or strip the color and cursor codes in terminal output, logs and prompts (\\x1b[31m, \\e[0m, ^[[1m)",
+      text("data", "Text with escape codes"), choice("mode", "Mode", "explain", "strip"))
+def ansi(data, mode):
+    s = required(data, "text")
+    s = re.sub(r"\\x1[bB]|\\e|\\033|\\u001[bB]|\^\[", "\x1b", s)
+    s = re.sub(r"\\x07|\\a|\^G", "\x07", s)
+    rx = re.compile(r"\x1b(?:\[([0-9;?]*)([A-Za-z])|\]([^\x07\x1b]*)(?:\x07|\x1b\\)|([()][A-Z0-9])|([=>78c]))")
+    if mode == "strip":
+        return rx.sub("", s).replace("\x1b", "")
+    rows = []
+    for m in rx.finditer(s):
+        params, final, osc, charset, single = m.groups()
+        if final == "m":
+            what = _sgr(params)
+        elif final:
+            what = {"A": "cursor up", "B": "cursor down", "C": "cursor right", "D": "cursor left", "H": "move cursor", "f": "move cursor",
+                    "J": "clear screen", "K": "clear line", "s": "save cursor", "u": "restore cursor", "h": "mode on", "l": "mode off",
+                    "G": "cursor to column"}.get(final, f"CSI {final}")
+            if params and final in "hl" and params.startswith("?"):
+                what += {"?25": " (cursor visible)", "?1049": " (alternate screen)", "?2004": " (bracketed paste)"}.get(params, "")
+        elif osc is not None:
+            k, _, v = osc.partition(";")
+            what = {"0": "window title", "2": "window title", "8": "hyperlink", "7": "working directory"}.get(k, f"OSC {k}") + (f": {v[:50]}" if v else "")
+        else:
+            what = "character set" if charset else "terminal control"
+        rows.append((m.start(), repr(m.group())[1:-1].replace("\\x1b", "ESC"), what))
+        if len(rows) >= 300:
+            break
+    if not rows:
+        return "No escape codes found"
+    return f"{len(rows)} escape codes\n\n" + table(rows, ("at", "code", "meaning")) + "\n\nPlain text:\n" + rx.sub("", s)
