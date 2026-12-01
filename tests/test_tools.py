@@ -1122,3 +1122,46 @@ def test_tools_0_28(tmp_path):
     assert "2 host entries" in out and "192.168.1.185" in out and "(all)" in out and "host key check off" in out and "thrown away" in out
     assert "cbc" in out and "trusted X11" in out and ("can be read by other users" in out or os.name == "nt")
     assert "Nothing risky" in go("ssh-client", data="Host x\n  HostName x.org\n  StrictHostKeyChecking accept-new\n")
+
+
+def test_tools_0_29(tmp_path):
+    out = go("ip-range", data="10.0.0.5-10.0.0.20\n192.168.1.0/25\n192.168.1.128/25\n::1-::3")
+    assert "10.0.0.8/29" in out and "192.168.1.0/24" in out and "IPv4: 6 blocks, 272 addresses" in out and "IPv6: 2 blocks" in out
+    for bad in ("10.0.0.1-::1", "nope"):
+        with pytest.raises(ToolError):
+            go("ip-range", data=bad)
+    conf = ("server {\n listen 443 ssl;\n ssl_certificate /c.pem;\n ssl_protocols TLSv1 TLSv1.2;\n ssl_ciphers HIGH:RC4;\n server_tokens on;\n"
+            " location /static {\n  alias /var/www/static/;\n  autoindex on;\n }\n location /p/ { proxy_pass http://$host; }\n}\n")
+    out = go("nginx-audit", data=conf)
+    assert re.search(r"pasted:4 +high", out) and "RC4" in out and "off-by-slash" not in out and "reads the parent folder" in out and "autoindex" in out
+    assert "Strict-Transport-Security" in out and "proxy_pass target" in out and "server_tokens on" in out and "dot files" in out
+    safe = ("server_tokens off;\nadd_header Strict-Transport-Security x;\nadd_header X-Content-Type-Options nosniff;\nadd_header Content-Security-Policy x;\n"
+            "add_header X-Frame-Options DENY;\nlocation ~ /\\. { deny all; }\nssl_protocols TLSv1.2 TLSv1.3;\nssl_ciphers HIGH:!RC4:!MD5;\n")
+    assert "level" in go("nginx-audit", data=safe) and "high" not in go("nginx-audit", data=safe).split("\n", 2)[2]
+    assert "one thousand two hundred thirty-fourth" in go("number-words", number="1234")
+    assert "minus seven" in go("number-words", number="-7") and "three point two five" in go("number-words", number="3.25")
+    assert "Twelve and 50/100" in go("number-words", number="12.5") and "twentieth" in go("number-words", number="20")
+    assert "one million" in go("number-words", number="1,000,000")
+    with pytest.raises(ToolError):
+        go("number-words", number="12a")
+    f = tmp_path / "a.svg"
+    f.write_text("<svg onload=alert(1)></svg>")
+    uri = go("data-uri", data=str(f)).split("\n\n")[1]
+    assert uri.startswith("data:image/svg+xml;base64,")
+    out = go("data-uri", data=uri)
+    assert "image/svg+xml" in out and "27 bytes" in out and "carries scripts" in out
+    assert "percent-encoded" in go("data-uri", data="data:,Hello%20World") and "Hello World" in go("data-uri", data="data:,Hello%20World")
+    for bad in ("data:text/plain;base64,@@@", "data:nocomma", str(tmp_path / "none")):
+        with pytest.raises(ToolError):
+            go("data-uri", data=bad)
+    (tmp_path / "Makefile").write_text(".PHONY: all\nall: build\nbuild:\n\tcc x.c\nX := 1\n")
+    (tmp_path / "package.json").write_text('{"scripts": {"dev": "vite"}}')
+    (tmp_path / "justfile").write_text("test:\n  pytest\nset shell := [\"bash\"]\n")
+    (tmp_path / "Taskfile.yml").write_text("version: '3'\ntasks:\n  lint:\n    cmds: [x]\n  fmt:\n    cmds: [y]\n")
+    (tmp_path / "pyproject.toml").write_text('[project.scripts]\ntool = "a:b"\n')
+    (tmp_path / "run.sh").write_text("#!/bin/sh\n")
+    out = go("project-tasks", folder=str(tmp_path))
+    assert "make all" in out and "needs build" in out and "npm run dev" in out and "just test" in out and "task lint" in out and "task fmt" in out
+    assert "tool  → a:b" in out and "./run.sh" in out and "X" not in out.split("\n")[0] and ".PHONY" not in out and "just set" not in out
+    (tmp_path / "empty").mkdir()
+    assert "No task files" in go("project-tasks", folder=str(tmp_path / "empty"))

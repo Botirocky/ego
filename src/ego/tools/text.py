@@ -406,3 +406,50 @@ def commit_message(data):
         rows.append((i, subj[:50], "ok" if not issues else "; ".join(issues)))
     good = sum(1 for r in rows if r[2] == "ok")
     return f"{good} of {len(rows)} messages fine\n\n" + table(rows, ("#", "subject", "verdict"))
+
+
+ONES = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
+TENS = "_ _ twenty thirty forty fifty sixty seventy eighty ninety".split()
+SCALES = ["", "thousand", "million", "billion", "trillion", "quadrillion", "quintillion"]
+
+
+def _spell(n: int) -> str:
+    if n < 20:
+        return ONES[n]
+    if n < 100:
+        return TENS[n // 10] + ("-" + ONES[n % 10] if n % 10 else "")
+    if n < 1000:
+        return ONES[n // 100] + " hundred" + (" " + _spell(n % 100) if n % 100 else "")
+    parts, i = [], 0
+    while n:
+        n, r = divmod(n, 1000)
+        if r:
+            parts.insert(0, _spell(r) + (" " + SCALES[i] if i else ""))
+        i += 1
+    return " ".join(parts)
+
+
+def _ordinal(w: str) -> str:
+    last = re.split(r"[ -]", w)[-1]
+    irregular = {"one": "first", "two": "second", "three": "third", "five": "fifth", "eight": "eighth", "nine": "ninth", "twelve": "twelfth"}
+    new = irregular.get(last) or (last[:-1] + "ieth" if last.endswith("y") else last + "th")
+    return w[: len(w) - len(last)] + new
+
+
+@tool("number-words", "recital", "Number in words", "text", "Write a number out in English words, as an ordinal, and in cheque style",
+      line("number", "Number (1234, -7, 3.25)", "1234"))
+def number_spell(number):
+    m = re.fullmatch(r"(-?)(\d{1,21})(?:\.(\d+))?", required(number, "number").replace(",", "").replace("_", "").replace(" ", ""))
+    if not m:
+        raise ToolError("Write a whole or decimal number like 1234 or 3.25")
+    n = int(m.group(2))
+    if n >= 10 ** 21:
+        raise ToolError("Too large (up to 999 quintillion)")
+    w = ("minus " if m.group(1) and (n or m.group(3)) else "") + _spell(n)
+    rows = [("words", w + (" point " + " ".join(ONES[int(d)] for d in m.group(3)) if m.group(3) else ""))]
+    if not m.group(3) and not m.group(1):
+        rows.append(("ordinal", _ordinal(_spell(n))))
+    if not m.group(1):
+        cents = (m.group(3) or "0")[:2].ljust(2, "0")
+        rows.append(("cheque", f"{_spell(n)} and {cents}/100".capitalize()))
+    return table(rows)
