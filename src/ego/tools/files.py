@@ -1,4 +1,6 @@
+import base64
 import hashlib
+import json
 import math
 import mimetypes
 import os
@@ -11,7 +13,7 @@ import time
 import zipfile
 from collections import Counter, defaultdict
 from pathlib import Path
-from urllib.parse import quote_plus, unquote
+from urllib.parse import quote_plus, unquote, urlsplit
 
 from ..tool import (
     ToolError,
@@ -1423,3 +1425,57 @@ def env_compare(path, example):
     if os.name != "nt" and env.stat().st_mode & 0o004:
         out += f"\n\n! {env.name} is readable by every user on this machine (chmod 600)"
     return out
+
+
+SECRET_HEADERS = ("authorization", "cookie", "x-api-key", "proxy-authorization", "x-auth-token", "x-csrf-token")
+
+
+@tool("har", "spoor", "HAR file", "file", "A browser network log (.har): requests per site, slowest and largest, errors, and cookies or tokens it carries",
+      path("path", ".har file"))
+def har(path):
+    try:
+        entries = json.loads(file(path, 300_000_000).read_text(errors="replace"))["log"]["entries"]
+    except (ValueError, KeyError, TypeError):
+        raise ToolError("Not a HAR file (expected log.entries)") from None
+    if not isinstance(entries, list) or not entries:
+        raise ToolError("The HAR file has no requests")
+    hosts, reqs, errors, secrets, total = Counter(), [], [], set(), 0
+    for e in entries:
+        req, res = e.get("request") or {}, e.get("response") or {}
+        url = str(req.get("url", ""))
+        host = urlsplit(url).hostname or "?"
+        body = max(res.get("bodySize") or 0, (res.get("content") or {}).get("size") or 0, 0)
+        status = res.get("status") or 0
+        hosts[host] += 1
+        total += body
+        reqs.append((float(e.get("time") or 0), body, status, req.get("method", "?"), url[:90]))
+        if status >= 400 or status == 0:
+            errors.append((status or "failed", req.get("method", "?"), url[:90]))
+        for h in req.get("headers") or []:
+            if str(h.get("name", "")).lower() in SECRET_HEADERS:
+                secrets.add(f"{str(h['name']).lower()} header sent to {host}")
+        for h in res.get("headers") or []:
+            if str(h.get("name", "")).lower() == "set-cookie":
+                secrets.add(f"cookie set by {host}")
+        if re.search(r"[?&](access_token|id_token|token|api_?key|key|password|passwd|session|sid|code)=", url, re.I):
+            secrets.add(f"secret-looking URL parameter to {host}")
+    out = f"{len(entries)} requests to {len(hosts)} hosts, {size(total)} received\n\n"
+    out += table(hosts.most_common(10), ("host", "requests"))
+    out += "\n\nslowest\n" + table([(f"{t:.0f} ms", m, u) for t, _, _, m, u in sorted(reqs, reverse=True)[:5]])
+    out += "\n\nlargest\n" + table([(size(b), m, u) for _, b, _, m, u in sorted(reqs, key=lambda r: -r[1])[:5]])
+    if errors:
+        out += f"\n\n{len(errors)} failed or error responses\n" + table(errors[:10])
+    if secrets:
+        out += "\n\n! This file carries login data. Do not share it as is:\n" + "\n".join(f"  {s}" for s in sorted(secrets)[:15])
+    return out
+
+
+@tool("sri", "warrant", "Subresource Integrity", "file", "The integrity hash for a .js or .css file, ready to paste into a <script> or <link> tag",
+      path("path", "File"), choice("algorithm", "Hash", "sha384", "sha256", "sha512"))
+def sri(path, algorithm):
+    p = file(path, 100_000_000)
+    digest = f"{algorithm}-" + base64.b64encode(hashlib.new(algorithm, p.read_bytes()).digest()).decode()
+    name = p.name
+    tag = (f'<link rel="stylesheet" href="{name}" integrity="{digest}" crossorigin="anonymous">' if p.suffix.lower() == ".css"
+           else f'<script src="{name}" integrity="{digest}" crossorigin="anonymous"></script>')
+    return f"{digest}\n\n{tag}\n\nThe browser refuses the file if a single byte changes. Recompute after every update."

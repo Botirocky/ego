@@ -1,6 +1,6 @@
 # ego
 
-A terminal workshop for looking into your own files, data, domains, network and security. 235 tools in one searchable place, each with a codename, a form and a saved result.
+A terminal workshop for looking into your own files, data, domains, network and security. 240 tools in one searchable place, each with a codename, a form and a saved result.
 
 ![ego starting up: code rain, the eye, then a QR code made from the search](docs/ego.webp)
 
@@ -90,215 +90,219 @@ The `armory` tool does the same from inside ego (it asks for your password throu
 | 32 | `lens` | Aspect ratio | Simplify a size like 1920x1080 to its ratio and name, and get the other side for a new width or height |
 | 33 | `stripe` | Resistor color code | Color bands to ohms, or ohms to the bands to look for, with the nearest E12 and E24 values |
 | 34 | `volta` | Circuit helper | LED series resistor, voltage divider and Ohm's law, with the nearest real resistor and the power it burns |
+| 35 | `courier` | Transfer time | How long a download or copy takes at a given speed, and the same size on common links and drives |
 
 ### text
 
 | # | codename | tool | what it does |
 |---|---|---|---|
-| 35 | `sieve` | Regex tester | Every match with its groups and position |
-| 36 | `shape` | Case converter | camelCase, snake_case, kebab-case, Title Case and more at once |
-| 37 | `measure` | Text statistics | Characters, words, lines, reading time, most used words |
-| 38 | `shift` | Caesar and ROT13 | Shift letters, or show all 25 shifts to crack one |
-| 39 | `telegraph` | Morse code | Text to Morse and back |
-| 40 | `bits` | Text to binary | Text as bits and back |
-| 41 | `escape` | String escaping | As a JSON, Python, shell, regex and HTML string |
-| 42 | `filler` | Lorem ipsum | Placeholder text in paragraphs |
-| 43 | `order` | Sort lines | Alphabetical, natural, numeric, by length, reversed or shuffled |
-| 44 | `swap` | Find and replace | Plain or regex replace with a count of changes |
-| 45 | `fold` | Wrap text | Rewrap paragraphs to a width, optionally indented |
-| 46 | `banner` | Block letters | Big block text like the ego logo, mirrored if you like, and safe to paste where spaces get eaten |
-| 47 | `ghost` | Hidden characters | Zero-width, bidi, tag and look-alike characters hiding in text, with a cleaned copy (Trojan Source, ASCII smuggling, homoglyphs) |
-| 48 | `callsign` | Phonetic alphabet | Spell text the NATO way (Alfa, Bravo…) for phone calls and serial numbers, and back |
-| 49 | `nameplate` | Slug maker | Turn a title into a URL slug, file name, snake_case and kebab-case, accents removed |
-| 50 | `harvest` | Word frequency | The most used words in a text with counts and share, common filler words skipped if you like |
-| 51 | `lucid` | Readability | Flesch reading ease, school grade, sentence length and the longest sentences of an English text |
-| 52 | `herald` | Commit message check | Subject length, imperative mood, Conventional Commits type and scope, blank line and body width of commit messages |
+| 36 | `sieve` | Regex tester | Every match with its groups and position |
+| 37 | `shape` | Case converter | camelCase, snake_case, kebab-case, Title Case and more at once |
+| 38 | `measure` | Text statistics | Characters, words, lines, reading time, most used words |
+| 39 | `shift` | Caesar and ROT13 | Shift letters, or show all 25 shifts to crack one |
+| 40 | `telegraph` | Morse code | Text to Morse and back |
+| 41 | `bits` | Text to binary | Text as bits and back |
+| 42 | `escape` | String escaping | As a JSON, Python, shell, regex and HTML string |
+| 43 | `filler` | Lorem ipsum | Placeholder text in paragraphs |
+| 44 | `order` | Sort lines | Alphabetical, natural, numeric, by length, reversed or shuffled |
+| 45 | `swap` | Find and replace | Plain or regex replace with a count of changes |
+| 46 | `fold` | Wrap text | Rewrap paragraphs to a width, optionally indented |
+| 47 | `banner` | Block letters | Big block text like the ego logo, mirrored if you like, and safe to paste where spaces get eaten |
+| 48 | `ghost` | Hidden characters | Zero-width, bidi, tag and look-alike characters hiding in text, with a cleaned copy (Trojan Source, ASCII smuggling, homoglyphs) |
+| 49 | `callsign` | Phonetic alphabet | Spell text the NATO way (Alfa, Bravo…) for phone calls and serial numbers, and back |
+| 50 | `nameplate` | Slug maker | Turn a title into a URL slug, file name, snake_case and kebab-case, accents removed |
+| 51 | `harvest` | Word frequency | The most used words in a text with counts and share, common filler words skipped if you like |
+| 52 | `lucid` | Readability | Flesch reading ease, school grade, sentence length and the longest sentences of an English text |
+| 53 | `herald` | Commit message check | Subject length, imperative mood, Conventional Commits type and scope, blank line and body width of commit messages |
 
 ### file
 
 | # | codename | tool | what it does |
 |---|---|---|---|
-| 53 | `autopsy` | File details | Size, permissions, times, and the real type from its bytes |
-| 54 | `imprint` | File hash | MD5, SHA-1, SHA-256, SHA-512 and BLAKE2b at once |
-| 55 | `develop` | EXIF reader | Image metadata: camera, time, settings, GPS location |
-| 56 | `veil` | EXIF strip | A copy without metadata next to the image (-clean) |
-| 57 | `pages` | PDF inspector | Metadata, pages, encryption, active content (JavaScript, launch) |
-| 58 | `crate` | ZIP inspector | Contents without extracting: ratio, encryption, dangerous paths |
-| 59 | `noise` | Entropy | How random the content is: encryption, compression, hidden data |
-| 60 | `raw` | Hexdump | Bytes as hex and text |
-| 61 | `twins` | Duplicate files | Byte-identical files in a folder and its subfolders |
-| 62 | `threads` | Strings | Readable text, URLs, IPs and emails pulled out of a binary |
-| 63 | `skeleton` | Binary anatomy | ELF and PE headers: architecture, hardening (PIE, NX, ASLR), sections with entropy |
-| 64 | `match` | Compare two files | Are they identical, and if not, where they first differ |
-| 65 | `palette` | Image palette | Size, mode and the dominant colors of an image with their share |
-| 66 | `weight` | Folder size | The biggest files and subfolders, to see where the space goes |
-| 67 | `trail` | Recently changed files | What changed in a folder in the last hours |
-| 68 | `census` | File census | File types in a folder, and files whose extension lies about their content |
-| 69 | `verify` | Verify a download | Does the file match the checksum the publisher gave you |
-| 70 | `tongue` | Text file encoding | Encoding, BOM, line endings, tabs or spaces, trailing whitespace |
-| 71 | `chronicle` | Git repository summary | Branch, remotes, commit count, top authors, recent commits and uncommitted work |
-| 72 | `volume` | Lines of code | Files, lines, blank and comment lines per language in a folder |
-| 73 | `decipher` | QR and barcode reader | Reads every QR code and barcode in an image (EAN, Code 128, Data Matrix, PDF417…) |
-| 74 | `kin` | Similar images | Groups pictures that look alike even when resized, recompressed or slightly edited |
-| 75 | `folio` | PDF merge | Joins several PDFs into one, in the order given |
-| 76 | `sever` | PDF pages | Copies chosen pages (1-3,5,8-) into a new PDF; the original stays |
-| 77 | `recast` | Image convert | New format and size in a copy, metadata removed; the original stays |
-| 78 | `etch` | Image to ASCII art | A picture drawn with characters, for a README, a chat or a terminal banner |
-| 79 | `vault` | SQLite inspector | Tables, row counts, columns and settings of a SQLite database, opened read-only |
-| 80 | `parallax` | Compare two folders | Files only on one side and files that differ, e.g. a backup against the original |
-| 81 | `manifest` | Project dependencies | Every dependency a project declares: package.json, pyproject, requirements, Cargo, go.mod, composer, Gemfile |
-| 82 | `charter` | License detector | Which open source license a project uses, who holds the copyright, and what it asks of you |
-| 83 | `memo` | Office document inspector | Macros, remote templates, DDE fields, embedded objects, hidden sheets, tracked changes and author details of Word, Excel and PowerPoint files |
-| 84 | `blindfold` | gitignore check | Which rule ignores a path, files that are committed although ignored, and secret-looking files git would still pick up |
-| 85 | `agenda` | Calendar file | Events in an .ics calendar file: when, where, repeats and reminders, oldest to newest |
-| 86 | `tide` | Line endings and whitespace | CRLF, LF or mixed line endings, BOM, tabs against spaces, trailing spaces and the last newline of a text file |
-| 87 | `compass` | Markdown link check | Broken relative links, missing images and dead #anchors in a Markdown file or every .md file in a folder, offline |
-| 88 | `cargo` | Torrent file | Name, files, total size, trackers, piece size and info hash (magnet link) of a .torrent, without downloading anything |
-| 89 | `rivals` | Env file compare | Which keys a .env is missing or has extra compared to .env.example, empty and placeholder values, values never shown |
-| 90 | `testimony` | Full metadata | Every metadata field of almost any file (photos, PDF, Office, video, audio) with exiftool, or a copy with all of it removed |
-| 91 | `reel` | Media details | Duration, codecs, resolution, frame rate, audio channels, languages and chapters of a video or audio file |
-| 92 | `scribe` | Text from an image | Reads the text in a screenshot, photo or scan with tesseract OCR |
-| 93 | `strata` | Embedded files | Files and signatures hidden inside firmware, images or blobs, by offset, with binwalk |
-| 94 | `sentinel` | Certificate file | Subject, issuer, names, expiry and fingerprint of a PEM or DER certificate or a whole chain, with openssl |
-| 95 | `oath` | Signature check | Whether a download matches its .sig or .asc signature, and who signed it, with gpg |
-| 96 | `hoard` | Archive inspector | Contents of 7z, RAR, TAR, ISO, CAB and other archives without unpacking, with 7-Zip, path tricks flagged |
-| 97 | `decibel` | Audio loudness | Integrated loudness (LUFS), range and true peak by EBU R128, how far from streaming targets, and the silent parts, with ffmpeg |
-| 98 | `emblem` | PGP key inspector | Who a PGP public key belongs to, its algorithm, size, expiry and fingerprint, without importing it |
+| 54 | `autopsy` | File details | Size, permissions, times, and the real type from its bytes |
+| 55 | `imprint` | File hash | MD5, SHA-1, SHA-256, SHA-512 and BLAKE2b at once |
+| 56 | `develop` | EXIF reader | Image metadata: camera, time, settings, GPS location |
+| 57 | `veil` | EXIF strip | A copy without metadata next to the image (-clean) |
+| 58 | `pages` | PDF inspector | Metadata, pages, encryption, active content (JavaScript, launch) |
+| 59 | `crate` | ZIP inspector | Contents without extracting: ratio, encryption, dangerous paths |
+| 60 | `noise` | Entropy | How random the content is: encryption, compression, hidden data |
+| 61 | `raw` | Hexdump | Bytes as hex and text |
+| 62 | `twins` | Duplicate files | Byte-identical files in a folder and its subfolders |
+| 63 | `threads` | Strings | Readable text, URLs, IPs and emails pulled out of a binary |
+| 64 | `skeleton` | Binary anatomy | ELF and PE headers: architecture, hardening (PIE, NX, ASLR), sections with entropy |
+| 65 | `match` | Compare two files | Are they identical, and if not, where they first differ |
+| 66 | `palette` | Image palette | Size, mode and the dominant colors of an image with their share |
+| 67 | `weight` | Folder size | The biggest files and subfolders, to see where the space goes |
+| 68 | `trail` | Recently changed files | What changed in a folder in the last hours |
+| 69 | `census` | File census | File types in a folder, and files whose extension lies about their content |
+| 70 | `verify` | Verify a download | Does the file match the checksum the publisher gave you |
+| 71 | `tongue` | Text file encoding | Encoding, BOM, line endings, tabs or spaces, trailing whitespace |
+| 72 | `chronicle` | Git repository summary | Branch, remotes, commit count, top authors, recent commits and uncommitted work |
+| 73 | `volume` | Lines of code | Files, lines, blank and comment lines per language in a folder |
+| 74 | `decipher` | QR and barcode reader | Reads every QR code and barcode in an image (EAN, Code 128, Data Matrix, PDF417…) |
+| 75 | `kin` | Similar images | Groups pictures that look alike even when resized, recompressed or slightly edited |
+| 76 | `folio` | PDF merge | Joins several PDFs into one, in the order given |
+| 77 | `sever` | PDF pages | Copies chosen pages (1-3,5,8-) into a new PDF; the original stays |
+| 78 | `recast` | Image convert | New format and size in a copy, metadata removed; the original stays |
+| 79 | `etch` | Image to ASCII art | A picture drawn with characters, for a README, a chat or a terminal banner |
+| 80 | `vault` | SQLite inspector | Tables, row counts, columns and settings of a SQLite database, opened read-only |
+| 81 | `parallax` | Compare two folders | Files only on one side and files that differ, e.g. a backup against the original |
+| 82 | `manifest` | Project dependencies | Every dependency a project declares: package.json, pyproject, requirements, Cargo, go.mod, composer, Gemfile |
+| 83 | `charter` | License detector | Which open source license a project uses, who holds the copyright, and what it asks of you |
+| 84 | `memo` | Office document inspector | Macros, remote templates, DDE fields, embedded objects, hidden sheets, tracked changes and author details of Word, Excel and PowerPoint files |
+| 85 | `blindfold` | gitignore check | Which rule ignores a path, files that are committed although ignored, and secret-looking files git would still pick up |
+| 86 | `agenda` | Calendar file | Events in an .ics calendar file: when, where, repeats and reminders, oldest to newest |
+| 87 | `tide` | Line endings and whitespace | CRLF, LF or mixed line endings, BOM, tabs against spaces, trailing spaces and the last newline of a text file |
+| 88 | `compass` | Markdown link check | Broken relative links, missing images and dead #anchors in a Markdown file or every .md file in a folder, offline |
+| 89 | `cargo` | Torrent file | Name, files, total size, trackers, piece size and info hash (magnet link) of a .torrent, without downloading anything |
+| 90 | `rivals` | Env file compare | Which keys a .env is missing or has extra compared to .env.example, empty and placeholder values, values never shown |
+| 91 | `spoor` | HAR file | A browser network log (.har): requests per site, slowest and largest, errors, and cookies or tokens it carries |
+| 92 | `warrant` | Subresource Integrity | The integrity hash for a .js or .css file, ready to paste into a <script> or <link> tag |
+| 93 | `testimony` | Full metadata | Every metadata field of almost any file (photos, PDF, Office, video, audio) with exiftool, or a copy with all of it removed |
+| 94 | `reel` | Media details | Duration, codecs, resolution, frame rate, audio channels, languages and chapters of a video or audio file |
+| 95 | `scribe` | Text from an image | Reads the text in a screenshot, photo or scan with tesseract OCR |
+| 96 | `strata` | Embedded files | Files and signatures hidden inside firmware, images or blobs, by offset, with binwalk |
+| 97 | `sentinel` | Certificate file | Subject, issuer, names, expiry and fingerprint of a PEM or DER certificate or a whole chain, with openssl |
+| 98 | `oath` | Signature check | Whether a download matches its .sig or .asc signature, and who signed it, with gpg |
+| 99 | `hoard` | Archive inspector | Contents of 7z, RAR, TAR, ISO, CAB and other archives without unpacking, with 7-Zip, path tricks flagged |
+| 100 | `decibel` | Audio loudness | Integrated loudness (LUFS), range and true peak by EBU R128, how far from streaming targets, and the silent parts, with ffmpeg |
+| 101 | `emblem` | PGP key inspector | Who a PGP public key belongs to, its algorithm, size, expiry and fingerprint, without importing it |
 
 ### domain
 
 | # | codename | tool | what it does |
 |---|---|---|---|
-| 99 | `roots` | DNS records | A, AAAA, CNAME, MX, NS, TXT, SOA and CAA at once |
-| 100 | `seal` | TLS certificate | Issuer, validity, alternative names, TLS version |
-| 101 | `facade` | HTTP headers | Response headers and a security score |
-| 102 | `envelope` | Email domain audit | MX, SPF, DMARC and DKIM: can mail be forged in this domain's name |
-| 103 | `registry` | Domain registration | Registrar, dates, status, name servers (RDAP) |
-| 104 | `rules` | robots.txt and sitemap | What it tells crawlers, and how many pages the sitemap lists |
-| 105 | `route` | URL inspector | Parts, tracking parameters removed, defanged copy |
-| 106 | `reflection` | Website overview | Title, description, redirects, response time, technology hints |
-| 107 | `lineage` | Subdomains from certificates | Every name ever issued a public TLS certificate (Certificate Transparency) |
-| 108 | `detour` | Redirect chain | Every hop a link takes before it lands, with status codes |
-| 109 | `contact` | security.txt | Whether the site says how to report a vulnerability (RFC 9116) |
-| 110 | `chorus` | DNS propagation | The same record asked from five public resolvers, to see if a change has spread |
-| 111 | `idn` | International domains | Unicode domain to punycode and back, with a look-alike warning |
-| 112 | `muzzle` | Defang and refang | Make URLs, IPs and emails unclickable for reports, or restore them |
-| 113 | `rinse` | Tracking URL cleaner | Strips tracking parameters and unwraps Google, Facebook and Outlook redirects in a whole text |
-| 114 | `postmark` | Email header analyzer | Route, delays, SPF/DKIM/DMARC results and spoofing signs from raw headers |
-| 115 | `summons` | Discord invite | Public server info behind an invite: name, members online, channel, expiry |
-| 116 | `arcade` | Roblox game | A game's visits, players online, favorites and dates, from a place link or ID |
-| 117 | `guild` | Roblox group | A community's members, owner, entry rules and shout |
-| 118 | `forge` | GitHub repository | Stars, forks, language, license, last push and latest release |
-| 119 | `mailbox` | Email address check | Syntax, whether the domain takes mail, disposable or free provider, role address |
-| 120 | `keystone` | DNSSEC check | Whether a domain's DNS answers are signed and validate, with keys, algorithms and the parent's DS record |
-| 121 | `doppelganger` | Look-alike domains | Registered domains that differ from yours by a typo, a swapped letter, a look-alike character or another ending, with mail servers flagged |
-| 122 | `squatter` | Subdomain takeover | Subdomains whose CNAME points to a deleted cloud service (GitHub Pages, Heroku, S3, Azure...) that someone else could claim |
-| 123 | `palisade` | CSP and cookie check | A site's Content-Security-Policy and cookie flags: what would let injected scripts run or cookies leak |
+| 102 | `roots` | DNS records | A, AAAA, CNAME, MX, NS, TXT, SOA and CAA at once |
+| 103 | `seal` | TLS certificate | Issuer, validity, alternative names, TLS version |
+| 104 | `facade` | HTTP headers | Response headers and a security score |
+| 105 | `envelope` | Email domain audit | MX, SPF, DMARC and DKIM: can mail be forged in this domain's name |
+| 106 | `registry` | Domain registration | Registrar, dates, status, name servers (RDAP) |
+| 107 | `rules` | robots.txt and sitemap | What it tells crawlers, and how many pages the sitemap lists |
+| 108 | `route` | URL inspector | Parts, tracking parameters removed, defanged copy |
+| 109 | `reflection` | Website overview | Title, description, redirects, response time, technology hints |
+| 110 | `lineage` | Subdomains from certificates | Every name ever issued a public TLS certificate (Certificate Transparency) |
+| 111 | `detour` | Redirect chain | Every hop a link takes before it lands, with status codes |
+| 112 | `contact` | security.txt | Whether the site says how to report a vulnerability (RFC 9116) |
+| 113 | `chorus` | DNS propagation | The same record asked from five public resolvers, to see if a change has spread |
+| 114 | `idn` | International domains | Unicode domain to punycode and back, with a look-alike warning |
+| 115 | `muzzle` | Defang and refang | Make URLs, IPs and emails unclickable for reports, or restore them |
+| 116 | `rinse` | Tracking URL cleaner | Strips tracking parameters and unwraps Google, Facebook and Outlook redirects in a whole text |
+| 117 | `postmark` | Email header analyzer | Route, delays, SPF/DKIM/DMARC results and spoofing signs from raw headers |
+| 118 | `summons` | Discord invite | Public server info behind an invite: name, members online, channel, expiry |
+| 119 | `arcade` | Roblox game | A game's visits, players online, favorites and dates, from a place link or ID |
+| 120 | `guild` | Roblox group | A community's members, owner, entry rules and shout |
+| 121 | `forge` | GitHub repository | Stars, forks, language, license, last push and latest release |
+| 122 | `mailbox` | Email address check | Syntax, whether the domain takes mail, disposable or free provider, role address |
+| 123 | `keystone` | DNSSEC check | Whether a domain's DNS answers are signed and validate, with keys, algorithms and the parent's DS record |
+| 124 | `doppelganger` | Look-alike domains | Registered domains that differ from yours by a typo, a swapped letter, a look-alike character or another ending, with mail servers flagged |
+| 125 | `squatter` | Subdomain takeover | Subdomains whose CNAME points to a deleted cloud service (GitHub Pages, Heroku, S3, Azure...) that someone else could claim |
+| 126 | `palisade` | CSP and cookie check | A site's Content-Security-Policy and cookie flags: what would let injected scripts run or cookies leak |
 
 ### network
 
 | # | codename | tool | what it does |
 |---|---|---|---|
-| 124 | `district` | Subnet calculator | Network, broadcast, mask, address range, host count |
-| 125 | `overlap` | CIDR overlap | Which networks overlap (one per line) |
-| 126 | `echo` | Reverse DNS | Host name from an IP address (PTR) |
-| 127 | `pulse` | TCP ping | Latency over a TCP connection, no root needed |
-| 128 | `gates` | Port check | Open TCP ports on your own devices (use only on devices you own) |
-| 129 | `face` | My addresses | Local addresses and the IP the internet sees, with a VPN check |
-| 130 | `neighbors` | Local devices | Devices your machine sees on the LAN: IP, MAC, name, state |
-| 131 | `wake` | Wake-on-LAN | Wake a sleeping machine on your network with a magic packet |
-| 132 | `path` | Traceroute | The routers between you and a host, hop by hop |
-| 133 | `current` | Download speed | How fast your connection downloads, measured against Cloudflare |
-| 134 | `origin` | IP address owner | Which network, organisation and country an IP address is registered to (RDAP) |
-| 135 | `maker` | MAC vendor | Which company made a network card, from its MAC address |
-| 136 | `atlas` | IP location | Approximate country, city, time zone and network of an IP address (empty: your own) |
-| 137 | `stopwatch` | HTTP timing | Where the time goes: DNS, connect, TLS, first byte and download |
-| 138 | `sediment` | Packet capture summary | Protocols, top conversations, DNS lookups, web hosts and TLS names in a .pcap file, with tshark |
-| 139 | `pillory` | IP blocklists | Whether an IP (your mail server, your home IP) is on spam blocklists (DNSBL), is a Tor exit or in Spamhaus DROP |
-| 140 | `hexad` | IPv6 inspector | Full and short form, type and scope, reverse DNS name, and the MAC or IPv4 address hidden inside |
-| 141 | `doublet` | ARP conflict check | One hardware address answering for several IPs, above all the router's: the sign of ARP spoofing (a man in the middle) or an IP conflict |
-| 142 | `switchboard` | DNS setup | Which DNS servers this machine really asks, who runs them, and whether the lookups are encrypted |
-| 143 | `berth` | Port lookup | What runs on a port number, or which port a service uses, and whether it is risky to expose, offline |
-| 144 | `conduit` | WireGuard config check | Peers, allowed IPs, full or split tunnel, overlapping routes, keepalive and DNS of a wg0.conf, keys never shown |
-| 145 | `quarry` | Docker Compose audit | Risky settings in a docker-compose.yml: privileged, docker.sock, ports open on every interface, host network, :latest, passwords in plain text |
+| 127 | `district` | Subnet calculator | Network, broadcast, mask, address range, host count |
+| 128 | `overlap` | CIDR overlap | Which networks overlap (one per line) |
+| 129 | `echo` | Reverse DNS | Host name from an IP address (PTR) |
+| 130 | `pulse` | TCP ping | Latency over a TCP connection, no root needed |
+| 131 | `gates` | Port check | Open TCP ports on your own devices (use only on devices you own) |
+| 132 | `face` | My addresses | Local addresses and the IP the internet sees, with a VPN check |
+| 133 | `neighbors` | Local devices | Devices your machine sees on the LAN: IP, MAC, name, state |
+| 134 | `wake` | Wake-on-LAN | Wake a sleeping machine on your network with a magic packet |
+| 135 | `path` | Traceroute | The routers between you and a host, hop by hop |
+| 136 | `current` | Download speed | How fast your connection downloads, measured against Cloudflare |
+| 137 | `origin` | IP address owner | Which network, organisation and country an IP address is registered to (RDAP) |
+| 138 | `maker` | MAC vendor | Which company made a network card, from its MAC address |
+| 139 | `atlas` | IP location | Approximate country, city, time zone and network of an IP address (empty: your own) |
+| 140 | `stopwatch` | HTTP timing | Where the time goes: DNS, connect, TLS, first byte and download |
+| 141 | `sediment` | Packet capture summary | Protocols, top conversations, DNS lookups, web hosts and TLS names in a .pcap file, with tshark |
+| 142 | `pillory` | IP blocklists | Whether an IP (your mail server, your home IP) is on spam blocklists (DNSBL), is a Tor exit or in Spamhaus DROP |
+| 143 | `hexad` | IPv6 inspector | Full and short form, type and scope, reverse DNS name, and the MAC or IPv4 address hidden inside |
+| 144 | `doublet` | ARP conflict check | One hardware address answering for several IPs, above all the router's: the sign of ARP spoofing (a man in the middle) or an IP conflict |
+| 145 | `switchboard` | DNS setup | Which DNS servers this machine really asks, who runs them, and whether the lookups are encrypted |
+| 146 | `berth` | Port lookup | What runs on a port number, or which port a service uses, and whether it is risky to expose, offline |
+| 147 | `conduit` | WireGuard config check | Peers, allowed IPs, full or split tunnel, overlapping routes, keepalive and DNS of a wg0.conf, keys never shown |
+| 148 | `quarry` | Docker Compose audit | Risky settings in a docker-compose.yml: privileged, docker.sock, ports open on every interface, host network, :latest, passwords in plain text |
+| 149 | `hull` | Dockerfile audit | Risky lines in a Dockerfile: root user, unpinned base images, curl | sh, secrets in ENV/ARG, ADD from a URL, COPY . without .dockerignore |
 
 ### encoding
 
 | # | codename | tool | what it does |
 |---|---|---|---|
-| 146 | `mask` | Base64 | Encode and decode, URL-safe variant too |
-| 147 | `percent` | URL encoding | Percent-encode and decode |
-| 148 | `hex` | Hex | Text to hex and back |
-| 149 | `fingerprint` | Text hash | MD5, SHA-1, SHA-2, SHA-3 and BLAKE2 at once |
-| 150 | `stamp` | JWT decoder | Header and claims without verifying the signature, with expiry |
-| 151 | `glyphs` | Unicode inspector | Hidden and deceptive characters: invisible, direction overrides, look-alikes |
-| 152 | `entities` | HTML entities | < > & " and back |
-| 153 | `lineup` | Hash identifier | Guess which algorithm made a hash from its length and format |
-| 154 | `signet` | HMAC | Sign a message with a secret key, as webhooks and APIs do |
-| 155 | `spectrum` | Base32, Base85, Ascii85 | Encode or decode the other base encodings |
-| 156 | `quoted` | Quoted-printable | Quoted-printable and MIME encoded words (=?UTF-8?B?…?=) from e-mails, both ways |
-| 157 | `codex` | Classic ciphers | Atbash, ROT47, Vigenère and XOR both ways, plus single-byte XOR solving for puzzles and CTFs |
-| 158 | `unravel` | Script unraveller | Peels Base64, gzip, hex, char codes and PowerShell -EncodedCommand off a suspicious script, layer by layer, and lists the URLs and IPs inside |
-| 159 | `cairn` | Base58 | Base58 and Base58Check as used by Bitcoin addresses, IPFS hashes and Solana keys, with the checksum verified |
-| 160 | `loom` | Protobuf decoder | Read a Protocol Buffers message without its .proto schema: field numbers, numbers, text and nested messages |
-| 161 | `ripple` | Checksums | CRC-8, CRC-16 (Modbus, XMODEM, CCITT), CRC-32, CRC-32C, Adler-32, Fletcher and XOR of text or hex bytes, for firmware and serial protocols |
-| 162 | `rune` | CBOR decoder | Read a CBOR item (IoT, WebAuthn, COSE) from hex or Base64 as JSON, with tags and byte strings shown |
-| 163 | `prism` | ANSI escape codes | Explain or strip the color and cursor codes in terminal output, logs and prompts (\x1b[31m, \e[0m, ^[[1m) |
+| 150 | `mask` | Base64 | Encode and decode, URL-safe variant too |
+| 151 | `percent` | URL encoding | Percent-encode and decode |
+| 152 | `hex` | Hex | Text to hex and back |
+| 153 | `fingerprint` | Text hash | MD5, SHA-1, SHA-2, SHA-3 and BLAKE2 at once |
+| 154 | `stamp` | JWT decoder | Header and claims without verifying the signature, with expiry |
+| 155 | `glyphs` | Unicode inspector | Hidden and deceptive characters: invisible, direction overrides, look-alikes |
+| 156 | `entities` | HTML entities | < > & " and back |
+| 157 | `lineup` | Hash identifier | Guess which algorithm made a hash from its length and format |
+| 158 | `signet` | HMAC | Sign a message with a secret key, as webhooks and APIs do |
+| 159 | `spectrum` | Base32, Base85, Ascii85 | Encode or decode the other base encodings |
+| 160 | `quoted` | Quoted-printable | Quoted-printable and MIME encoded words (=?UTF-8?B?…?=) from e-mails, both ways |
+| 161 | `codex` | Classic ciphers | Atbash, ROT47, Vigenère and XOR both ways, plus single-byte XOR solving for puzzles and CTFs |
+| 162 | `unravel` | Script unraveller | Peels Base64, gzip, hex, char codes and PowerShell -EncodedCommand off a suspicious script, layer by layer, and lists the URLs and IPs inside |
+| 163 | `cairn` | Base58 | Base58 and Base58Check as used by Bitcoin addresses, IPFS hashes and Solana keys, with the checksum verified |
+| 164 | `loom` | Protobuf decoder | Read a Protocol Buffers message without its .proto schema: field numbers, numbers, text and nested messages |
+| 165 | `ripple` | Checksums | CRC-8, CRC-16 (Modbus, XMODEM, CCITT), CRC-32, CRC-32C, Adler-32, Fletcher and XOR of text or hex bytes, for firmware and serial protocols |
+| 166 | `rune` | CBOR decoder | Read a CBOR item (IoT, WebAuthn, COSE) from hex or Base64 as JSON, with tags and byte strings shown |
+| 167 | `prism` | ANSI escape codes | Explain or strip the color and cursor codes in terminal output, logs and prompts (\x1b[31m, \e[0m, ^[[1m) |
 
 ### generate
 
 | # | codename | tool | what it does |
 |---|---|---|---|
-| 164 | `key` | Password generator | Cryptographically strong passwords |
-| 165 | `strength` | Password strength | Estimated entropy and crack time (the password never leaves your machine) |
-| 166 | `id` | UUID generator | v4 (random), v7 (time-ordered), v5 (from a name) |
-| 167 | `token` | Random token | For API keys, secrets, salts |
-| 168 | `code` | QR code | A QR code in the terminal, also saved as PNG |
-| 169 | `beacon` | Wi-Fi QR code | Guests join your network by scanning, no typing (nothing is saved to disk) |
-| 170 | `time` | Timestamp | Unix time and dates both ways, empty for now |
-| 171 | `pin` | TOTP code | The current 2FA code for a secret you own, to test an authenticator setup |
-| 172 | `phrase` | Passphrase generator | Several random words: easy to type, hard to guess |
-| 173 | `dice` | Dice and random numbers | Roll dice like 3d6+2, or pick numbers in a range |
-| 174 | `audit` | IBAN and card number check | Validate an IBAN or a Luhn number (cards, IMEI) and show the check digit |
-| 175 | `extras` | Test data | Made-up people and orders as JSON, CSV or SQL for testing; e-mails use example.com, phones are fictional |
-| 176 | `mimic` | MAC address maker | Random locally administered MAC addresses in every notation, optionally keeping a vendor prefix |
-| 177 | `sigil` | ULID and NanoID | Time-sortable ULIDs and short URL-safe NanoIDs, or read the time out of an existing ULID |
+| 168 | `key` | Password generator | Cryptographically strong passwords |
+| 169 | `strength` | Password strength | Estimated entropy and crack time (the password never leaves your machine) |
+| 170 | `id` | UUID generator | v4 (random), v7 (time-ordered), v5 (from a name) |
+| 171 | `token` | Random token | For API keys, secrets, salts |
+| 172 | `code` | QR code | A QR code in the terminal, also saved as PNG |
+| 173 | `beacon` | Wi-Fi QR code | Guests join your network by scanning, no typing (nothing is saved to disk) |
+| 174 | `time` | Timestamp | Unix time and dates both ways, empty for now |
+| 175 | `pin` | TOTP code | The current 2FA code for a secret you own, to test an authenticator setup |
+| 176 | `phrase` | Passphrase generator | Several random words: easy to type, hard to guess |
+| 177 | `dice` | Dice and random numbers | Roll dice like 3d6+2, or pick numbers in a range |
+| 178 | `audit` | IBAN and card number check | Validate an IBAN or a Luhn number (cards, IMEI) and show the check digit |
+| 179 | `extras` | Test data | Made-up people and orders as JSON, CSV or SQL for testing; e-mails use example.com, phones are fictional |
+| 180 | `mimic` | MAC address maker | Random locally administered MAC addresses in every notation, optionally keeping a vendor prefix |
+| 181 | `sigil` | ULID and NanoID | Time-sortable ULIDs and short URL-safe NanoIDs, or read the time out of an existing ULID |
 
 ### machine
 
 | # | codename | tool | what it does |
 |---|---|---|---|
-| 178 | `ears` | My listening ports | What listens on your machine, which program, and whether the network can reach it |
-| 179 | `self` | System overview | Host, OS, uptime, load, memory, disks |
-| 180 | `hideout` | Leaked secrets | Keys, tokens and hardcoded passwords in your own code |
-| 181 | `crowd` | Top processes | What uses your CPU and memory right now |
-| 182 | `habits` | Autostart audit | Everything that starts by itself: autostart, services, timers, cron, Run keys |
-| 183 | `charge` | Battery | Charge, whether it is plugged in, and time left |
-| 184 | `fever` | Temperatures | CPU, GPU, disk and other sensor temperatures and fans |
-| 185 | `flow` | Network traffic | Live upload and download per network interface over two seconds |
-| 186 | `climate` | PATH audit | Missing, duplicate and writable folders in PATH, a common way to hijack commands |
-| 187 | `keyring` | SSH key audit | Your SSH keys: type, strength, passphrase, file permissions and authorized_keys |
-| 188 | `terrain` | Disks | Every mounted disk: size, used, free and a warning when one is nearly full |
-| 189 | `armory` | Outside programs | Which outside programs the security and media tools use (nmap, trivy, exiftool...), and installs the missing ones |
-| 190 | `airwaves` | Wi-Fi around you | Nearby Wi-Fi networks with signal, channel and security; open and outdated ones flagged |
-| 191 | `tether` | USB devices | Everything plugged in over USB: maker, product, speed and the driver it uses |
-| 192 | `casualties` | Failed services | systemd services that crashed or failed to start, and this boot's error messages |
-| 193 | `dawn` | Boot time | How long the last boot took (firmware, loader, kernel, userspace) and the slowest services, with systemd-analyze |
-| 194 | `almanac` | Scheduled jobs | Everything that runs on a timer: cron tables and systemd timers, with jobs that download, hide or run from temp folders flagged |
-| 195 | `anchor` | Mounted file systems | Every mounted disk, network share and tmpfs with read-only, noexec and nosuid flags, how full it is, and failed mounts |
+| 182 | `ears` | My listening ports | What listens on your machine, which program, and whether the network can reach it |
+| 183 | `self` | System overview | Host, OS, uptime, load, memory, disks |
+| 184 | `hideout` | Leaked secrets | Keys, tokens and hardcoded passwords in your own code |
+| 185 | `crowd` | Top processes | What uses your CPU and memory right now |
+| 186 | `habits` | Autostart audit | Everything that starts by itself: autostart, services, timers, cron, Run keys |
+| 187 | `charge` | Battery | Charge, whether it is plugged in, and time left |
+| 188 | `fever` | Temperatures | CPU, GPU, disk and other sensor temperatures and fans |
+| 189 | `flow` | Network traffic | Live upload and download per network interface over two seconds |
+| 190 | `climate` | PATH audit | Missing, duplicate and writable folders in PATH, a common way to hijack commands |
+| 191 | `keyring` | SSH key audit | Your SSH keys: type, strength, passphrase, file permissions and authorized_keys |
+| 192 | `terrain` | Disks | Every mounted disk: size, used, free and a warning when one is nearly full |
+| 193 | `armory` | Outside programs | Which outside programs the security and media tools use (nmap, trivy, exiftool...), and installs the missing ones |
+| 194 | `airwaves` | Wi-Fi around you | Nearby Wi-Fi networks with signal, channel and security; open and outdated ones flagged |
+| 195 | `tether` | USB devices | Everything plugged in over USB: maker, product, speed and the driver it uses |
+| 196 | `casualties` | Failed services | systemd services that crashed or failed to start, and this boot's error messages |
+| 197 | `dawn` | Boot time | How long the last boot took (firmware, loader, kernel, userspace) and the slowest services, with systemd-analyze |
+| 198 | `almanac` | Scheduled jobs | Everything that runs on a timer: cron tables and systemd timers, with jobs that download, hide or run from temp folders flagged |
+| 199 | `anchor` | Mounted file systems | Every mounted disk, network share and tmpfs with read-only, noexec and nosuid flags, how full it is, and failed mounts |
 
 ### flipper
 
 | # | codename | tool | what it does |
 |---|---|---|---|
-| 196 | `dolphin` | Flipper status | Firmware, hardware, battery and SD card of a Flipper Zero on USB |
-| 197 | `burrow` | Flipper files | Browse the Flipper's SD card: folders and files with sizes |
-| 198 | `stash` | Flipper backup | Copies a Flipper folder to this computer and checks every file with MD5 |
-| 199 | `hatchery` | Flipper apps | Installed apps (.fap) by category, with sizes |
-| 200 | `whisper` | Flipper log | Records what the Flipper logs for a few seconds, for chasing app or radio problems |
-| 201 | `parcel` | Flipper upload | Sends a file from this computer to the Flipper and verifies it with MD5 |
-| 202 | `scroll` | Flipper file reader | Explains .sub, .ir, .nfc, .rfid and .ibtn files, local or on the Flipper |
-| 203 | `relay` | Flipper signal file | Read a saved .sub, .ir, .rfid, .nfc or .ibtn file on this computer: frequency, protocol, buttons, card type, no Flipper needed |
+| 200 | `dolphin` | Flipper status | Firmware, hardware, battery and SD card of a Flipper Zero on USB |
+| 201 | `burrow` | Flipper files | Browse the Flipper's SD card: folders and files with sizes |
+| 202 | `stash` | Flipper backup | Copies a Flipper folder to this computer and checks every file with MD5 |
+| 203 | `hatchery` | Flipper apps | Installed apps (.fap) by category, with sizes |
+| 204 | `whisper` | Flipper log | Records what the Flipper logs for a few seconds, for chasing app or radio problems |
+| 205 | `parcel` | Flipper upload | Sends a file from this computer to the Flipper and verifies it with MD5 |
+| 206 | `scroll` | Flipper file reader | Explains .sub, .ir, .nfc, .rfid and .ibtn files, local or on the Flipper |
+| 207 | `relay` | Flipper signal file | Read a saved .sub, .ir, .rfid, .nfc or .ibtn file on this computer: frequency, protocol, buttons, card type, no Flipper needed |
 
 ### Flipper Zero
 
@@ -308,38 +312,39 @@ Plug the Flipper in over USB (unlocked, no app running, qFlipper closed) and the
 
 | # | codename | tool | what it does |
 |---|---|---|---|
-| 204 | `sonar` | Port and service scan | Open ports, services and versions with nmap, read from its XML output |
-| 205 | `temper` | TLS audit | Protocols, ciphers, certificate and known TLS weaknesses of a server, graded with testssl.sh |
-| 206 | `cipher` | TLS ciphers | Quick list of protocols and ciphers a server accepts, weak ones marked, with sslscan |
-| 207 | `handshake` | SSH audit | Key exchange, host keys, ciphers and MACs of an SSH server with what to remove, via ssh-audit |
-| 208 | `sweep` | Vulnerability templates | Known vulnerabilities, exposures and misconfigurations of a website with nuclei templates (no DoS, fuzzing or brute force) |
-| 209 | `probe` | Web server check | Outdated server software, risky files and missing hardening on a web server, with nikto (DoS tests off) |
-| 210 | `tunnel` | Hidden paths | Forgotten files and folders on your website (backups, .git, admin panels) with ffuf |
-| 211 | `badge` | Web technologies | Server, framework, CMS, libraries and their versions behind a website, with whatweb |
-| 212 | `shield` | Firewall detection | Whether a website sits behind a web application firewall or CDN, and which one |
-| 213 | `triage` | Vulnerable dependencies | Known CVEs in a project's dependencies, plus leaked secrets and risky Dockerfile or Terraform settings, with trivy |
-| 214 | `informant` | Secrets in git history | Passwords, keys and tokens ever committed to a repository, even if deleted since, with gitleaks (values redacted) |
-| 215 | `inspection` | Hardening audit | How well this Linux machine is hardened: warnings, suggestions and a score, with Lynis |
-| 216 | `omen` | YARA scan | Match files against YARA rules, e.g. malware signatures you downloaded or wrote |
-| 217 | `armor` | Binary hardening | Which exploit mitigations a program was built with: RELRO, canary, NX, PIE, FORTIFY, CFI |
-| 218 | `bulwark` | Kernel hardening | Kernel and network settings (sysctl), lockdown and Secure Boot of this Linux machine, with the lines to fix them |
-| 219 | `elevator` | SUID audit | Programs that run with root or group rights (SUID/SGID): unusual ones and known escape hatches flagged |
-| 220 | `cellar` | Shared folders | Windows and Samba shares a server offers to anyone without a password, and which ones can be read |
-| 221 | `chatter` | SNMP exposure | Whether a router, printer or NAS answers SNMP with a community string, and what it tells |
-| 222 | `droid` | Android app inspector | Package, version, permissions, debuggable and backup flags, packers and obfuscators of an APK; deep mode also finds secrets and URLs |
-| 223 | `bulletin` | CVE details | What a CVE is, how severe, whether it is exploited in the wild (CISA KEV) and how likely (EPSS) |
-| 224 | `oracle` | Package vulnerabilities | Known vulnerabilities of one package version from OSV.dev (PyPI, npm, crates.io, Go, Maven and more) |
-| 225 | `breach` | Leaked password check | Whether a password appears in known data breaches (Have I Been Pwned); only 5 characters of its SHA-1 hash leave this computer |
-| 226 | `antidote` | Virus scan | Scans a file or folder for known malware with ClamAV; nothing is uploaded anywhere |
-| 227 | `pulpit` | WordPress check | WordPress version, theme, plugins, exposed backups and readme files of your site, with WPScan (passive, no user enumeration) |
-| 228 | `harbor` | Container audit | Running containers that are privileged, run as root, use the host network, mount the Docker socket or publish ports to everyone |
-| 229 | `gatehouse` | SSH server settings | The SSH server settings of this machine (or a pasted sshd_config) against a hardened baseline |
-| 230 | `advisory` | Vulnerable packages | Installed system packages with known vulnerabilities and whether an update fixes them (arch-audit or debsecan) |
-| 231 | `roster` | Local accounts | Who can log in to this machine: root-equivalent users, accounts without a password, admin group members and odd home folders |
-| 232 | `loose` | World-writable files | Files and folders any user can change: writable configs, scripts and folders without the sticky bit are how others plant code |
-| 233 | `signpost` | Hosts file | Entries in the hosts file that send well-known sites (updates, banks, antivirus) somewhere else |
-| 234 | `bastion` | Boot and kernel trust | Secure Boot, kernel lockdown, module signature enforcement and why the kernel is tainted (unsigned or out-of-tree drivers) |
-| 235 | `fortress` | Service sandboxing | How exposed each systemd service is (0 = locked down, 10 = full access), from systemd-analyze security, worst first |
+| 208 | `sonar` | Port and service scan | Open ports, services and versions with nmap, read from its XML output |
+| 209 | `temper` | TLS audit | Protocols, ciphers, certificate and known TLS weaknesses of a server, graded with testssl.sh |
+| 210 | `cipher` | TLS ciphers | Quick list of protocols and ciphers a server accepts, weak ones marked, with sslscan |
+| 211 | `handshake` | SSH audit | Key exchange, host keys, ciphers and MACs of an SSH server with what to remove, via ssh-audit |
+| 212 | `sweep` | Vulnerability templates | Known vulnerabilities, exposures and misconfigurations of a website with nuclei templates (no DoS, fuzzing or brute force) |
+| 213 | `probe` | Web server check | Outdated server software, risky files and missing hardening on a web server, with nikto (DoS tests off) |
+| 214 | `tunnel` | Hidden paths | Forgotten files and folders on your website (backups, .git, admin panels) with ffuf |
+| 215 | `badge` | Web technologies | Server, framework, CMS, libraries and their versions behind a website, with whatweb |
+| 216 | `shield` | Firewall detection | Whether a website sits behind a web application firewall or CDN, and which one |
+| 217 | `triage` | Vulnerable dependencies | Known CVEs in a project's dependencies, plus leaked secrets and risky Dockerfile or Terraform settings, with trivy |
+| 218 | `informant` | Secrets in git history | Passwords, keys and tokens ever committed to a repository, even if deleted since, with gitleaks (values redacted) |
+| 219 | `inspection` | Hardening audit | How well this Linux machine is hardened: warnings, suggestions and a score, with Lynis |
+| 220 | `omen` | YARA scan | Match files against YARA rules, e.g. malware signatures you downloaded or wrote |
+| 221 | `armor` | Binary hardening | Which exploit mitigations a program was built with: RELRO, canary, NX, PIE, FORTIFY, CFI |
+| 222 | `bulwark` | Kernel hardening | Kernel and network settings (sysctl), lockdown and Secure Boot of this Linux machine, with the lines to fix them |
+| 223 | `elevator` | SUID audit | Programs that run with root or group rights (SUID/SGID): unusual ones and known escape hatches flagged |
+| 224 | `cellar` | Shared folders | Windows and Samba shares a server offers to anyone without a password, and which ones can be read |
+| 225 | `chatter` | SNMP exposure | Whether a router, printer or NAS answers SNMP with a community string, and what it tells |
+| 226 | `droid` | Android app inspector | Package, version, permissions, debuggable and backup flags, packers and obfuscators of an APK; deep mode also finds secrets and URLs |
+| 227 | `bulletin` | CVE details | What a CVE is, how severe, whether it is exploited in the wild (CISA KEV) and how likely (EPSS) |
+| 228 | `oracle` | Package vulnerabilities | Known vulnerabilities of one package version from OSV.dev (PyPI, npm, crates.io, Go, Maven and more) |
+| 229 | `breach` | Leaked password check | Whether a password appears in known data breaches (Have I Been Pwned); only 5 characters of its SHA-1 hash leave this computer |
+| 230 | `antidote` | Virus scan | Scans a file or folder for known malware with ClamAV; nothing is uploaded anywhere |
+| 231 | `pulpit` | WordPress check | WordPress version, theme, plugins, exposed backups and readme files of your site, with WPScan (passive, no user enumeration) |
+| 232 | `harbor` | Container audit | Running containers that are privileged, run as root, use the host network, mount the Docker socket or publish ports to everyone |
+| 233 | `gatehouse` | SSH server settings | The SSH server settings of this machine (or a pasted sshd_config) against a hardened baseline |
+| 234 | `advisory` | Vulnerable packages | Installed system packages with known vulnerabilities and whether an update fixes them (arch-audit or debsecan) |
+| 235 | `roster` | Local accounts | Who can log in to this machine: root-equivalent users, accounts without a password, admin group members and odd home folders |
+| 236 | `loose` | World-writable files | Files and folders any user can change: writable configs, scripts and folders without the sticky bit are how others plant code |
+| 237 | `signpost` | Hosts file | Entries in the hosts file that send well-known sites (updates, banks, antivirus) somewhere else |
+| 238 | `bastion` | Boot and kernel trust | Secure Boot, kernel lockdown, module signature enforcement and why the kernel is tainted (unsigned or out-of-tree drivers) |
+| 239 | `fortress` | Service sandboxing | How exposed each systemd service is (0 = locked down, 10 = full access), from systemd-analyze security, worst first |
+| 240 | `passport` | SSH client settings | Your ~/.ssh/config: hosts, agent and X11 forwarding, disabled host key checks, weak ciphers and key file permissions |
 
 The scanners in this category only run after you confirm that the target is yours or that you have written permission to test it. Targets are checked before they reach the scanner (one host or a network up to /24, no option injection), DoS, fuzzing, brute force and default-login templates are switched off, and request rates are kept low. The local tools (trivy, gitleaks, Lynis, YARA, checksec, kernel hardening, SUID audit, Android app inspector) look at your own projects, apps and machine. The lookups (CVE details, package vulnerabilities, leaked password check) only read public databases; the password check sends nothing but the first 5 characters of the password's SHA-1 hash.
 
