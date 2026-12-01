@@ -1280,3 +1280,72 @@ def test_tools_0_31(tmp_path):
     out = _journal_summary(lines)
     assert "3 error messages from 2 sources" in out and "1 critical" in out and "critical  hi" in out
     assert _journal_summary([]) == "No errors in this period"
+
+
+def test_tools_0_32(tmp_path):
+    import base64
+    import hashlib
+    import hmac
+    import struct
+
+    from ego.tools.security import _fingerprint_hosts, _known_keys
+
+    out = go("workdays", start="2026-12-18", end="+5", holidays="Hungary", extra="")
+    assert "2026-12-29 (Tuesday)" in out and "2026-12-24, 2026-12-25" in out
+    assert "2026-12-25" in go("workdays", start="2026-12-18", end="+5", holidays="none", extra="")
+    assert "2026-04-02" in go("workdays", start="2026-04-07", end="-1", holidays="Hungary", extra="")
+    out = go("workdays", start="2026-05-01", end="2026-05-31", holidays="Hungary", extra="2026-05-04")
+    assert re.search(r"working days +18", out) and "2026-05-25" in out and "2026-05-04" in out
+    for bad in (("x", "+1"), ("2026-01-01", "+9999")):
+        with pytest.raises(ToolError):
+            go("workdays", start=bad[0], end=bad[1], holidays="none", extra="")
+    out = go("similarity", a="Kovács Botond", b="kovacs botond")
+    assert "3 changes" in out and "0 changes (100% same)" in out and "1.000" in out
+    assert "0.961" in go("similarity", a="MARTHA", b="MARHTA")
+    with pytest.raises(ToolError):
+        go("similarity", a="", b="x")
+    iso = bytearray(32768 + 2048 * 4)
+    pvd = bytearray(2048)
+    pvd[0], pvd[1:6] = 1, b"CD001"
+    pvd[40:72] = b"EGO_TEST".ljust(32)
+    pvd[80:84], pvd[128:130] = struct.pack("<I", 30), struct.pack("<H", 2048)
+    pvd[813:830] = b"2026120112000000\0"
+    br = bytearray(2048)
+    br[0], br[1:6], br[7:30] = 0, b"CD001", b"EL TORITO SPECIFICATION"
+    br[71:75] = struct.pack("<I", 20)
+    term = bytearray(2048)
+    term[0], term[1:6] = 255, b"CD001"
+    iso[32768:32768 + 6144] = pvd + br + term
+    cat = bytearray(2048)
+    cat[0], cat[1] = 1, 0
+    cat[64], cat[65] = 0x91, 0xEF
+    iso += cat
+    iso[510:512] = b"\x55\xaa"
+    f = tmp_path / "t.iso"
+    f.write_bytes(bytes(iso))
+    out = go("iso-image", path=str(f))
+    assert "EGO_TEST" in out and "BIOS + UEFI" in out and "2026-12-01 12:00" in out and "yes (can be" in out and "incomplete" in out
+    f.write_bytes(b"\0" * 40000)
+    with pytest.raises(ToolError):
+        go("iso-image", path=str(f))
+
+    def blob(kind, *fields):
+        def s(b):
+            return struct.pack(">I", len(b)) + b
+        return s(kind.encode()) + b"".join(s(x) for x in fields)
+
+    ed = blob("ssh-ed25519", b"k" * 32)
+    salt = b"saltsaltsaltsaltsalt"
+    hashed = "|1|" + base64.b64encode(salt).decode() + "|" + base64.b64encode(hmac.new(salt, b"[h.lan]:2222", hashlib.sha1).digest()).decode()
+    kh = f"h.lan,10.0.0.9 ssh-ed25519 {base64.b64encode(ed).decode()}\n{hashed} ssh-ed25519 {base64.b64encode(ed).decode()}\n"
+    fp = "SHA256:" + base64.b64encode(hashlib.sha256(ed).digest()).decode().rstrip("=")
+    assert _known_keys(kh, "h.lan", 22) == {"ssh-ed25519": fp} and _known_keys(kh, "h.lan", 2222) == {"ssh-ed25519": fp}
+    assert _known_keys(kh, "other", 22) == {} and _fingerprint_hosts(kh)[fp] == ["h.lan", "10.0.0.9", "(hashed name)"]
+    sd = ("Defaults env_keep += \"LD_PRELOAD\"\nDefaults !use_pty\nroot ALL=(ALL:ALL) ALL\n%wheel ALL=(ALL) NOPASSWD: ALL\n"
+          "bob ALL=(root) NOPASSWD: /usr/bin/vim /etc/hosts, /usr/bin/systemctl restart nginx\nann ALL=(ALL) /bin/cat /var/log/*\n"
+          "cid ALL=(ALL) reboot\ndan ALL=(ALL) /usr/bin/id, \\\n  /usr/bin/less /var/log/x\n")
+    out = go("sudoers", data=sd)
+    assert "LD_PRELOAD" in out and "!use_pty" in out and "WITHOUT a password" in out and "vim can open a root shell" in out
+    assert "systemctl can open" in out and "wildcard" in out and "not a full path" in out and "less can open" in out
+    assert out.index("high") < out.index("medium") < out.index("info")
+    assert "nothing risky" in go("sudoers", data="bob ALL=(root) /usr/bin/id\n")

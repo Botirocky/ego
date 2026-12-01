@@ -1421,3 +1421,160 @@ def htpasswd_audit(data):
     bad = sum(1 for r in rows if not r[3].startswith("ok"))
     out = f"{len(rows)} users, {bad} to redo\n\n" + table(rows, ("line", "user", "hash", "verdict"))
     return out + ("\n\n" + "\n".join(f"! {x}" for x in notes) if notes else "")
+
+
+def _known_keys(src: str, host: str, port: int) -> dict[str, str]:
+    import hashlib
+    import hmac
+
+    name = host if port == 22 else f"[{host}]:{port}"
+    found = {}
+    for ln in src.splitlines():
+        parts = ln.split()
+        if len(parts) < 3 or parts[0].startswith("#"):
+            continue
+        if parts[0].startswith("@"):
+            if parts[0] == "@revoked":
+                continue
+            parts = parts[1:]
+        hosts, ktype, b64 = parts[:3]
+        hit = False
+        if hosts.startswith("|1|"):
+            try:
+                _, _, salt, h = hosts.split("|", 3)
+                hit = hmac.compare_digest(hmac.new(base64.b64decode(salt), name.encode(), hashlib.sha1).digest(), base64.b64decode(h))
+            except (ValueError, TypeError):
+                continue
+        else:
+            hit = name in hosts.split(",")
+        if hit:
+            try:
+                blob = base64.b64decode(b64)
+                found[_ssh_blob_bits(blob)[0]] = "SHA256:" + base64.b64encode(hashlib.sha256(blob).digest()).decode().rstrip("=")
+            except (ValueError, IndexError):
+                continue
+    return found
+
+
+def _fingerprint_hosts(src: str) -> dict[str, list[str]]:
+    import hashlib
+
+    out: dict[str, list[str]] = {}
+    for ln in src.splitlines():
+        parts = ln.split()
+        if len(parts) < 3 or parts[0].startswith(("#", "@")):
+            continue
+        try:
+            fp = "SHA256:" + base64.b64encode(hashlib.sha256(base64.b64decode(parts[2])).digest()).decode().rstrip("=")
+        except ValueError:
+            continue
+        out.setdefault(fp, []).extend(["(hashed name)"] if parts[0].startswith("|1|") else parts[0].split(","))
+    return out
+
+
+@tool("ssh-hostkey", "doorbell", "SSH host key check", "security", "Fetch a server's SSH host keys with ssh-keyscan and compare them with your known_hosts: same, new or CHANGED",
+      line("target", "Host or IP (host:port for another port)"), network=True)
+def ssh_hostkey(target):
+    import hashlib
+
+    host, port = _host_port(target, 22)
+    out = call("ssh-keyscan", ["-T", "8", "-p", str(port), "--", host], timeout=40, ok_codes=(0, 1))
+    keys = []
+    for ln in out.splitlines():
+        parts = ln.split()
+        if len(parts) >= 3 and not ln.startswith("#"):
+            try:
+                blob = base64.b64decode(parts[2])
+                kind, bits = _ssh_blob_bits(blob)
+            except (ValueError, IndexError):
+                continue
+            keys.append((kind, bits, "SHA256:" + base64.b64encode(hashlib.sha256(blob).digest()).decode().rstrip("=")))
+    if not keys:
+        raise ToolError(f"No SSH answer from {host}:{port} (closed port, firewall or not an SSH server)")
+    kh = Path.home() / ".ssh/known_hosts"
+    known = _known_keys(kh.read_text(errors="replace"), host, port) if kh.is_file() else {}
+    rows, changed, known_elsewhere = [], False, False
+    for kind, bits, fp in sorted(set(keys)):
+        if kind not in known:
+            other = _fingerprint_hosts(kh.read_text(errors="replace")).get(fp, []) if kh.is_file() else []
+            state = f"known as {', '.join(other[:3])}" if other else "new (not in known_hosts)"
+            known_elsewhere = known_elsewhere or bool(other)
+        elif known[kind] == fp:
+            state = "same as known_hosts"
+        else:
+            state, changed = "CHANGED", True
+        rows.append((kind.replace("ecdsa-sha2-", "ecdsa-"), str(bits), fp, state))
+    res = f"{host}:{port}\n\n" + table(rows, ("type", "bits", "fingerprint", "known_hosts"))
+    if changed:
+        res += ("\n\n! A key differs from the one you saved. If the server was not reinstalled, someone may be in between: do not log in. "
+                f"If it was: ssh-keygen -R {host if port == 22 else f'[{host}]:{port}'}")
+    elif not known and not known_elsewhere:
+        res += "\n\nNot in known_hosts yet: compare the fingerprint with the server's console (ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub) before the first login."
+    return res
+
+
+SHELL_ESCAPE = {"vi", "vim", "nvim", "nano", "less", "more", "man", "find", "awk", "gawk", "python", "python3", "perl", "ruby", "lua", "bash", "sh",
+                "zsh", "env", "tar", "zip", "git", "ftp", "ssh", "scp", "rsync", "nmap", "tee", "cp", "mv", "chmod", "chown", "dd", "systemctl",
+                "journalctl", "docker", "podman", "node", "php", "tcpdump", "apt", "apt-get", "pacman", "dnf", "pip", "make", "ed", "sed", "crontab"}
+
+
+@tool("sudoers", "warden", "sudo rules audit", "security", "Who may run what as root in sudoers: NOPASSWD, ALL, commands that open a shell, wildcards, LD_PRELOAD and other risky defaults",
+      text("data", "sudoers text (empty = read /etc/sudoers and sudoers.d, needs root)"))
+def sudoers(data):
+    if data.strip():
+        files = [("pasted", data)]
+    else:
+        root = Path("/etc/sudoers")
+        try:
+            files = [(str(f), f.read_text(errors="replace")) for f in [root, *sorted(Path("/etc/sudoers.d").glob("*"))] if f.is_file()]
+        except PermissionError:
+            raise ToolError("Only root can read /etc/sudoers: run `sudo cat /etc/sudoers /etc/sudoers.d/*` and paste the text") from None
+    rows, notes = [], []
+    for name, src in files:
+        lines, buf = [], ""
+        for n, raw in enumerate(src.splitlines(), 1):
+            s = raw.split("#", 1)[0].rstrip() if not raw.lstrip().startswith("#include") else raw.strip()
+            if s.endswith("\\"):
+                buf += s[:-1] + " "
+                continue
+            if (buf + s).strip():
+                lines.append((n, (buf + s).strip()))
+            buf = ""
+        for n, s in lines:
+            where = f"{Path(name).name}:{n}"
+            if s.startswith("Defaults"):
+                m = re.search(r"env_keep\s*\+?=.*\b(LD_PRELOAD|LD_LIBRARY_PATH|PYTHONPATH|PERL5LIB)", s)
+                if m:
+                    rows.append((where, "-", "high", f"env_keep passes {m.group(1)}: any allowed command can load your code as root"))
+                if "!authenticate" in s:
+                    rows.append((where, "-", "high", "!authenticate: sudo never asks for a password"))
+                if re.search(r"!env_reset|!use_pty", s):
+                    rows.append((where, "-", "low", f"{re.search(r'!\w+', s).group(0)}: weaker isolation of sudo sessions"))
+                if re.search(r"timestamp_timeout\s*=\s*-1", s):
+                    rows.append((where, "-", "medium", "timestamp_timeout=-1: one password unlocks sudo until reboot"))
+                continue
+            if s.startswith(("#include", "@include", "Cmnd_Alias", "User_Alias", "Host_Alias", "Runas_Alias")):
+                continue
+            m = re.match(r"(\S+)\s+\S+\s*=\s*(?:\(([^)]*)\))?\s*(.*)", s)
+            if not m:
+                continue
+            who, runas, cmds = m.group(1), m.group(2) or "root", m.group(3)
+            nopw = "NOPASSWD:" in cmds
+            cmds = re.sub(r"\b(NOPASSWD|PASSWD|SETENV|NOEXEC|EXEC|NOSETENV|LOG_INPUT|LOG_OUTPUT):", "", cmds).strip()
+            items = [c.strip() for c in cmds.split(",") if c.strip()]
+            if "ALL" in items:
+                rows.append((where, who, "high" if nopw else "info", f"may run everything as {runas}" + (" WITHOUT a password" if nopw else " (with password)")))
+                continue
+            for c in items:
+                prog = c.split()[0].rsplit("/", 1)[-1] if c.split() else ""
+                if prog in SHELL_ESCAPE:
+                    rows.append((where, who, "high" if nopw else "medium", f"{c[:50]}: {prog} can open a root shell, so this is the same as ALL"))
+                elif "*" in c:
+                    rows.append((where, who, "medium", f"{c[:50]}: wildcard lets extra arguments or paths through"))
+                elif not c.startswith("/") and not c.startswith("!") and not re.fullmatch(r"[A-Z_][A-Z0-9_]*", c):
+                    rows.append((where, who, "medium", f"{c[:50]}: not a full path, the command can be swapped via PATH"))
+    if not rows:
+        return f"{len(files)} file{'s' * (len(files) != 1)}, nothing risky found"
+    order = {"high": 0, "medium": 1, "low": 2, "info": 3}
+    rows.sort(key=lambda r: order[r[2]])
+    return f"{len(files)} file{'s' * (len(files) != 1)}\n\n" + table(rows, ("where", "who", "level", "finding"))

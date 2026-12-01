@@ -501,3 +501,71 @@ def extract(data):
     for name, vals in found.items():
         out.append(f"{name} ({len(vals)})\n" + "\n".join(f"  {v}" for v in vals[:200]) + (f"\n  … {len(vals) - 200} more" if len(vals) > 200 else ""))
     return "\n\n".join(out)
+
+
+def _lev(a: str, b: str) -> int:
+    if len(a) < len(b):
+        a, b = b, a
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
+        prev = cur
+    return prev[-1]
+
+
+def _jaro_winkler(a: str, b: str) -> float:
+    if a == b:
+        return 1.0
+    if not a or not b:
+        return 0.0
+    r = max(len(a), len(b)) // 2 - 1
+    ma, mb = [False] * len(a), [False] * len(b)
+    m = 0
+    for i, c in enumerate(a):
+        for j in range(max(0, i - r), min(len(b), i + r + 1)):
+            if not mb[j] and b[j] == c:
+                ma[i] = mb[j] = True
+                m += 1
+                break
+    if not m:
+        return 0.0
+    sa = [c for c, f in zip(a, ma) if f]
+    sb = [c for c, f in zip(b, mb) if f]
+    t = sum(x != y for x, y in zip(sa, sb)) / 2
+    j = (m / len(a) + m / len(b) + (m - t) / m) / 3
+    p = 0
+    for x, y in zip(a[:4], b[:4]):
+        if x != y:
+            break
+        p += 1
+    return j + p * 0.1 * (1 - j)
+
+
+@tool("similarity", "likeness", "String similarity", "text", "How alike two strings are: edit distance, Jaro-Winkler, shared words and character trigrams, with and without case and accents",
+      line("a", "First", "Kovács Botond"), line("b", "Second", "kovacs botond"))
+def similarity(a, b):
+    import difflib
+
+    x, y = required(a, "first"), required(b, "second")
+    if len(x) > 5000 or len(y) > 5000:
+        raise ToolError("At most 5000 characters each")
+
+    def plain(s):
+        return "".join(c for c in unicodedata.normalize("NFKD", s.casefold()) if not unicodedata.combining(c)).strip()
+
+    def grams(s):
+        s = f"  {s} "
+        return {s[i:i + 3] for i in range(len(s) - 2)}
+
+    rows = []
+    for label, p, q in (("as written", x, y), ("ignoring case and accents", plain(x), plain(y))):
+        d = _lev(p, q)
+        wa, wb = set(re.findall(r"\w+", p)), set(re.findall(r"\w+", q))
+        ga, gb = grams(p), grams(q)
+        rows += [(label, ""), ("  edit distance", f"{d} change{'s' * (d != 1)} ({(1 - d / max(len(p), len(q), 1)) * 100:.0f}% same)"),
+                 ("  Jaro-Winkler", f"{_jaro_winkler(p, q):.3f}"), ("  difflib ratio", f"{difflib.SequenceMatcher(None, p, q).ratio():.3f}"),
+                 ("  shared words", f"{len(wa & wb)} of {len(wa | wb)}" if wa | wb else "-"),
+                 ("  trigram overlap", f"{len(ga & gb) / len(ga | gb):.3f}")]
+    return table(rows) + "\n\n1.000 = identical. Above ~0.9 Jaro-Winkler usually means the same name with a typo."

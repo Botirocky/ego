@@ -1154,3 +1154,73 @@ def interest(mode, amount, rate, years, monthly):
     if len(sched) > 12:
         sched = sched[:5] + [("…", "", "")] + sched[-5:]
     return table(rows) + "\n\n" + table(sched, head) + "\n\nMonthly compounding, fixed rate, no fees or tax."
+
+
+def _easter(y: int):
+    from datetime import date as d
+
+    a, b, c = y % 19, y // 100, y % 100
+    h = (19 * a + b - b // 4 - (b - (b + 8) // 25 + 1) // 3 + 15) % 30
+    l_ = (32 + 2 * (b % 4) + 2 * (c // 4) - h - c % 4) % 7
+    m = (h + l_ - 7 * ((a + 11 * h + 22 * l_) // 451) + 114)
+    return d(y, m // 31, m % 31 + 1)
+
+
+def _hu_holidays(y: int) -> set:
+    from datetime import date as d, timedelta as td
+
+    e = _easter(y)
+    fixed = {d(y, 1, 1), d(y, 3, 15), d(y, 5, 1), d(y, 8, 20), d(y, 10, 23), d(y, 11, 1), d(y, 12, 24), d(y, 12, 25), d(y, 12, 26)}
+    return fixed | {e - td(days=2), e + td(days=1), e + td(days=50)}
+
+
+@tool("workdays", "furlough", "Workday calculator", "data", "Add or subtract working days from a date, or count working days between two dates, skipping weekends and holidays (Hungarian built in)",
+      line("start", "Start date (YYYY-MM-DD, empty = today)"), line("end", "End date, or a number of working days like +10 or -5", "+10"),
+      choice("holidays", "Holidays", "Hungary", "none"), text("extra", "Extra days off, one date per line"))
+def workdays(start, end, holidays, extra):
+    from datetime import date as d, timedelta as td
+
+    def parse(v, what):
+        try:
+            return d.fromisoformat(v.strip()) if v.strip() else d.today()
+        except ValueError:
+            raise ToolError(f"{what}: write the date as YYYY-MM-DD") from None
+
+    a = parse(start, "start")
+    off = {parse(x, "extra day") for x in extra.splitlines() if x.strip()}
+    cache: dict[int, set] = {}
+
+    def free(x):
+        if x.weekday() >= 5 or x in off:
+            return True
+        return holidays == "Hungary" and x in cache.setdefault(x.year, _hu_holidays(x.year))
+
+    e = required(end, "end")
+    if re.fullmatch(r"[+-]?\d+", e):
+        n = int(e)
+        if abs(n) > 5000:
+            raise ToolError("At most 5000 working days")
+        step, x, skipped = (1 if n >= 0 else -1), a, []
+        for _ in range(abs(n)):
+            x += td(days=step)
+            while free(x):
+                if x.weekday() < 5:
+                    skipped.append(x.isoformat())
+                x += td(days=step)
+        rows = [("start", f"{a.isoformat()} ({a.strftime('%A')})"), (f"{n:+d} working days", f"{x.isoformat()} ({x.strftime('%A')})"),
+                ("calendar days", abs((x - a).days))]
+        if skipped:
+            rows.append(("holidays skipped", ", ".join(skipped[:12]) + (" …" if len(skipped) > 12 else "")))
+        return table(rows)
+    b = parse(e, "end")
+    lo, hi = sorted((a, b))
+    if (hi - lo).days > 36600:
+        raise ToolError("At most 100 years apart")
+    days = [lo + td(days=i) for i in range((hi - lo).days + 1)]
+    work = sum(1 for x in days if not free(x))
+    hol = [x for x in days if x.weekday() < 5 and free(x)]
+    rows = [("from", lo.isoformat()), ("to", hi.isoformat()), ("calendar days (both ends)", len(days)), ("working days", work),
+            ("weekend days", sum(1 for x in days if x.weekday() >= 5)), ("holidays on weekdays", len(hol))]
+    if hol:
+        rows.append(("which", ", ".join(x.isoformat() for x in hol[:12]) + (" …" if len(hol) > 12 else "")))
+    return table(rows) + "\n\nSwapped working Saturdays are not included: add them by hand if your workplace has them."
