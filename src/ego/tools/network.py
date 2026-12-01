@@ -1,3 +1,4 @@
+import base64
 import ipaddress
 import json
 import os
@@ -980,3 +981,107 @@ def nginx_audit(data):
     order = {"high": 0, "medium": 1, "low": 2}
     rows.sort(key=lambda r: order[r[1]])
     return f"{len(files)} file{'s' * (len(files) != 1)} read\n\n" + table(rows, ("where", "level", "finding"))
+
+
+def _curl_parse(cmd):
+    import shlex
+
+    try:
+        args = shlex.split(cmd.replace("\\\n", " ").replace("^\n", " "))
+    except ValueError as e:
+        raise ToolError(f"Cannot read the command: {e}") from None
+    if not args or args[0].rsplit("/", 1)[-1] not in ("curl", "curl.exe"):
+        raise ToolError("Paste a command that starts with curl")
+    r = {"method": None, "headers": [], "data": [], "form": [], "url": None, "user": None, "insecure": False, "follow": False, "get": False, "json": None}
+    it = iter(args[1:])
+    for a in it:
+        if a.startswith("--") and "=" in a:
+            a, v = a.split("=", 1)
+            it = iter([v, *it])
+        if a in ("-X", "--request"):
+            r["method"] = next(it, "GET").upper()
+        elif a in ("-H", "--header"):
+            k, _, v = next(it, "").partition(":")
+            r["headers"].append((k.strip(), v.strip()))
+        elif a in ("-d", "--data", "--data-raw", "--data-binary", "--data-ascii", "--data-urlencode"):
+            r["data"].append(next(it, ""))
+        elif a == "--json":
+            r["json"] = next(it, "")
+        elif a in ("-F", "--form"):
+            r["form"].append(next(it, ""))
+        elif a in ("-u", "--user"):
+            r["user"] = next(it, "")
+        elif a in ("-b", "--cookie"):
+            r["headers"].append(("Cookie", next(it, "")))
+        elif a in ("-A", "--user-agent"):
+            r["headers"].append(("User-Agent", next(it, "")))
+        elif a in ("-e", "--referer"):
+            r["headers"].append(("Referer", next(it, "")))
+        elif a in ("-k", "--insecure"):
+            r["insecure"] = True
+        elif a in ("-L", "--location"):
+            r["follow"] = True
+        elif a in ("-G", "--get"):
+            r["get"] = True
+        elif a in ("-I", "--head"):
+            r["method"] = "HEAD"
+        elif a == "--url":
+            r["url"] = next(it, "")
+        elif a in ("-o", "--output", "-w", "--write-out", "-m", "--max-time", "--connect-timeout", "--retry", "-x", "--proxy"):
+            next(it, None)
+        elif not a.startswith("-") and not r["url"]:
+            r["url"] = a
+    if not r["url"]:
+        raise ToolError("No URL in the command")
+    if not r["method"]:
+        r["method"] = "POST" if (r["data"] or r["form"] or r["json"] is not None) and not r["get"] else "GET"
+    return r
+
+
+@tool("curl-convert", "interpreter", "curl to code", "network", "Turn a curl command (copied from the browser's network tab) into Python requests and JavaScript fetch code",
+      text("data", "curl command"))
+def curl_convert(data):
+    r = _curl_parse(required(data, "curl command"))
+    body = "&".join(r["data"])
+    url = r["url"]
+    if r["get"] and body:
+        url += ("&" if "?" in url else "?") + body
+        body = ""
+    hdr = dict(r["headers"])
+    if r["json"] is not None:
+        hdr.setdefault("Content-Type", "application/json")
+        body = r["json"]
+    py = ["import requests", "", f"response = requests.request(", f"    {r['method']!r},", f"    {url!r},"]
+    if hdr:
+        py.append("    headers={" + ", ".join(f"{k!r}: {v!r}" for k, v in hdr.items()) + "},")
+    if r["form"]:
+        py.append("    files={" + ", ".join(f"{k!r}: {('open(' + repr(v[1:]) + ', \"rb\")') if v.startswith('@') else repr(v)}" for k, _, v in (f.partition("=") for f in r["form"])) + "},")
+    if body:
+        try:
+            py.append(f"    json={json.loads(body)!r},")
+        except ValueError:
+            py.append(f"    data={body!r},")
+    if r["user"]:
+        u, _, pw = r["user"].partition(":")
+        py.append(f"    auth=({u!r}, {pw!r}),")
+    if r["insecure"]:
+        py.append("    verify=False,")
+    py.append(f"    allow_redirects={r['follow'] or r['method'] == 'GET'},")
+    py += ["    timeout=30,", ")", "print(response.status_code)", "print(response.text)"]
+    js_opts = [f"  method: {json.dumps(r['method'])},"]
+    if r["user"]:
+        hdr = {**hdr, "Authorization": "Basic " + base64.b64encode(r["user"].encode()).decode()}
+    if hdr:
+        js_opts.append("  headers: " + json.dumps(hdr, ensure_ascii=False) + ",")
+    if body:
+        js_opts.append(f"  body: {json.dumps(body, ensure_ascii=False)},")
+    if not r["follow"] and r["method"] != "GET":
+        js_opts.append('  redirect: "manual",')
+    js = [f"const response = await fetch({json.dumps(url)}, {{", *js_opts, "});", "console.log(response.status, await response.text());"]
+    out = "Python (requests)\n\n" + "\n".join(py) + "\n\nJavaScript (fetch)\n\n" + "\n".join(js)
+    notes = []
+    if any(k.lower() in ("authorization", "cookie", "x-api-key", "x-csrf-token") for k in hdr) or r["user"]:
+        notes.append("contains login data: do not paste this code anywhere public")
+    if r["insecure"]:
+        notes.append("-k turned off certificate checks (verify=False); fetch cannot do that")
+    return out + ("\n\n" + "\n".join(f"! {n}" for n in notes) if notes else "")

@@ -1370,3 +1370,54 @@ def known_hosts(data):
     if plain:
         notes.append("readable host names list every server you use to anyone who reads this file (HashKnownHosts yes, then ssh-keygen -H)")
     return out + ("\n\n" + "\n".join(f"! {x}" for x in notes) if notes else "")
+
+
+def _htpasswd_kind(h: str) -> tuple[str, str]:
+    m = re.match(r"\$2[abxy]?\$(\d\d)\$", h)
+    if m:
+        return f"bcrypt cost {int(m.group(1))}", "ok" if int(m.group(1)) >= 10 else "weak: raise the cost to 10 or more"
+    if h.startswith("$argon2"):
+        return "Argon2", "ok"
+    if h.startswith(("$5$", "$6$")):
+        return ("SHA-256" if h[1] == "5" else "SHA-512") + "-crypt", "ok (bcrypt or Argon2 are slower for attackers)"
+    if h.startswith("$apr1$"):
+        return "Apache MD5 (apr1)", "weak: fast to crack, use htpasswd -B"
+    if h.startswith("$1$"):
+        return "MD5-crypt", "weak: fast to crack, use htpasswd -B"
+    if h.startswith("{SHA}"):
+        return "SHA-1, no salt", "weak: same password = same hash, use htpasswd -B"
+    if h.startswith("{SSHA}"):
+        return "salted SHA-1", "weak: fast to crack, use htpasswd -B"
+    if re.fullmatch(r"[./0-9A-Za-z]{13}", h):
+        return "DES crypt", "very weak: only the first 8 characters count"
+    return "plain text?", "danger: the password itself seems to be stored"
+
+
+@tool("htpasswd", "turnstile", "htpasswd audit", "security", "Which hash each user in an .htpasswd file uses (bcrypt, apr1, SHA, DES, plain text) and which ones to redo",
+      text("data", "htpasswd text, or the path of the file"))
+def htpasswd_audit(data):
+    src, f = required(data, "htpasswd"), None
+    one = src.strip()
+    if "\n" not in one and len(one) < 4096 and Path(one).expanduser().is_file():
+        f = Path(one).expanduser()
+        src = f.read_text(errors="replace")
+    rows, users, notes = [], Counter(), []
+    for n, ln in enumerate(src.splitlines(), 1):
+        ln = ln.strip()
+        if not ln or ln.startswith("#"):
+            continue
+        user, sep, h = ln.partition(":")
+        if not sep or not user:
+            notes.append(f"line {n}: not user:hash")
+            continue
+        users[user] += 1
+        kind, verdict = _htpasswd_kind(h.split(":", 1)[0])
+        rows.append((str(n), user, kind, verdict))
+    if not rows:
+        raise ToolError("No user:hash lines found")
+    notes += [f"{u} is listed {c} times: only the first line counts" for u, c in users.items() if c > 1]
+    if f and os.name != "nt" and f.stat().st_mode & 0o004:
+        notes.append(f"{f.name} is readable by every user on this machine (chmod 640, group of the web server)")
+    bad = sum(1 for r in rows if not r[3].startswith("ok"))
+    out = f"{len(rows)} users, {bad} to redo\n\n" + table(rows, ("line", "user", "hash", "verdict"))
+    return out + ("\n\n" + "\n".join(f"! {x}" for x in notes) if notes else "")

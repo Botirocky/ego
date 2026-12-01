@@ -39,7 +39,7 @@ from . import art
 from .state import OUTPUT, STATE, State, export, history, output_count, save_output
 from .tool import CATEGORIES, TOOLS, Tool, ToolError, cli, load, run
 
-VERSION = "0.30.0"
+VERSION = "0.31.0"
 NEUTRAL = dict(foreground="#e6e4e1", background="#0e0e0f", surface="#141415", panel="#1b1b1d", warning="#d6a548",
                error="#e0634f", success="#7fb98b", dark=True)
 THEMES = [
@@ -53,7 +53,7 @@ THEMES = [
 THEME_NAMES = {"ego-darkroom": "darkroom", "ego-violet": "violet", "ego-phosphor": "phosphor"}
 CATEGORY_NAME = dict(CATEGORIES)
 CATEGORY_KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "minus", "equals_sign"]
-SENSITIVE = {"gitleaks", "pwned-password", "wifi-qr", "password", "password-strength", "passphrase", "token", "totp", "hmac", "jwt", "ini", "check-digit", "flipper-file", "flipper-signal", "wireguard", "env-compare"}
+SENSITIVE = {"gitleaks", "pwned-password", "wifi-qr", "password", "password-strength", "passphrase", "token", "totp", "hmac", "jwt", "ini", "check-digit", "flipper-file", "flipper-signal", "wireguard", "env-compare", "curl-convert", "htpasswd"}
 
 
 def short_path(p: Path) -> str:

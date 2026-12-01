@@ -715,3 +715,45 @@ def data_uri(data):
     uri = f"data:{mime};base64," + base64.b64encode(raw).decode()
     note = f"{len(raw):,} bytes become {len(uri):,} characters (+{len(uri) * 100 // max(len(raw), 1) - 100}%)"
     return f"{note}\n\n{uri}"
+
+
+@tool("decompress", "bellows", "Decompress blob", "encoding", "Unpack a gzip, zlib, raw deflate, bzip2 or xz blob pasted as base64 or hex (SAML requests, logs, cookies)",
+      text("data", "base64 or hex text"))
+def decompress(data):
+    import bz2
+    import lzma
+    import zlib
+
+    s = re.sub(r"\s+", "", unquote(required(data, "data")) if "%" in data else required(data, "data"))
+    raw = None
+    if re.fullmatch(r"(?:[0-9a-fA-F]{2})+", s):
+        raw = bytes.fromhex(s)
+    else:
+        try:
+            raw = base64.b64decode(s.replace("-", "+").replace("_", "/") + "=" * (-len(s) % 4), validate=True)
+        except (binascii.Error, ValueError):
+            raise ToolError("Not base64 or hex") from None
+    tries = [("gzip", lambda b: zlib.decompress(b, 47) if b[:2] == b"\x1f\x8b" else None), ("zlib", lambda b: zlib.decompress(b)),
+             ("bzip2", lambda b: bz2.decompress(b) if b[:3] == b"BZh" else None), ("xz", lambda b: lzma.decompress(b) if b[:6] == b"\xfd7zXZ\x00" else None),
+             ("raw deflate", lambda b: zlib.decompress(b, -15))]
+    for name, fn in tries:
+        try:
+            out = fn(raw)
+        except (zlib.error, OSError, lzma.LZMAError, ValueError, EOFError):
+            continue
+        if out is None:
+            continue
+        if len(out) > 20_000_000:
+            raise ToolError("Unpacks to more than 20 MB: refusing (zip bomb?)")
+        head = f"{name}: {len(raw):,} bytes become {len(out):,} bytes"
+        try:
+            body = out.decode("utf-8")
+            if body.lstrip().startswith(("{", "[")):
+                try:
+                    body = json.dumps(json.loads(body), indent=2, ensure_ascii=False)
+                except ValueError:
+                    pass
+        except UnicodeDecodeError:
+            body = "binary content, first bytes: " + out[:64].hex(" ")
+        return f"{head}\n\n{body[:50_000]}" + ("\n… (cut at 50 000 characters)" if len(body) > 50_000 else "")
+    raise ToolError("Not gzip, zlib, deflate, bzip2 or xz data")

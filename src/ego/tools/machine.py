@@ -672,3 +672,50 @@ def mounts(root="/"):
             notes += [f"failed mount unit: {ln.split()[0]}" for ln in r.stdout.splitlines() if ln.strip()]
     out = f"{len(rows)} mounted file systems\n\n" + table(rows, ("mount point", "type", "device", "flags", "used"))
     return out + ("\n\n" + "\n".join(f"! {n}" for n in notes) if notes else "\n\nNothing unusual")
+
+
+def _journal_summary(lines) -> str:
+    units, prio, total = {}, Counter(), 0
+    for ln in lines:
+        try:
+            e = json.loads(ln)
+        except ValueError:
+            continue
+        total += 1
+        who = e.get("_SYSTEMD_UNIT") or e.get("_SYSTEMD_USER_UNIT") or e.get("SYSLOG_IDENTIFIER") or e.get("_COMM") or "kernel"
+        msg = e.get("MESSAGE")
+        msg = bytes(msg).decode("utf-8", "replace") if isinstance(msg, list) else str(msg or "")
+        p = int(e.get("PRIORITY", 3))
+        prio[p] += 1
+        u = units.setdefault(who, [0, 3, ""])
+        u[0] += 1
+        u[1] = min(u[1], p)
+        u[2] = msg.replace("\n", " ")[:90]
+    if not total:
+        return "No errors in this period"
+    names = {0: "emergency", 1: "alert", 2: "critical", 3: "error"}
+    rows = sorted(((w, c, names.get(p, "error"), m) for w, (c, p, m) in units.items()), key=lambda r: -r[1])
+    head = f"{total} error messages from {len(units)} sources (" + ", ".join(f"{prio[k]} {names[k]}" for k in sorted(prio) if k in names) + ")\n\n"
+    return head + table(rows[:40], ("source", "count", "worst", "last message"))
+
+
+@tool("journal-errors", "grievances", "Error log summary", "machine", "Errors in the systemd journal grouped by service: how many, how bad, and the last message (this boot, the previous one or 24 hours)",
+      choice("period", "Period", "this boot", "previous boot", "last 24 hours"))
+def journal_errors(period):
+    import shutil
+    import subprocess
+
+    if not shutil.which("journalctl"):
+        raise ToolError("No journalctl here (systemd Linux only)")
+    span = {"this boot": ["-b", "0"], "previous boot": ["-b", "-1"], "last 24 hours": ["--since", "-24h"]}[period]
+    try:
+        r = subprocess.run(["journalctl", *span, "-p", "3", "-o", "json", "--no-pager", "-n", "20000"],
+                           capture_output=True, text=True, errors="replace", timeout=60)
+    except subprocess.TimeoutExpired:
+        raise ToolError("journalctl did not finish within 60 s") from None
+    if r.returncode and not r.stdout:
+        raise ToolError(r.stderr.strip().splitlines()[-1] if r.stderr.strip() else "journalctl failed")
+    out = _journal_summary(r.stdout.splitlines())
+    if "-b" in span and os.geteuid() != 0 and "Hint" in r.stderr:
+        out += "\n\n! Only your own and world-readable messages: add yourself to the systemd-journal group for all of them"
+    return out

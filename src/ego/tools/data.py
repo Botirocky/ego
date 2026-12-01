@@ -1114,3 +1114,43 @@ def percent(x, y):
     if b * (1 + a / 100):
         rows.append((f"before a {_g(a)}% rise to {_g(b)}", _g(b / (1 + a / 100))))
     return table(rows)
+
+
+@tool("interest", "yield", "Loan and savings", "data", "Monthly payment, total cost and a yearly schedule for a loan, or how savings grow with interest and monthly deposits",
+      choice("mode", "Mode", "loan", "savings"), line("amount", "Amount (loan, or starting savings)", "10000000"),
+      line("rate", "Interest, % per year", "6.5"), line("years", "Years", "20"), line("monthly", "Monthly deposit (savings only)", "0"))
+def interest(mode, amount, rate, years, monthly):
+    p, r, y = _pnum(amount, "amount"), _pnum(rate, "rate") / 1200, _pnum(years, "years")
+    dep = _pnum(monthly or "0", "monthly deposit")
+    if p < 0 or r < 0 or dep < 0 or not 0 < y <= 100:
+        raise ToolError("Amount, rate and deposit cannot be negative; years must be 1 to 100")
+    n = round(y * 12)
+    if n < 1:
+        raise ToolError("Years: at least one month")
+    rows, sched = [], []
+    if mode == "loan":
+        if not p:
+            raise ToolError("Missing: amount")
+        pay = p / n if not r else p * r / (1 - (1 + r) ** -n)
+        bal, paid_int = p, 0.0
+        for m in range(1, n + 1):
+            i = bal * r
+            bal -= pay - i
+            paid_int += i
+            if m % 12 == 0 or m == n:
+                sched.append((f"year {math.ceil(m / 12)}", f"{paid_int:,.0f}", f"{max(bal, 0):,.0f}"))
+        rows = [("monthly payment", f"{pay:,.2f}"), ("total paid", f"{pay * n:,.0f}"), ("of which interest", f"{pay * n - p:,.0f}"),
+                ("interest share", f"{(pay * n - p) / (pay * n) * 100:.1f}%")]
+        head = ("", "interest paid so far", "still owed")
+    else:
+        bal, put = p, p
+        for m in range(1, n + 1):
+            bal = bal * (1 + r) + dep
+            put += dep
+            if m % 12 == 0 or m == n:
+                sched.append((f"year {math.ceil(m / 12)}", f"{put:,.0f}", f"{bal:,.0f}"))
+        rows = [("final balance", f"{bal:,.0f}"), ("paid in", f"{put:,.0f}"), ("interest earned", f"{bal - put:,.0f}")]
+        head = ("", "paid in", "balance")
+    if len(sched) > 12:
+        sched = sched[:5] + [("…", "", "")] + sched[-5:]
+    return table(rows) + "\n\n" + table(sched, head) + "\n\nMonthly compounding, fixed rate, no fees or tax."
