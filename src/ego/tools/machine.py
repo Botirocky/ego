@@ -719,3 +719,76 @@ def journal_errors(period):
     if "-b" in span and os.geteuid() != 0 and "Hint" in r.stderr:
         out += "\n\n! Only your own and world-readable messages: add yourself to the systemd-journal group for all of them"
     return out
+
+
+GPU_VENDORS = {"0x10de": "NVIDIA", "0x1002": "AMD", "0x8086": "Intel", "0x14e4": "Broadcom", "0x1af4": "virtio", "0x15ad": "VMware"}
+
+
+def _nvidia_rows(gpus: str, apps: str) -> str:
+    def val(x, unit=""):
+        x = x.strip()
+        return "-" if not x or x.startswith("[") else f"{float(x):.0f}{unit}" if re.fullmatch(r"[\d.]+", x) else x
+
+    out = []
+    for ln in gpus.strip().splitlines():
+        f = [x.strip() for x in ln.split(",")]
+        if len(f) < 10:
+            continue
+        name, drv, temp, util, used, total, draw, limit, fan, pstate = f[:10]
+        mem = f"{val(used)} / {val(total)} MiB" + (f" ({float(used) / float(total) * 100:.0f}%)" if re.fullmatch(r"[\d.]+", used) and re.fullmatch(r"[\d.]+", total) and float(total) else "")
+        out.append(table([("driver", drv), ("temperature", val(temp, " °C")), ("load", val(util, "%")), ("memory", mem),
+                          ("power", val(draw, " W") + (f" of {val(limit, ' W')}" if val(limit) != "-" else "")), ("fan", val(fan, "%")),
+                          ("state", pstate + (" (idle)" if pstate in ("P8", "P12") else " (full speed)" if pstate == "P0" else ""))], (name, "")))
+    procs = [[x.strip() for x in ln.split(",")] for ln in apps.strip().splitlines() if ln.count(",") >= 2]
+    if procs:
+        out.append(table([(p[0], Path(p[1]).name or p[1], f"{val(p[2])} MiB") for p in sorted(procs, key=lambda p: -float(p[2]) if re.fullmatch(r"[\d.]+", p[2]) else 0)],
+                         ("pid", "program", "GPU memory")))
+    return "\n\n".join(out)
+
+
+def _drm_cards() -> list[tuple[str, ...]]:
+    rows = []
+    for card in sorted(Path("/sys/class/drm").glob("card[0-9]*")):
+        dev = card / "device"
+        if "-" in card.name or not (dev / "vendor").exists():
+            continue
+        vendor = (dev / "vendor").read_text().strip()
+        drv = (dev / "driver").resolve().name if (dev / "driver").exists() else "-"
+        busy = (dev / "gpu_busy_percent").read_text().strip() + "%" if (dev / "gpu_busy_percent").exists() else "-"
+        mem = "-"
+        if (dev / "mem_info_vram_used").exists():
+            u, t = (int((dev / f"mem_info_vram_{k}").read_text()) for k in ("used", "total"))
+            mem = f"{u >> 20} / {t >> 20} MiB"
+        temp = "-"
+        for h in (dev / "hwmon").glob("hwmon*/temp1_input") if (dev / "hwmon").exists() else []:
+            temp = f"{int(h.read_text()) / 1000:.0f} °C"
+        screens = [c.name.split("-", 1)[1] for c in Path("/sys/class/drm").glob(card.name + "-*") if (c / "status").exists() and (c / "status").read_text().strip() == "connected"]
+        rows.append((card.name, GPU_VENDORS.get(vendor, vendor), (dev / "device").read_text().strip(), drv, busy, mem, temp, ", ".join(screens) or "-"))
+    return rows
+
+
+@tool("gpu", "furnace", "Graphics cards", "machine", "Every GPU with its driver, load, memory, temperature, power and connected screens, plus which programs use NVIDIA memory")
+def gpu():
+    import shutil
+    import subprocess
+
+    parts = []
+    if shutil.which("nvidia-smi"):
+        try:
+            q = ["nvidia-smi", "--format=csv,noheader,nounits"]
+            g = subprocess.run(q + ["--query-gpu=name,driver_version,temperature.gpu,utilization.gpu,memory.used,memory.total,power.draw,power.limit,fan.speed,pstate"],
+                               capture_output=True, text=True, timeout=20)
+            a = subprocess.run(q + ["--query-compute-apps=pid,process_name,used_memory"], capture_output=True, text=True, timeout=20)
+            if g.returncode == 0 and g.stdout.strip():
+                parts.append(_nvidia_rows(g.stdout, a.stdout))
+            else:
+                parts.append("! nvidia-smi failed: " + (g.stderr or g.stdout).strip().splitlines()[-1] if (g.stderr or g.stdout).strip() else "! nvidia-smi failed")
+        except subprocess.TimeoutExpired:
+            parts.append("! nvidia-smi did not answer within 20 s (the GPU may be asleep or the driver stuck)")
+    if Path("/sys/class/drm").is_dir():
+        cards = _drm_cards()
+        if cards:
+            parts.append(table(cards, ("card", "vendor", "id", "driver", "load", "memory", "temp", "screens")))
+    if not parts:
+        raise ToolError("No GPU information here (no nvidia-smi and no /sys/class/drm)")
+    return "\n\n".join(parts)
