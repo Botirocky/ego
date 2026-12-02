@@ -1224,3 +1224,40 @@ def workdays(start, end, holidays, extra):
     if hol:
         rows.append(("which", ", ".join(x.isoformat() for x in hol[:12]) + (" …" if len(hol) > 12 else "")))
     return table(rows) + "\n\nSwapped working Saturdays are not included: add them by hand if your workplace has them."
+
+
+@tool("power-cost", "meter", "Electricity cost", "data", "What devices cost to run per day, month and year from their watts and hours, with the total and the biggest eater",
+      text("devices", "One device per line: name, watts, hours a day (Pi 5W / server 45 W 24h / TV 90W 3h)"),
+      line("price", "Price per kWh", "70"), line("hours", "Hours a day when a line has none", "24"))
+def power_cost(devices, price, hours):
+    p, default_h = _pnum(price, "price"), _pnum(hours, "hours")
+    if p < 0 or not 0 < default_h <= 24:
+        raise ToolError("price must not be negative, hours must be between 0 and 24")
+    rows, total = [], 0.0
+    for n, ln in enumerate(required(devices, "devices").splitlines(), 1):
+        if not ln.strip():
+            continue
+        w = re.search(r"(\d+(?:[.,]\d+)?)\s*(k?)w\b", ln, re.I) or re.search(r"(\d+(?:[.,]\d+)?)()\s*$", ln)
+        if not w:
+            raise ToolError(f"line {n}: no watts found (write 5 W)")
+        watts = float(w.group(1).replace(",", ".")) * (1000 if w.group(2) else 1)
+        h = re.search(r"(\d+(?:[.,]\d+)?)\s*h\b", ln, re.I)
+        hrs = float(h.group(1).replace(",", ".")) if h else default_h
+        if not 0 < hrs <= 24:
+            raise ToolError(f"line {n}: hours must be between 0 and 24")
+        name = re.sub(r"\s+", " ", ln[:min(w.start(), h.start() if h else len(ln))]).strip(" -:,") or f"device {n}"
+        kwh = watts * hrs / 1000
+        total += kwh
+        rows.append([name, f"{watts:g} W", f"{hrs:g} h", kwh])
+    if not rows:
+        raise ToolError("No devices")
+
+    def money(x):
+        return f"{x:,.0f}" if x >= 100 else f"{x:,.2f}"
+
+    out = [(r[0], r[1], r[2], f"{r[3] * 365:.0f} kWh", money(r[3] * p), money(r[3] * p * 365 / 12), money(r[3] * p * 365)) for r in rows]
+    if len(rows) > 1:
+        out.append(("total", "", "", f"{total * 365:.0f} kWh", money(total * p), money(total * p * 365 / 12), money(total * p * 365)))
+    body = table(out, ("device", "power", "on", "per year", "day", "month", "year"))
+    top = max(rows, key=lambda r: r[3])
+    return body + (f"\n\n{top[0]} is {top[3] / total * 100:.0f}% of the bill" if len(rows) > 1 and total else "") + f"\nprice {p:g} per kWh"

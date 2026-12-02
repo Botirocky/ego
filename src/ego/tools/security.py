@@ -1578,3 +1578,51 @@ def sudoers(data):
     order = {"high": 0, "medium": 1, "low": 2, "info": 3}
     rows.sort(key=lambda r: order[r[2]])
     return f"{len(files)} file{'s' * (len(files) != 1)}\n\n" + table(rows, ("where", "who", "level", "finding"))
+
+
+SVG_RULES = [
+    (re.compile(r"<script\b", re.I), "high", "<script> runs when the SVG is opened directly or inlined"),
+    (re.compile(r"\son[a-z]+\s*=", re.I), "high", "event handler attribute (onload, onclick…) runs script"),
+    (re.compile(r"(?:href|src|values|to|from)\s*=\s*[\"']?\s*(?:javascript|vbscript):", re.I), "high", "javascript: link"),
+    (re.compile(r"data:text/html|data:image/svg\+xml", re.I), "high", "embedded HTML or SVG document in a data: URI"),
+    (re.compile(r"<!ENTITY", re.I), "high", "XML entity: can read local files (XXE) or blow up memory in some parsers"),
+    (re.compile(r"<foreignObject\b", re.I), "medium", "<foreignObject> embeds HTML inside the image"),
+    (re.compile(r"<(?:iframe|embed|object)\b", re.I), "medium", "embedded frame or plugin"),
+    (re.compile(r"<\?xml-stylesheet", re.I), "medium", "external stylesheet processing instruction"),
+    (re.compile(r"(?:href|src)\s*=\s*[\"']\s*(?:https?:)?//", re.I), "medium", "loads a remote resource (tracking pixel or swap-out)"),
+    (re.compile(r"@import|url\(\s*[\"']?\s*(?:https?:)?//", re.I), "medium", "CSS loads a remote resource"),
+    (re.compile(r"<!DOCTYPE", re.I), "info", "DOCTYPE declaration"),
+    (re.compile(r"<set\b|<animate\b[^>]*attributeName\s*=\s*[\"']?(?:href|xlink:href)", re.I), "medium", "animation that rewrites a link target"),
+]
+
+
+def _svg_findings(src: str) -> list[tuple[str, str, str, str]]:
+    found = []
+    for n, ln in enumerate(src.splitlines(), 1):
+        for rx, level, why in SVG_RULES:
+            m = rx.search(ln)
+            if m:
+                snip = ln[max(m.start() - 10, 0):m.end() + 30].strip()
+                found.append((level, str(n), why, snip[:60]))
+    order = {"high": 0, "medium": 1, "info": 2}
+    return sorted(found, key=lambda r: (order[r[0]], int(r[1])))
+
+
+@tool("svg-audit", "veneer", "SVG audit", "security", "Find what makes an SVG unsafe to upload or inline: scripts, event handlers, javascript: links, XML entities, foreignObject and remote loads",
+      text("data", "SVG text, or the path of the file"))
+def svg_audit(data):
+    src = required(data, "SVG")
+    one = src.strip()
+    if "\n" not in one and len(one) < 4096 and Path(one).expanduser().is_file():
+        p = Path(one).expanduser()
+        if p.stat().st_size > 20_000_000:
+            raise ToolError("File too large (limit 20 MB)")
+        src = p.read_text(errors="replace")
+    if not re.search(r"<svg\b", src, re.I):
+        raise ToolError("No <svg> element found")
+    rows = _svg_findings(src)
+    if not rows:
+        return "Nothing risky: no scripts, handlers, entities, embedded documents or remote loads"
+    high = sum(r[0] == "high" for r in rows)
+    head = f"{len(rows)} findings, {high} high" + (": do not serve this file as image/svg+xml or inline it without sanitising" if high else "")
+    return head + "\n\n" + table(rows, ("level", "line", "why", "text"))

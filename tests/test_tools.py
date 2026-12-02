@@ -1349,3 +1349,38 @@ def test_tools_0_32(tmp_path):
     assert "systemctl can open" in out and "wildcard" in out and "not a full path" in out and "less can open" in out
     assert out.index("high") < out.index("medium") < out.index("info")
     assert "nothing risky" in go("sudoers", data="bob ALL=(root) /usr/bin/id\n")
+
+
+def test_tools_0_33(tmp_path):
+    from ego.tools.machine import _nvidia_rows
+
+    out = go("msgpack", data="82a161c3a162920102")
+    assert json.loads(out.rsplit("\n\n", 1)[0]) == {"a": True, "b": [1, 2]} and "one item" in out
+    assert "2020-09-13T12:26:40Z" in go("msgpack", data="d6ff5f5e1000")
+    assert "a stream of 2 items" in go("msgpack", data="01c0") and "h'0001'" in go("msgpack", data="c4020001")
+    assert "-8589934592" in go("msgpack", data="d3fffffffe00000000")
+    for bad in ("c1", "9201", "zz!"):
+        with pytest.raises(ToolError):
+            go("msgpack", data=bad)
+    out = go("set-cookie", data="Set-Cookie: sessionid=abc; Path=/; SameSite=None\n"
+             "set-cookie: __Host-x=1; Secure; Path=/app; HttpOnly; SameSite=Lax\n"
+             "pref=dark; Secure; HttpOnly; SameSite=Strict; Max-Age=99999999; Domain=example.com\n")
+    assert "3 cookies, 6 findings" in out and "without Secure: browsers drop it" in out and "__Host- needs" in out and "400 days" in out
+    assert "All cookies" in go("set-cookie", data="id=1; Secure; HttpOnly; SameSite=Lax; Max-Age=3600")
+    with pytest.raises(ToolError):
+        go("set-cookie", data="nothing here")
+    f = tmp_path / "x.svg"
+    f.write_text('<svg onload="a()">\n<script>b()</script>\n<!ENTITY x SYSTEM "file:///etc/passwd">\n<image href="https://t/p.png"/>\n</svg>\n')
+    out = go("svg-audit", data=str(f))
+    assert "4 findings, 3 high" in out and "XXE" in out and "remote" in out and out.index("high") < out.index("medium")
+    assert "Nothing risky" in go("svg-audit", data='<svg><rect width="1"/></svg>')
+    with pytest.raises(ToolError):
+        go("svg-audit", data="<html></html>")
+    out = _nvidia_rows("RTX, 600.1, 55.3, 14, 4000, 8000, 19.75, [N/A], [N/A], P8\n", "12, /usr/bin/python3, 4000\n9, /x/y, 7\n")
+    assert "55 °C" in out and "4000 / 8000 MiB (50%)" in out and "20 W" in out and "P8 (idle)" in out and out.index("python3") < out.index("7 MiB")
+    out = go("power-cost", devices="Pi 5W\nserver 45 W 24h\nTV 90W 3h", price="70", hours="24")
+    assert "37,559" in out and "server is 73%" in out and "3,066" in out
+    assert "total" not in go("power-cost", devices="lamp 1 kW 1h", price="100", hours="24")
+    for bad in ({"devices": "lamp", "price": "70", "hours": "24"}, {"devices": "x 5W 30h", "price": "70", "hours": "24"}):
+        with pytest.raises(ToolError):
+            go("power-cost", **bad)

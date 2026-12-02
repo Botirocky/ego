@@ -757,3 +757,101 @@ def decompress(data):
             body = "binary content, first bytes: " + out[:64].hex(" ")
         return f"{head}\n\n{body[:50_000]}" + ("\n… (cut at 50 000 characters)" if len(body) > 50_000 else "")
     raise ToolError("Not gzip, zlib, deflate, bzip2 or xz data")
+
+
+def _msgpack(buf: bytes, i: int, depth: int = 0):
+    if depth > 64:
+        raise ToolError("Nested too deep")
+    if i >= len(buf):
+        raise ToolError("Cut short: the data ends inside an item")
+    b = buf[i]
+    i += 1
+
+    def take(n):
+        if i + n > len(buf):
+            raise ToolError("Cut short: the data ends inside an item")
+        return buf[i:i + n]
+
+    def seq(n, i, pairs=False):
+        out = {} if pairs else []
+        for _ in range(n):
+            k, i = _msgpack(buf, i, depth + 1)
+            if pairs:
+                v, i = _msgpack(buf, i, depth + 1)
+                out[k if isinstance(k, (str, int, float, bool)) or k is None else repr(k)] = v
+            else:
+                out.append(k)
+        return out, i
+
+    if b <= 0x7F:
+        return b, i
+    if b >= 0xE0:
+        return b - 256, i
+    if 0x80 <= b <= 0x8F:
+        return seq(b & 0x0F, i, True)
+    if 0x90 <= b <= 0x9F:
+        return seq(b & 0x0F, i)
+    if 0xA0 <= b <= 0xBF:
+        n = b & 0x1F
+        return take(n).decode("utf-8", "replace"), i + n
+    if b in (0xC0, 0xC2, 0xC3):
+        return {0xC0: None, 0xC2: False, 0xC3: True}[b], i
+    fixed = {0xCC: ">B", 0xCD: ">H", 0xCE: ">I", 0xCF: ">Q", 0xD0: ">b", 0xD1: ">h", 0xD2: ">i", 0xD3: ">q", 0xCA: ">f", 0xCB: ">d"}
+    if b in fixed:
+        n = struct.calcsize(fixed[b])
+        return struct.unpack(fixed[b], take(n))[0], i + n
+    lens = {0xC4: 1, 0xC5: 2, 0xC6: 4, 0xD9: 1, 0xDA: 2, 0xDB: 4, 0xDC: 2, 0xDD: 4, 0xDE: 2, 0xDF: 4, 0xC7: 1, 0xC8: 2, 0xC9: 4}
+    if b in lens:
+        w = lens[b]
+        n = int.from_bytes(take(w), "big")
+        i += w
+        if b in (0xDC, 0xDD):
+            return seq(n, i)
+        if b in (0xDE, 0xDF):
+            return seq(n, i, True)
+        if b in (0xC7, 0xC8, 0xC9):
+            return _msgpack_ext(struct.unpack(">b", take(1))[0], buf[i + 1:i + 1 + n], n), i + 1 + n
+        raw = take(n)
+        return (raw if b <= 0xC6 else raw.decode("utf-8", "replace")), i + n
+    if 0xD4 <= b <= 0xD8:
+        n = 1 << (b - 0xD4)
+        t = struct.unpack(">b", take(1))[0]
+        return _msgpack_ext(t, buf[i + 1:i + 1 + n], n), i + 1 + n
+    raise ToolError(f"Byte 0x{b:02x} at offset {i - 1} is not used by MessagePack")
+
+
+def _msgpack_ext(t, data, n):
+    if len(data) < n:
+        raise ToolError("Cut short: the data ends inside an item")
+    if t == -1:
+        if n == 4:
+            sec, ns = struct.unpack(">I", data)[0], 0
+        elif n == 8:
+            v = struct.unpack(">Q", data)[0]
+            sec, ns = v & 0x3FFFFFFFF, v >> 34
+        elif n == 12:
+            ns, sec = struct.unpack(">Iq", data)
+        else:
+            return {"ext -1": data}
+        return {"timestamp": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(sec)) + (f".{ns:09d}" if ns else "") + "Z"}
+    return {f"ext {t}": data}
+
+
+@tool("msgpack", "pellet", "MessagePack decoder", "encoding", "Read MessagePack (Redis, Fluentd, game saves, RPC) from hex or Base64 as JSON, with binary, ext types and timestamps shown",
+      text("data", "MessagePack (hex or Base64)"))
+def msgpack(data):
+    s = re.sub(r"\s", "", required(data, "MessagePack"))
+    try:
+        buf = bytes.fromhex(s.removeprefix("0x")) if re.fullmatch(r"(0x)?([0-9a-fA-F]{2})+", s) else base64.b64decode(
+            s + "=" * (-len(s) % 4), altchars=b"-_" if "-" in s or "_" in s else None, validate=True)
+    except (ValueError, binascii.Error):
+        raise ToolError("Not hex or Base64") from None
+    val, end = _msgpack(buf, 0)
+    if end == len(buf):
+        return json.dumps(_cbor_json(val), indent=2, ensure_ascii=False, default=str) + f"\n\n{len(buf)} bytes, one item"
+    items = [val]
+    while end < len(buf) and len(items) < 1000:
+        v, end = _msgpack(buf, end)
+        items.append(v)
+    out = json.dumps(_cbor_json(items), indent=2, ensure_ascii=False, default=str) + f"\n\n{len(buf)} bytes, a stream of {len(items)} items"
+    return out + (f"\n! stopped after 1000 items, {len(buf) - end} bytes left" if end < len(buf) else "")

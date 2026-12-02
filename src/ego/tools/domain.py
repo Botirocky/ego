@@ -903,3 +903,66 @@ def csp(target):
         rows = [_cookie_findings(c, https) for c in cookies]
         out.append(f"Cookies: {sum(r[1] != 'ok' for r in rows)} of {len(rows)} missing flags\n" + table(rows, ("cookie", "issues")))
     return "\n\n".join(out)
+
+
+def _cookie_life(attrs: dict, now: float) -> tuple[str, float | None]:
+    from email.utils import parsedate_to_datetime
+
+    if "max-age" in attrs:
+        try:
+            sec = int(attrs["max-age"])
+        except ValueError:
+            return "bad Max-Age", None
+        return ("deleted" if sec <= 0 else f"{sec / 86400:.0f} days" if sec >= 86400 else f"{sec // 60} min"), sec
+    if "expires" in attrs:
+        try:
+            sec = parsedate_to_datetime(attrs["expires"]).timestamp() - now
+        except (TypeError, ValueError):
+            return "bad Expires", None
+        return ("expired" if sec <= 0 else f"{sec / 86400:.0f} days" if sec >= 86400 else f"{max(sec, 60) // 60:.0f} min"), sec
+    return "session", None
+
+
+@tool("set-cookie", "crumb", "Set-Cookie audit", "domain", "Check Set-Cookie headers offline: Secure, HttpOnly, SameSite, __Host-/__Secure- prefix rules, Domain scope and lifetime",
+      text("data", "Set-Cookie headers, one per line (paste from DevTools or curl -I)"))
+def set_cookie(data):
+    rows, issues = [], []
+    for ln in required(data, "Set-Cookie headers").splitlines():
+        ln = re.sub(r"^\s*(?:<\s*)?set-cookie\s*:\s*", "", ln, flags=re.I).strip()
+        if not ln or "=" not in ln.split(";", 1)[0]:
+            continue
+        parts = [p.strip() for p in ln.split(";")]
+        name = parts[0].split("=", 1)[0].strip()
+        attrs = {}
+        for p in parts[1:]:
+            k, _, v = p.partition("=")
+            attrs[k.strip().lower()] = v.strip()
+        life, sec = _cookie_life(attrs, time.time())
+        secure, http_only = "secure" in attrs, "httponly" in attrs
+        same = attrs.get("samesite", "").capitalize()
+        bad = []
+        if not secure:
+            bad.append("no Secure: also sent over plain http")
+        if not http_only and re.search(r"sess|sid|auth|token|login|jwt|remember", name, re.I):
+            bad.append("looks like a session cookie but no HttpOnly: page scripts can read it")
+        if same == "None" and not secure:
+            bad.append("SameSite=None without Secure: browsers drop it")
+        elif not same:
+            bad.append("no SameSite: browsers treat it as Lax")
+        elif same not in ("Lax", "Strict", "None"):
+            bad.append(f"SameSite={attrs['samesite']} is not a valid value")
+        if name.startswith("__Host-") and (not secure or attrs.get("path") != "/" or "domain" in attrs):
+            bad.append("__Host- needs Secure, Path=/ and no Domain: browsers reject it")
+        if name.startswith("__Secure-") and not secure:
+            bad.append("__Secure- without Secure: browsers reject it")
+        if attrs.get("domain"):
+            bad.append(f"Domain={attrs['domain']}: every subdomain gets it too")
+        if sec and sec > 400 * 86400:
+            bad.append("lives longer than 400 days: browsers cut it to 400")
+        flags = " ".join(f for f, on in (("Secure", secure), ("HttpOnly", http_only), (f"SameSite={same}" if same else "", bool(same))) if on)
+        rows.append((name, life, flags or "-"))
+        issues += [f"{name}: {b}" for b in bad]
+    if not rows:
+        raise ToolError("No name=value cookies found")
+    out = f"{len(rows)} cookies, {len(issues)} findings\n\n" + table(rows, ("cookie", "lifetime", "flags"))
+    return out + ("\n\n" + "\n".join(f"! {x}" for x in issues) if issues else "\n\nAll cookies are Secure, HttpOnly where it matters, with SameSite set")
