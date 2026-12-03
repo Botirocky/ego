@@ -569,3 +569,31 @@ def similarity(a, b):
                  ("  shared words", f"{len(wa & wb)} of {len(wa | wb)}" if wa | wb else "-"),
                  ("  trigram overlap", f"{len(ga & gb) / len(ga | gb):.3f}")]
     return table(rows) + "\n\n1.000 = identical. Above ~0.9 Jaro-Winkler usually means the same name with a typo."
+
+
+@tool("markdown-toc", "contents", "Markdown contents", "text", "A table of contents from the headings of a Markdown document, with GitHub-style anchor links",
+      text("data", "Markdown"), choice("depth", "Deepest level", "3", "2", "4", "6"))
+def markdown_toc(data, depth):
+    heads, fence, seen = [], None, Counter()
+    for ln in required(data, "Markdown").splitlines():
+        s = ln.strip()
+        if m := re.match(r"(`{3,}|~{3,})", s):
+            if fence is None:
+                fence = m.group(1)[0]
+            elif s.startswith(fence * 3):
+                fence = None
+            continue
+        if fence is None and (m := re.match(r"(#{1,6})\s+(.+?)\s*#*\s*$", s)) and len(m.group(1)) <= int(depth):
+            heads.append((len(m.group(1)), m.group(2)))
+    if not heads:
+        raise ToolError("No headings found (lines that start with #)")
+    top = min(h[0] for h in heads)
+    out = []
+    for lvl, title in heads:
+        plain = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", title)
+        plain = re.sub(r"[`*_~]|<[^>]+>", "", plain)
+        slug = re.sub(r"[^\w\- ]", "", plain.lower()).replace(" ", "-")
+        n = seen[slug]
+        seen[slug] += 1
+        out.append(f"{'  ' * (lvl - top)}- [{plain}](#{slug}{f'-{n}' if n else ''})")
+    return "\n".join(out)
