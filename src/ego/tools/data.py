@@ -1261,3 +1261,179 @@ def power_cost(devices, price, hours):
     body = table(out, ("device", "power", "on", "per year", "day", "month", "year"))
     top = max(rows, key=lambda r: r[3])
     return body + (f"\n\n{top[0]} is {top[3] / total * 100:.0f}% of the bill" if len(rows) > 1 and total else "") + f"\nprice {p:g} per kWh"
+
+
+def _jd_time(j, zone):
+    from datetime import datetime, timedelta
+
+    t = datetime(2000, 1, 1, 12, tzinfo=UTC) + timedelta(days=j - 2451545)
+    return t.astimezone(zone) if zone else t.astimezone()
+
+
+def _sun_events(day, lat, lon):
+    n = day.toordinal() - date(2000, 1, 1).toordinal()
+    js = n - lon / 360
+    m = math.radians((357.5291 + 0.98560028 * js) % 360)
+    c = 1.9148 * math.sin(m) + 0.02 * math.sin(2 * m) + 0.0003 * math.sin(3 * m)
+    lam = math.radians((math.degrees(m) + c + 180 + 102.9372) % 360)
+    transit = 2451545 + js + 0.0053 * math.sin(m) - 0.0069 * math.sin(2 * lam)
+    dec = math.asin(math.sin(lam) * math.sin(math.radians(23.4397)))
+    phi = math.radians(lat)
+    out = {}
+    for name, h0 in (("sunrise", -0.833), ("civil", -6), ("nautical", -12), ("astronomical", -18)):
+        cw = (math.sin(math.radians(h0)) - math.sin(phi) * math.sin(dec)) / (math.cos(phi) * math.cos(dec))
+        if cw > 1:
+            out[name] = "below"
+        elif cw < -1:
+            out[name] = "above"
+        else:
+            w = math.degrees(math.acos(cw)) / 360
+            out[name] = (transit - w, transit + w)
+    return transit, out
+
+
+def _moon(j):
+    t = (j - 2451545) / 36525
+    d = (297.8501921 + 445267.1114034 * t) % 360
+    m = math.radians(357.5291092 + 35999.0502909 * t)
+    mp = math.radians(134.9633964 + 477198.8675055 * t)
+    dr = math.radians(d)
+    i = 180 - d - 6.289 * math.sin(mp) + 2.1 * math.sin(m) - 1.274 * math.sin(2 * dr - mp) - 0.658 * math.sin(2 * dr) - 0.214 * math.sin(2 * mp) - 0.11 * math.sin(dr)
+    lit = (1 + math.cos(math.radians(i))) / 2
+    names = ["new moon", "waxing crescent", "first quarter", "waxing gibbous", "full moon", "waning gibbous", "last quarter", "waning crescent"]
+    return lit, d / 360 * 29.530589, names[int((d + 22.5) % 360 // 45)]
+
+
+@tool("sky", "nightfall", "Sun and moon", "data", "Sunrise, sunset, civil, nautical and astronomical twilight, the dark hours for stargazing, and the moon phase for a place and day, offline",
+      line("place", "Latitude, longitude", "47.50, 19.04"), line("day", "Date, empty for today", ""), line("zone", "Time zone", "local"))
+def sky(place, day, zone):
+    from datetime import datetime, timedelta
+
+    m = re.fullmatch(r"\s*(-?\d+(?:\.\d+)?)\s*[,; ]\s*(-?\d+(?:\.\d+)?)\s*", required(place, "place"))
+    if not m:
+        raise ToolError("Write the place as latitude, longitude (47.50, 19.04)")
+    lat, lon = float(m.group(1)), float(m.group(2))
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        raise ToolError("Latitude must be -90..90 and longitude -180..180")
+    try:
+        d = date.fromisoformat(day.strip().replace("/", "-")) if day.strip() else date.today()
+    except ValueError:
+        raise ToolError("Use a date like 2026-12-21") from None
+    z, zname = _zone(zone)
+    transit, ev = _sun_events(d, lat, lon)
+
+    def hm(j):
+        return _jd_time(j, z).strftime("%H:%M")
+
+    labels = {"astronomical": "astronomical", "nautical": "nautical", "civil": "civil", "sunrise": "sun"}
+    rows = []
+    for k in ("astronomical", "nautical", "civil", "sunrise"):
+        v = ev[k]
+        rows.append((labels[k] + (" dawn" if k != "sunrise" else "rise"), hm(v[0]) if isinstance(v, tuple) else "-"))
+    rows.append(("solar noon", hm(transit)))
+    for k in ("sunrise", "civil", "nautical", "astronomical"):
+        v = ev[k]
+        rows.append((labels[k] + (" dusk" if k != "sunrise" else "set"), hm(v[1]) if isinstance(v, tuple) else "-"))
+    sr = ev["sunrise"]
+    if isinstance(sr, tuple):
+        mins = round((sr[1] - sr[0]) * 1440)
+        rows.append(("day length", f"{mins // 60} h {mins % 60:02d} min"))
+    else:
+        rows.append(("day length", "24 h (midnight sun)" if sr == "above" else "0 h (polar night)"))
+    ast = ev["astronomical"]
+    _, nxt = _sun_events(d + timedelta(days=1), lat, lon)
+    if isinstance(ast, tuple) and isinstance(nxt["astronomical"], tuple):
+        dark = round((nxt["astronomical"][0] - ast[1]) * 1440)
+        rows.append(("full darkness", f"{hm(ast[1])} - {hm(nxt['astronomical'][0])} ({dark // 60} h {dark % 60:02d} min)"))
+    else:
+        rows.append(("full darkness", "none: the sky never gets fully dark" if ast == "above" else "all night"))
+    lit, age, phase = _moon(transit + 0.5)
+    rows += [("moon", f"{phase}, {lit * 100:.0f}% lit, {age:.1f} days old")]
+    note = "\n\nTimes are within about a minute; mountains and refraction can shift them. Moon is at local midnight."
+    if lit > 0.6:
+        note += "\nBright moon: faint galaxies and nebulae will be washed out."
+    return f"{lat:g}, {lon:g} on {d.isoformat()} ({zname})\n\n" + table(rows) + note
+
+
+@tool("contrast", "glare", "Color contrast", "data", "WCAG 2 contrast between a text color and its background, which levels pass, and the nearest text color that would pass",
+      line("fg", "Text color", "#777777"), line("bg", "Background", "#ffffff"))
+def contrast(fg, bg):
+    import colorsys
+
+    a, b = _rgb(fg), _rgb(bg)
+    lb = _lum(b)
+
+    def ratio(x):
+        hi, lo = sorted((_lum(x), lb), reverse=True)
+        return (hi + 0.05) / (lo + 0.05)
+
+    r = ratio(a)
+    checks = [("AA body text", 4.5), ("AA large text (24 px, or 19 px bold)", 3), ("AAA body text", 7), ("AAA large text", 4.5), ("icons, borders, inputs", 3)]
+    rows = [(name, f"needs {need:g}:1", "pass" if r >= need else "FAIL") for name, need in checks]
+    out = f"{r:.2f}:1\n\n" + table(rows, ("use", "", ""))
+    if r < 4.5:
+        h, l, s = colorsys.rgb_to_hls(*(c / 255 for c in a))
+        best = None
+        for step in range(1, 101):
+            for nl in (l - step / 100, l + step / 100):
+                if 0 <= nl <= 1:
+                    c = tuple(round(v * 255) for v in colorsys.hls_to_rgb(h, nl, s))
+                    if ratio(c) >= 4.5:
+                        best = c
+                        break
+            if best:
+                break
+        if best:
+            out += f"\n\nNearest text color for AA: #{best[0]:02x}{best[1]:02x}{best[2]:02x} ({ratio(best):.2f}:1, same hue)"
+    return out
+
+
+RACES = {"5k": 5, "10k": 10, "half": 21.0975, "half marathon": 21.0975, "marathon": 42.195}
+
+
+def _runclock(v, what):
+    p = v.strip().split(":")
+    try:
+        nums = [float(x) for x in p]
+    except ValueError:
+        raise ToolError(f"{what}: use h:mm:ss or mm:ss") from None
+    if not 1 <= len(nums) <= 3 or any(x < 0 for x in nums):
+        raise ToolError(f"{what}: use h:mm:ss or mm:ss")
+    s = 0.0
+    for x in nums:
+        s = s * 60 + x
+    return s * (60 if len(nums) == 1 else 1)
+
+
+def _hms(s):
+    s = round(s)
+    return f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60}:{s % 60:02d}"
+
+
+@tool("pace", "stride", "Running pace", "data", "Pace, speed or finish time from the other two, per km and per mile, plus predicted 5k, 10k, half and marathon times",
+      line("distance", "Distance (10 km, 5 mi, half, marathon)", "10 km"), line("time", "Finish time (h:mm:ss)", "50:00"), line("pace", "Pace per km (m:ss), when time is empty", ""))
+def pace(distance, time, pace):
+    dv = required(distance, "distance").lower().strip()
+    if dv in RACES:
+        km = RACES[dv]
+    else:
+        m = re.fullmatch(r"(\d+(?:[.,]\d+)?)\s*(km|k|mi|miles?|m)?", dv)
+        if not m:
+            raise ToolError("distance: write 10 km, 5 mi, 800 m, half or marathon")
+        x = float(m.group(1).replace(",", "."))
+        km = x * 1.609344 if (m.group(2) or "").startswith("mi") else x / 1000 if m.group(2) == "m" else x
+    if km <= 0:
+        raise ToolError("distance must be more than 0")
+    if time.strip():
+        total = _runclock(time, "time")
+    elif pace.strip():
+        total = _runclock(pace, "pace") * km
+    else:
+        raise ToolError("Give the finish time or the pace")
+    if total <= 0:
+        raise ToolError("time must be more than 0")
+    per_km = total / km
+    rows = [("distance", f"{km:g} km ({km / 1.609344:.2f} mi)"), ("time", _hms(total)), ("pace", f"{_hms(per_km)} /km   {_hms(per_km * 1.609344)} /mi"),
+            ("speed", f"{km / total * 3600:.2f} km/h   {km / 1.609344 / total * 3600:.2f} mph")]
+    preds = [(name, _hms(total * (d / km) ** 1.06)) for name, d in (("5k", 5), ("10k", 10), ("half marathon", 21.0975), ("marathon", 42.195))]
+    return table(rows) + "\n\nPredicted (Riegel formula, assumes you trained for the distance)\n" + table(preds)

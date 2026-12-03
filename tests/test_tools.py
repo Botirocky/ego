@@ -1384,3 +1384,28 @@ def test_tools_0_33(tmp_path):
     for bad in ({"devices": "lamp", "price": "70", "hours": "24"}, {"devices": "x 5W 30h", "price": "70", "hours": "24"}):
         with pytest.raises(ToolError):
             go("power-cost", **bad)
+
+
+def test_tools_0_34():
+    out = go("sky", place="51.48, 0", day="2026-12-21", zone="UTC")
+    assert "sunrise            08:03" in out and "sunset             15:52" in out and "94% lit" in out and "Bright moon" in out
+    assert "midnight sun" in go("sky", place="78.2, 15.6", day="2026-06-21", zone="UTC")
+    assert "polar night" in go("sky", place="78.2, 15.6", day="2026-12-21", zone="UTC")
+    for bad in ({"place": "here"}, {"place": "95, 0"}, {"place": "1, 1", "day": "tomorrow"}):
+        with pytest.raises(ToolError):
+            go("sky", **bad)
+    out = go("contrast", fg="#777777", bg="#ffffff")
+    assert out.startswith("4.48:1") and "AA body text" in out and "FAIL" in out and "#747474" in out
+    assert "21.00:1" in go("contrast", fg="#000", bg="#fff") and "Nearest" not in go("contrast", fg="#000", bg="#fff")
+    out = go("pace", distance="10 km", time="50:00", pace="")
+    assert "5:00 /km" in out and "12.00 km/h" in out and "marathon       3:50:01" in out
+    assert "1:45:29" in go("pace", distance="half", time="", pace="5:00")
+    assert "3.11 mi" in go("pace", distance="5000 m", time="25:00", pace="")
+    for bad in ({"distance": "far", "time": "1:00"}, {"distance": "5 km", "time": "", "pace": ""}, {"distance": "5 km", "time": "a:b"}):
+        with pytest.raises(ToolError):
+            go("pace", **bad)
+    out = go("markdown-toc", data="# Title\n## Install & run\n```\n# not a heading\n```\n## Install & run\n### [Link](x) `code`\n#### deep", depth="3")
+    assert out.splitlines() == ["- [Title](#title)", "  - [Install & run](#install--run)", "  - [Install & run](#install--run-1)", "    - [Link code](#link-code)"]
+    with pytest.raises(ToolError):
+        go("markdown-toc", data="no headings", depth="3")
+    assert "swap used" in go("swap")

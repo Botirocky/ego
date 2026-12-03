@@ -792,3 +792,48 @@ def gpu():
     if not parts:
         raise ToolError("No GPU information here (no nvidia-smi and no /sys/class/drm)")
     return "\n\n".join(parts)
+
+
+@tool("swap", "ballast", "Swap and zram", "machine", "Swap devices and files, zram compression, swappiness, and which programs have memory pushed out to swap")
+def swap():
+    import psutil
+
+    sm = psutil.swap_memory()
+    rows = [("swap used", f"{size(sm.used)} of {size(sm.total)}" + (f" ({sm.percent:.0f}%)" if sm.total else "")), ("RAM free", size(psutil.virtual_memory().available))]
+    sw = Path("/proc/sys/vm/swappiness")
+    if sw.exists():
+        rows.append(("swappiness", sw.read_text().strip() + "  (0-200; higher swaps sooner)"))
+    parts = []
+    swaps = Path("/proc/swaps")
+    if swaps.exists():
+        devs = [ln.split() for ln in swaps.read_text().splitlines()[1:] if ln.strip()]
+        if devs:
+            parts.append(table([(d[0], d[1], size(int(d[2]) * 1024), size(int(d[3]) * 1024), d[4]) for d in devs], ("device", "type", "size", "used", "priority")))
+        elif not sm.total:
+            parts.append("No swap at all: when RAM fills, the kernel kills programs.")
+    zr = []
+    for z in sorted(Path("/sys/block").glob("zram*")):
+        try:
+            st = (z / "mm_stat").read_text().split()
+            algo = re.search(r"\[(\w+)\]", (z / "comp_algorithm").read_text())
+            disk = int((z / "disksize").read_text())
+        except OSError:
+            continue
+        orig, comp = int(st[0]), int(st[1])
+        zr.append((z.name, algo.group(1) if algo else "?", size(disk), size(orig), size(comp), f"{orig / comp:.1f}x" if comp else "-"))
+    if zr:
+        parts.append(table(zr, ("zram", "algorithm", "size", "stored", "in RAM", "ratio")))
+    procs = []
+    for st in Path("/proc").glob("[0-9]*/status"):
+        try:
+            txt = st.read_text()
+        except OSError:
+            continue
+        m = re.search(r"^VmSwap:\s+(\d+) kB", txt, re.M)
+        if m and int(m.group(1)) > 0:
+            name = re.search(r"^Name:\s+(.*)$", txt, re.M)
+            procs.append((int(m.group(1)) * 1024, st.parent.name, name.group(1) if name else "?"))
+    if procs:
+        procs.sort(reverse=True)
+        parts.append("Most swapped out\n" + table([(n, p, size(b)) for b, p, n in procs[:10]], ("program", "pid", "in swap")))
+    return "\n\n".join([table(rows)] + parts)
