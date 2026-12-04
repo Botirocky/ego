@@ -1409,3 +1409,39 @@ def test_tools_0_34():
     with pytest.raises(ToolError):
         go("markdown-toc", data="no headings", depth="3")
     assert "swap used" in go("swap")
+
+
+def test_tools_0_35(tmp_path):
+    g = tmp_path / "t.gpx"
+    g.write_bytes(b'<gpx xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg>'
+                  b'<trkpt lat="47" lon="19"><ele>100</ele><time>2026-12-01T10:00:00Z</time></trkpt>'
+                  b'<trkpt lat="47.009" lon="19"><ele>101</ele><time>2026-12-01T10:05:00Z</time></trkpt>'
+                  b'<trkpt lat="47.018" lon="19"><ele>110</ele><time>2026-12-01T10:06:00Z</time></trkpt>'
+                  b'</trkseg></trk></gpx>')
+    out = go("gpx", path=str(g))
+    assert "distance      2.00 km" in out and "climb         10 m" in out and "duration      0:06:00" in out and "moving time   0:01:00" in out
+    (tmp_path / "e.gpx").write_bytes(b"<gpx></gpx>")
+    with pytest.raises(ToolError):
+        go("gpx", path=str(tmp_path / "e.gpx"))
+    v = tmp_path / "c.vcf"
+    v.write_bytes(b"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Anna Kiss\r\nTEL:+36 30 123 4567\r\nEND:VCARD\r\n"
+                  b"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Bea\r\nTEL:06301234567\r\nEMAIL:b@x.hu\r\nEND:VCARD\r\n"
+                  b"BEGIN:VCARD\r\nVERSION:4.0\r\nEMAIL:B@X.hu\r\nEND:VCARD\r\n")
+    out = go("vcard", path=str(v))
+    assert "contacts        3" in out and "no name         1" in out and "Anna Kiss, Bea" in out and "(no name #3), Bea" in out
+    out = go("subtitles", data="1\n00:00:01,000 --> 00:00:02,500\nHello\n\n7\n00:00:00,300 --> 00:00:01,000\nHi\n", offset="-500ms", rate="keep")
+    assert out.startswith("1\n00:00:00,500 --> 00:00:02,000\nHello\n\n2\n00:00:00,000 --> 00:00:00,500") and "1 timestamps went below zero" in out
+    assert "00:01:02.300 --> 00:01:03.300" in go("subtitles", data="WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nx", offset="+1:02.3", rate="keep")
+    assert "00:00:26,042" in go("subtitles", data="1\n00:00:25,000 --> 00:00:26,000\nx", offset="0", rate="25 → 24")
+    for bad in ({"data": "no cues", "offset": "0"}, {"data": "1\n00:00:01,000 --> 00:00:02,000\nx", "offset": "soon"}):
+        with pytest.raises(ToolError):
+            go("subtitles", rate="keep", **bad)
+    log = tmp_path / "access.log"
+    log.write_bytes(b'1.2.3.4 - - [04/Dec/2026:10:01:02 +0100] "GET /a?x=1 HTTP/1.1" 200 512 "-" "Mozilla/5.0"\n'
+                    b'9.9.9.9 - - [04/Dec/2026:11:00:00 +0100] "GET /.env HTTP/1.1" 404 0 "-" "zgrab/0.x"\nnoise\n')
+    out = go("access-log", path=str(log))
+    assert out.startswith("2 requests from 2 addresses") and "1 lines skipped" in out and "zgrab/0.x" in out and "9.9.9.9  1" in out
+    with pytest.raises(ToolError):
+        go("access-log", path=str(tmp_path / "e.gpx"))
+    if os.name != "nt":
+        assert "deleted" in go("deleted-open")

@@ -837,3 +837,44 @@ def swap():
         procs.sort(reverse=True)
         parts.append("Most swapped out\n" + table([(n, p, size(b)) for b, p, n in procs[:10]], ("program", "pid", "in swap")))
     return "\n\n".join([table(rows)] + parts)
+
+
+@tool("deleted-open", "phantoms", "Deleted but open files", "machine", "Files that were deleted but a running program still holds open: their disk space only comes back when that program closes them")
+def deleted_open(root="/"):
+    if os.name == "nt":
+        raise ToolError("This reads Linux /proc: Windows does not let you delete files that are open")
+    proc = Path(root) / "proc"
+    rows, total, denied, seen = [], 0, 0, set()
+    for fd_dir in proc.glob("[0-9]*/fd"):
+        try:
+            fds = list(fd_dir.iterdir())
+        except OSError:
+            denied += 1
+            continue
+        pid = fd_dir.parent.name
+        try:
+            name = (fd_dir.parent / "comm").read_text().strip()
+        except OSError:
+            name = "?"
+        for fd in fds:
+            try:
+                target = os.readlink(fd)
+                if not target.endswith(" (deleted)") or target.startswith(("/memfd:", "/dev/", "/SYSV")):
+                    continue
+                st = fd.stat()
+            except OSError:
+                continue
+            if not st.st_size or (st.st_dev, st.st_ino) in seen:
+                continue
+            seen.add((st.st_dev, st.st_ino))
+            total += st.st_size
+            rows.append((st.st_size, pid, name, target[:-10][:70]))
+    rows.sort(reverse=True)
+    if not rows:
+        out = "No deleted files are being held open."
+    else:
+        out = f"{len(rows)} deleted files still take {size(total)}\n\n" + table([(size(s), p, n, t) for s, p, n, t in rows[:40]], ("size", "pid", "program", "file"))
+        out += "\n\nRestart the program to free the space. Big logs: truncate with  : > /proc/PID/fd/N  instead."
+    if denied:
+        out += f"\n\n{denied} processes were not readable: run as root to see every program."
+    return out
