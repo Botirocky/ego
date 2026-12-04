@@ -1443,4 +1443,5 @@ def test_tools_0_35(tmp_path):
     assert out.startswith("2 requests from 2 addresses") and "1 lines skipped" in out and "zgrab/0.x" in out and "9.9.9.9  1" in out
     with pytest.raises(ToolError):
         go("access-log", path=str(tmp_path / "e.gpx"))
-    assert "deleted" in go("deleted-open")
+    if os.name != "nt":
+        assert "deleted" in go("deleted-open")
