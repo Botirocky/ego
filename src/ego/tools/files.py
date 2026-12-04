@@ -1667,3 +1667,120 @@ def iso_image(path):
     if blocks * bsize > p.stat().st_size:
         rows.append(("! warning", "the file is smaller than the volume: the download is incomplete"))
     return table(rows)
+
+
+def _hav(a, b):
+    la1, lo1, la2, lo2 = map(math.radians, (a[0], a[1], b[0], b[1]))
+    h = math.sin((la2 - la1) / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin((lo2 - lo1) / 2) ** 2
+    return 2 * 6371008.8 * math.asin(math.sqrt(h))
+
+
+@tool("gpx", "trek", "GPX track", "file", "A GPS track (.gpx): distance, climb and descent, duration, moving time, pace and highest point",
+      path("path", ".gpx file"))
+def gpx(path):
+    import xml.etree.ElementTree as ET
+    from datetime import datetime
+
+    try:
+        root = ET.parse(file(path, 200_000_000)).getroot()
+    except ET.ParseError as e:
+        raise ToolError(f"Not valid XML: {e}") from None
+    pts = []
+    for el in root.iter():
+        if el.tag.rsplit("}", 1)[-1] not in ("trkpt", "rtept"):
+            continue
+        try:
+            lat, lon = float(el.get("lat")), float(el.get("lon"))
+        except (TypeError, ValueError):
+            continue
+        ele = when = None
+        for c in el:
+            tag = c.tag.rsplit("}", 1)[-1]
+            try:
+                if tag == "ele":
+                    ele = float(c.text)
+                elif tag == "time":
+                    when = datetime.fromisoformat(c.text.strip().replace("Z", "+00:00"))
+            except (TypeError, ValueError, AttributeError):
+                pass
+        pts.append((lat, lon, ele, when))
+    if len(pts) < 2:
+        raise ToolError("No track points found (trkpt or rtept)")
+    dist = moving = mdist = climb = drop = 0.0
+    ref = next((p[2] for p in pts if p[2] is not None), None)
+    for a, b in zip(pts, pts[1:]):
+        d = _hav(a, b)
+        dist += d
+        if a[3] and b[3]:
+            dt = (b[3] - a[3]).total_seconds()
+            if 0 < dt <= 120 and d / dt >= 0.3:
+                moving, mdist = moving + dt, mdist + d
+        if b[2] is not None and ref is not None and abs(b[2] - ref) >= 3:
+            climb, drop = climb + max(b[2] - ref, 0), drop + max(ref - b[2], 0)
+            ref = b[2]
+    eles = [p[2] for p in pts if p[2] is not None]
+    times = [p[3] for p in pts if p[3]]
+    rows = [("points", len(pts)), ("distance", f"{dist / 1000:.2f} km"),
+            ("start", f"{pts[0][0]:.5f}, {pts[0][1]:.5f}"), ("end", f"{pts[-1][0]:.5f}, {pts[-1][1]:.5f}"),
+            ("start to end", f"{_hav(pts[0], pts[-1]) / 1000:.2f} km apart")]
+    if eles:
+        rows += [("climb", f"{climb:.0f} m"), ("descent", f"{drop:.0f} m"), ("highest", f"{max(eles):.0f} m"), ("lowest", f"{min(eles):.0f} m")]
+    if len(times) >= 2:
+        total = (times[-1] - times[0]).total_seconds()
+
+        def hms(s):
+            return f"{int(s // 3600)}:{int(s % 3600 // 60):02}:{int(s % 60):02}"
+
+        rows += [("started", times[0].isoformat(" ", "minutes")), ("duration", hms(total)), ("moving time", hms(moving))]
+        if moving and mdist:
+            pace = moving / (mdist / 1000)
+            rows += [("moving pace", f"{int(pace // 60)}:{int(pace % 60):02} /km"), ("moving speed", f"{mdist / moving * 3.6:.1f} km/h")]
+    return table(rows) + "\n\nClimb ignores wobbles under 3 m. Moving time counts gaps under 2 minutes at walking speed or faster."
+
+
+@tool("vcard", "rolodex", "Contacts file", "file", "A contacts export (.vcf): how many people, which fields they have, entries with no name, and duplicate phones or e-mails",
+      path("path", ".vcf file"))
+def vcard(path):
+    raw = file(path, 100_000_000).read_text(errors="replace")
+    raw = re.sub(r"\r?\n[ \t]", "", raw)
+    cards, cur = [], None
+    for ln in raw.splitlines():
+        u = ln.strip().upper()
+        if u == "BEGIN:VCARD":
+            cur = []
+        elif u == "END:VCARD" and cur is not None:
+            cards.append(cur)
+            cur = None
+        elif cur is not None and ":" in ln:
+            k, v = ln.split(":", 1)
+            cur.append((k.split(";")[0].split(".")[-1].upper(), k.upper(), v.strip()))
+    if not cards:
+        raise ToolError("No contacts found (BEGIN:VCARD … END:VCARD)")
+    fields, versions, phones, mails = Counter(), Counter(), defaultdict(set), defaultdict(set)
+    nameless, photos, names = 0, 0, Counter()
+    for i, c in enumerate(cards):
+        keys = {k for k, _, _ in c}
+        fields.update(keys)
+        versions.update(v for k, _, v in c if k == "VERSION")
+        name = next((v for k, _, v in c if k == "FN" and v), "") or " ".join(p for p in next((v for k, _, v in c if k == "N"), "").split(";")[1::-1] if p)
+        if not name:
+            nameless += 1
+        if "PHOTO" in keys:
+            photos += 1
+        label = name or f"(no name #{i + 1})"
+        names[name.lower()] += bool(name)
+        for k, _, v in c:
+            if k == "TEL" and (digits := re.sub(r"\D", "", v)[-9:]) and len(digits) >= 6:
+                phones[digits].add(label)
+            elif k == "EMAIL" and v:
+                mails[v.lower()].add(label)
+    dup = [("same name", f"{k} ×{n}") for k, n in names.items() if n > 1]
+    dup += [(f"phone …{k[-4:]}", ", ".join(sorted(v))[:80]) for k, v in phones.items() if len(v) > 1 or (len(v) == 1 and names[next(iter(v)).lower()] > 1)]
+    dup += [(f"e-mail {k}", ", ".join(sorted(v))[:80]) for k, v in mails.items() if len(v) > 1]
+    rows = [("contacts", len(cards)), ("vCard versions", ", ".join(f"{k} ×{n}" for k, n in versions.most_common()) or "-"),
+            ("with phone", sum(1 for c in cards if any(k == "TEL" for k, _, _ in c))),
+            ("with e-mail", sum(1 for c in cards if any(k == "EMAIL" for k, _, _ in c))),
+            ("with photo", photos), ("no name", nameless)]
+    out = table(rows) + "\n\n" + table(fields.most_common(15), ("field", "contacts"))
+    out += "\n\n" + (f"Shared by more than one contact ({len(dup)}):\n" + table(dup[:40]) if dup else "No duplicate phones or e-mails.")
+    return out

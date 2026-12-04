@@ -597,3 +597,57 @@ def markdown_toc(data, depth):
         seen[slug] += 1
         out.append(f"{'  ' * (lvl - top)}- [{plain}](#{slug}{f'-{n}' if n else ''})")
     return "\n".join(out)
+
+
+SUB_TIME = re.compile(r"(\d{1,2}):(\d{2}):(\d{2})[,.](\d{3})")
+
+
+@tool("subtitles", "cue", "Subtitle timing", "text", "Shift SRT or WebVTT subtitles earlier or later, or stretch them between frame rates, and renumber the cues",
+      text("data", "SRT or VTT subtitles"), line("offset", "Shift (e.g. 2.5, -800ms, +1:02.3)", "0"),
+      choice("rate", "Frame rate", "keep", "23.976 → 25", "25 → 23.976", "24 → 25", "25 → 24"))
+def subtitles(data, offset, rate):
+    src = required(data, "subtitles")
+    m = re.fullmatch(r"\s*([+-]?)(?:(\d+):)?(\d+(?:\.\d+)?)\s*(ms|s)?\s*", offset or "0")
+    if not m:
+        raise ToolError("Shift must look like 2.5, -800ms or +1:02.3")
+    sign, mins, num, unit = m.groups()
+    shift = float(num) if unit == "ms" else (int(mins or 0) * 60 + float(num)) * 1000
+    shift = -shift if sign == "-" else shift
+    factor = {"keep": 1, "23.976 → 25": 23.976 / 25, "25 → 23.976": 25 / 23.976, "24 → 25": 24 / 25, "25 → 24": 25 / 24}[rate]
+    vtt = src.lstrip("﻿").startswith("WEBVTT")
+    sep = "." if vtt else ","
+    clipped = 0
+
+    def fix(t):
+        nonlocal clipped
+        h, mi, s, ms = map(int, t.groups())
+        v = round(((h * 60 + mi) * 60 + s) * 1000 * factor + ms * factor + shift)
+        if v < 0:
+            clipped += 1
+            v = 0
+        return f"{v // 3600000:02}:{v // 60000 % 60:02}:{v // 1000 % 60:02}{sep}{v % 1000:03}"
+
+    n, out = 0, []
+    for ln in src.replace("\r\n", "\n").split("\n"):
+        if "-->" in ln:
+            ln, n = SUB_TIME.sub(fix, ln), n + 1
+        out.append(ln)
+    if not n:
+        raise ToolError("No cue timings found (00:00:01,000 --> 00:00:02,000)")
+    if not vtt:
+        blocks, k = [], 0
+        for b in re.split(r"\n\s*\n", "\n".join(out).strip()):
+            lines = b.split("\n")
+            if any("-->" in x for x in lines):
+                k += 1
+                if lines[0].strip().isdigit():
+                    lines = lines[1:]
+                lines = [str(k)] + lines
+            blocks.append("\n".join(lines))
+        res = "\n\n".join(blocks) + "\n"
+    else:
+        res = "\n".join(out)
+    note = f"{n} cues shifted by {shift / 1000:+.3f} s" + (f", stretched ×{factor:.5f}" if factor != 1 else "")
+    if clipped:
+        note += f"; {clipped} timestamps went below zero and were set to 00:00:00"
+    return res + f"\n\n{note}"

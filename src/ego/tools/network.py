@@ -1085,3 +1085,55 @@ def curl_convert(data):
     if r["insecure"]:
         notes.append("-k turned off certificate checks (verify=False); fetch cannot do that")
     return out + ("\n\n" + "\n".join(f"! {n}" for n in notes) if notes else "")
+
+
+ACCESS_LINE = re.compile(r'(\S+) \S+ \S+ \[([^\]]+)\] "(\S+) (\S+)[^"]*" (\d{3}) (\d+|-)(?: "([^"]*)" "([^"]*)")?')
+PROBES = re.compile(r"wp-login|wp-admin|xmlrpc|/\.env|/\.git|phpmyadmin|/cgi-bin|\.php\b|/admin|/actuator|/server-status|/\.aws|/boaform|/HNAP1|/shell|/vendor/phpunit|\.\./", re.I)
+BOTS = re.compile(r"bot|crawl|spider|curl|wget|python|go-http|zgrab|masscan|nmap|scan|httpx|nuclei", re.I)
+
+
+@tool("access-log", "footfall", "Web server access log", "network", "An nginx, Apache or Caddy access log in combined format: top visitors, pages, status codes, busiest hours, bots and scanners probing for weak spots",
+      path("path", "Access log file"))
+def access_log(path):
+    from collections import Counter
+
+    ips, pages, codes, hours, agents, probers, errors = Counter(), Counter(), Counter(), Counter(), Counter(), Counter(), Counter()
+    n = bad = sent = 0
+    with file(path, 2_000_000_000).open(errors="replace") as f:
+        for ln in f:
+            m = ACCESS_LINE.match(ln)
+            if not m:
+                bad += 1
+                continue
+            ip, when, _method, url, code, nbytes, _ref, ua = m.groups()
+            n += 1
+            ips[ip] += 1
+            page = url.split("?")[0][:80]
+            pages[page] += 1
+            codes[code] += 1
+            hours[when[12:14]] += 1
+            sent += int(nbytes) if nbytes != "-" else 0
+            if ua and BOTS.search(ua):
+                agents[ua[:70]] += 1
+            if PROBES.search(url):
+                probers[ip] += 1
+            if code[0] in "45":
+                errors[(code, page)] += 1
+    if not n:
+        raise ToolError("No lines in combined log format (IP - - [time] \"GET /path HTTP/1.1\" 200 1234 …)")
+    out = f"{n} requests from {len(ips)} addresses, {size(sent)} sent" + (f", {bad} lines skipped" if bad else "") + "\n\n"
+    out += table(sorted(codes.items()), ("status", "requests")) + "\n\n"
+    out += table(ips.most_common(10), ("top visitor", "requests")) + "\n\n"
+    out += table(pages.most_common(10), ("top page", "requests")) + "\n\n"
+    if errors:
+        out += table([(c, p, k) for (c, p), k in errors.most_common(10)], ("error", "page", "times")) + "\n\n"
+    busy = sorted(hours.items())
+    peak = max(hours.values())
+    out += "Requests by hour (log time zone):\n" + "\n".join(f"  {h}  {'█' * max(1, round(k / peak * 30))} {k}" for h, k in busy) + "\n\n"
+    if agents:
+        out += table(agents.most_common(8), ("bot or script", "requests")) + "\n\n"
+    if probers:
+        out += f"{len(probers)} addresses asked for typical attack paths (.env, .git, wp-login, phpMyAdmin, ../):\n" + table(probers.most_common(10), ("address", "probes"))
+    else:
+        out += "No requests for typical attack paths."
+    return out.rstrip()
