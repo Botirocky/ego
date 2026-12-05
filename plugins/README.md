@@ -27,7 +27,7 @@ A plugin adds a tool to ego in any language. It is a folder in `~/ego/plugins/` 
 - `sensitive: true` keeps the input and output off disk, like the built-in password tools.
 - The id and codename must not clash with a built-in tool; a plugin that clashes is skipped.
 
-`ego --plugins` lists what loaded and why anything failed. Plugins run with your user's rights, like any program you start: only install ones you have read.
+`ego --plugins` lists what loaded and why anything failed. Plugins run with your user's rights, like any program you start: only install ones you have read, and try unknown ones with `ego --sandbox` first (empty home folder, no network, nothing kept).
 
 ## Examples here
 

@@ -39,7 +39,7 @@ from . import art
 from .state import OUTPUT, STATE, State, export, history, output_count, save_output
 from .tool import CATEGORIES, PLUGIN_ERRORS, PLUGINS, SENSITIVE_PLUGINS, TOOLS, Tool, ToolError, cli, load, run
 
-VERSION = "0.36.0"
+VERSION = "0.37.0"
 NEUTRAL = dict(foreground="#e6e4e1", background="#0e0e0f", surface="#141415", panel="#1b1b1d", warning="#d6a548",
                error="#e0634f", success="#7fb98b", dark=True)
 THEMES = [
@@ -763,6 +763,9 @@ def main():
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
+    if "--sandbox" in args:
+        from . import sandbox
+        sys.exit(sandbox.run([a for a in args if a != "--sandbox"]))
     if args and args[0] == "run":
         code, out = cli(args[1:], sys.stdin)
         print(out, file=sys.stderr if code and "--json" not in args else sys.stdout)
@@ -779,6 +782,8 @@ def main():
               f"  ego run <tool> --help        show the fields of a tool\n  ego run <tool> ... --json    machine-readable result\n"
               f"  ego install                  which outside programs (nmap, trivy, exiftool...) are installed\n"
               f"  ego install <name> | --all   install them with your package manager\n"
+              f"  ego --sandbox [...]           run ego cut off from your home folder and the network; plugins read-only, results\n"
+              f"                               and settings thrown away on exit (Linux, bubblewrap). Works with run too\n"
               f"  ego --plugins                plugins in {PLUGINS} and why any failed to load\n\n"
               f"Outputs are saved to {OUTPUT}")
         return
