@@ -1,0 +1,11 @@
+{
+  "id": "command-shadows",
+  "codename": "shadows",
+  "name": "Command shadows",
+  "category": "machine",
+  "summary": "Every copy of a command on PATH, which one wins, and commands hidden behind another copy",
+  "run": ["sh", "shadows.sh"],
+  "fields": [
+    {"name": "command", "label": "Command name, empty for every shadowed command", "kind": "line"}
+  ]
+}

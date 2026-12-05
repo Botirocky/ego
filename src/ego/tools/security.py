@@ -1,4 +1,5 @@
 import base64
+import csv
 import ipaddress
 import json
 import os
@@ -1626,3 +1627,38 @@ def svg_audit(data):
     high = sum(r[0] == "high" for r in rows)
     head = f"{len(rows)} findings, {high} high" + (": do not serve this file as image/svg+xml or inline it without sanitising" if high else "")
     return head + "\n\n" + table(rows, ("level", "line", "why", "text"))
+
+
+@tool("password-reuse", "echoes", "Password reuse in an export", "security",
+      "Which passwords repeat across sites in a password manager CSV export (Bitwarden, Firefox, Chrome, KeePassXC). Nothing is saved",
+      path("export", "Exported CSV file"))
+def password_reuse(export):
+    p = file(export, 50_000_000)
+    rows = list(csv.reader(p.read_text(encoding="utf-8-sig", errors="replace").splitlines()))
+    if len(rows) < 2:
+        raise ToolError("The file has no rows")
+    head = [h.strip().lower() for h in rows[0]]
+
+    def col(*names):
+        return next((i for i, h in enumerate(head) if h in names), None)
+
+    pw = col("password", "login_password")
+    site = col("url", "login_uri", "website", "origin_url", "name", "title")
+    user = col("username", "login_username", "user name", "email")
+    if pw is None:
+        raise ToolError("No password column. Export as CSV from your password manager; the first row must name the columns")
+    groups, total, weak = {}, 0, 0
+    for r in rows[1:]:
+        if len(r) <= pw or not r[pw]:
+            continue
+        total += 1
+        weak += len(r[pw]) < 10
+        label = (r[site] if site is not None and site < len(r) else "?") or "?"
+        who = r[user] if user is not None and user < len(r) else ""
+        groups.setdefault(r[pw], []).append(f"{label}" + (f" ({who})" if who else ""))
+    reused = sorted((v for v in groups.values() if len(v) > 1), key=len, reverse=True)
+    out = table([("passwords", total), ("distinct", len(groups)), ("accounts with one under 10 chars", weak),
+                 ("reused groups", len(reused)), ("accounts sharing a password", sum(map(len, reused)))])
+    for i, sites in enumerate(reused[:50], 1):
+        out += f"\n\nGroup {i}: same password on {len(sites)} accounts\n  " + "\n  ".join(sites[:30])
+    return out + ("" if reused else "\n\nEvery password is unique.")

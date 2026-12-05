@@ -1,5 +1,7 @@
 import importlib
 import json
+import os
+import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,6 +31,7 @@ class Tool:
     fields: tuple[Field, ...]
     network: bool
     number: int
+    plugin: str = ""
 
 
 CATEGORIES = [
@@ -44,6 +47,9 @@ CATEGORIES = [
     ("security", "security"),
 ]
 TOOLS: dict[str, Tool] = {}
+PLUGINS = Path(os.environ.get("EGO_PLUGINS", Path.home() / "ego" / "plugins"))
+PLUGIN_ERRORS: list[str] = []
+SENSITIVE_PLUGINS: set[str] = set()
 
 
 def tool(id: str, codename: str, name: str, category: str, summary: str, *fields: Field, network: bool = False):
@@ -131,7 +137,60 @@ def load() -> dict[str, Tool]:
     if not TOOLS:
         for m in ("data", "text", "files", "media", "domain", "network", "encoding", "generate", "machine", "flipper", "security"):
             importlib.import_module(f"ego.tools.{m}")
+        load_plugins()
     return TOOLS
+
+
+def _plugin(folder: Path, spec: dict) -> Tool:
+    cmd = spec["run"]
+    cmd = [cmd] if isinstance(cmd, str) else list(cmd)
+    if (folder / cmd[0]).exists():
+        cmd[0] = str(folder / cmd[0])
+    fields = tuple(Field(f["name"], f.get("label", f["name"]), f.get("kind", "line"),
+                         f.get("default", (f.get("choices") or [""])[0]), tuple(f.get("choices", ())))
+                   for f in spec.get("fields", []))
+    bad = [f.kind for f in fields if f.kind not in ("line", "text", "path", "folder", "choice")]
+    if bad:
+        raise ValueError(f"unknown field kind {bad[0]}")
+    timeout = int(spec.get("timeout", 120))
+
+    def fn(**values):
+        env = os.environ | {f"EGO_{k.upper().replace('-', '_')}": v for k, v in values.items()}
+        try:
+            r = subprocess.run(cmd, input=json.dumps(values, ensure_ascii=False), capture_output=True, text=True,
+                               encoding="utf-8", errors="replace", cwd=folder, env=env, timeout=timeout)
+        except FileNotFoundError:
+            raise ToolError(f"Plugin {folder.name}: cannot start {cmd[0]}") from None
+        except subprocess.TimeoutExpired:
+            raise ToolError(f"Plugin {folder.name}: no answer in {timeout} s") from None
+        if r.returncode:
+            raise ToolError((r.stderr.strip() or r.stdout.strip() or f"exit code {r.returncode}").splitlines()[-1])
+        return r.stdout.rstrip("\n")
+
+    return Tool(spec["id"], spec["codename"], spec["name"], spec["category"], spec.get("summary", ""), fn, fields,
+                bool(spec.get("network")), len(TOOLS) + 1, folder.name)
+
+
+def load_plugins(root: Path | None = None):
+    root = root or PLUGINS
+    if not root.is_dir():
+        return
+    codenames = {t.codename for t in TOOLS.values()}
+    for manifest in sorted(root.glob("*/ego-plugin.json")):
+        try:
+            spec = json.loads(manifest.read_text(encoding="utf-8"))
+            if spec["category"] not in dict(CATEGORIES):
+                raise ValueError(f"unknown category {spec['category']}")
+            if spec["id"] in TOOLS or spec["codename"] in codenames:
+                raise ValueError(f"id or codename already taken: {spec['id']} / {spec['codename']}")
+            t = _plugin(manifest.parent, spec)
+        except (OSError, ValueError, KeyError, TypeError, IndexError) as e:
+            PLUGIN_ERRORS.append(f"{manifest.parent.name}: {e}")
+            continue
+        TOOLS[t.id] = t
+        codenames.add(t.codename)
+        if spec.get("sensitive"):
+            SENSITIVE_PLUGINS.add(t.id)
 
 
 def run(t: Tool, values: dict[str, str]) -> str:

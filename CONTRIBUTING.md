@@ -35,6 +35,10 @@ Field types: `line` (one line), `text` (multi-line, also filled from stdin with 
 
 The codename must be unique: the test suite checks it.
 
+## Write it in another language
+
+A tool that is easier in Ruby, Rust, Go or shell can be a plugin instead: see [plugins/README.md](plugins/README.md). Example plugins are welcome in `plugins/` with a short entry in its table.
+
 ## Rules
 
 - **Scope.** ego looks at things you own: your files, your machine, your devices, your domains, and public facts about servers and projects. Scanners go into `security`, take the permission field (`choice(*PERMISSION)`) and validate the target with `_host()` or `_url()`. No tools for tracking people, cracking passwords, brute-forcing logins, exploiting or flooding systems. Pull requests that add them are closed.

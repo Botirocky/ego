@@ -1,8 +1,10 @@
+import os
 import re
 import sys
 from pathlib import Path
 
 root = Path(sys.argv[1])
+os.environ["EGO_PLUGINS"] = str(root / "no-plugins")
 sys.path.insert(0, str(root / "src"))
 from ego.tool import CATEGORIES, load  # noqa: E402
 
