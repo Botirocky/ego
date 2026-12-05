@@ -1,7 +1,7 @@
 [project]
 name = "ego"
 version = "0.35.0"
-description = "A terminal workshop for looking into your own files, data, domains and network"
+description = "A terminal workshop for looking into your own files, data, domains, network and security"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.12"
