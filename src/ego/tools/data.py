@@ -1473,3 +1473,37 @@ def css_colors(css, distance):
     pairs.sort(key=lambda p: float(p[2]))
     out += "\n\n" + (f"Nearly the same ({len(pairs)}):\n" + table(pairs[:60], ("color", "color", "distance")) if pairs else "No near-duplicates.")
     return out
+
+
+@tool("json-lines", "beads", "JSON Lines", "data", "A .jsonl / NDJSON log or export: records, broken lines, every key with how often it appears and its types",
+      text("data", "JSON Lines (one JSON object per line)"))
+def json_lines(data):
+    src = required(data, "JSON Lines")
+    keys, types, bad, total, kinds = {}, {}, [], 0, {}
+    for i, ln in enumerate(src.splitlines(), 1):
+        if not ln.strip():
+            continue
+        total += 1
+        try:
+            v = json.loads(ln)
+        except json.JSONDecodeError as e:
+            bad.append((i, e.msg, ln[:60]))
+            continue
+        kinds[type(v).__name__] = kinds.get(type(v).__name__, 0) + 1
+        if isinstance(v, dict):
+            for k, x in v.items():
+                keys[k] = keys.get(k, 0) + 1
+                types.setdefault(k, set()).add("null" if x is None else type(x).__name__)
+    if not total:
+        raise ToolError("No lines")
+    ok = total - len(bad)
+    rows = [(k, n, f"{n * 100 // max(1, kinds.get('dict', 0))}%", "/".join(sorted(types[k]))) for k, n in sorted(keys.items(), key=lambda kv: -kv[1])]
+    out = table([("lines", total), ("valid", ok), ("broken", len(bad)), ("kinds", ", ".join(f"{k} {n}" for k, n in kinds.items()) or "–")])
+    if rows:
+        out += "\n\n" + table(rows[:200], ("key", "records", "share", "types"))
+        mixed = [k for k, t in types.items() if len(t - {"null"}) > 1]
+        if mixed:
+            out += "\n\nKeys with mixed types: " + ", ".join(mixed[:30])
+    if bad:
+        out += "\n\nBroken lines\n" + table(bad[:30], ("line", "problem", "start"))
+    return out

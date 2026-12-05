@@ -651,3 +651,29 @@ def subtitles(data, offset, rate):
     if clipped:
         note += f"; {clipped} timestamps went below zero and were set to 00:00:00"
     return res + f"\n\n{note}"
+
+
+TRANSLIT = {**dict(zip("абвгдезийклмнопрстуфхцчшщъыьэюяёєіїґ", ["a", "b", "v", "g", "d", "e", "z", "i", "y", "k", "l", "m", "n", "o", "p", "r", "s", "t", "u", "f",
+                                                         "kh", "ts", "ch", "sh", "shch", "", "y", "", "e", "yu", "ya", "yo", "ye", "i", "yi", "g"])),
+            "ж": "zh",
+            **dict(zip("αβγδεζηθικλμνξοπρσςτυφχψω", ["a", "v", "g", "d", "e", "z", "i", "th", "i", "k", "l", "m", "n", "x", "o", "p", "r", "s", "s", "t",
+                                                   "y", "f", "ch", "ps", "o"]))}
+
+
+@tool("transliterate", "rosetta", "Transliterate", "text", "Cyrillic and Greek into Latin letters, optionally with every accent removed too",
+      text("data", "Text"), choice("accents", "Accents", "keep", "remove"))
+def transliterate(data, accents):
+    src = required(data, "text")
+    out = []
+    for ch in src:
+        low = ch.lower()
+        base = unicodedata.normalize("NFD", low)[0] if low not in TRANSLIT else low
+        if base in TRANSLIT:
+            t = TRANSLIT[base]
+            out.append(t.capitalize() if ch != low and t else t)
+        else:
+            out.append(ch)
+    res = "".join(out)
+    if accents == "remove":
+        res = "".join(c for c in unicodedata.normalize("NFKD", res) if not unicodedata.combining(c))
+    return res
