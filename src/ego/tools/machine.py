@@ -918,3 +918,34 @@ def logins(count):
     if remote:
         out += "\n\nRemote addresses\n" + table(remote.most_common(20), ("address", "logins"))
     return out + "\n\nRecent\n" + table(sessions[:40], ("start", "user", "terminal", "from", "length"))
+
+
+@tool("package-history", "newcomers", "Package history", "machine", "What was installed, upgraded and removed lately, from the pacman or dpkg log (Linux)",
+      choice("days", "Days back", "7", "1", "30", "365"), choice("show", "Show", "installed and removed", "everything"))
+def package_history(days, show):
+    import time
+    from pathlib import Path
+
+    since = time.strftime("%Y-%m-%d", time.localtime(time.time() - int(days) * 86400))
+    rows = []
+    pac, dpkg = Path("/var/log/pacman.log"), Path("/var/log/dpkg.log")
+    if pac.is_file():
+        rx = re.compile(r"^\[(\d{4}-\d\d-\d\d)[T ](\d\d:\d\d)[^\]]*\] \[ALPM\] (installed|upgraded|removed|downgraded) (\S+) \((.*)\)$")
+        for ln in pac.read_text(errors="replace").splitlines():
+            if (m := rx.match(ln)) and m.group(1) >= since:
+                rows.append((f"{m.group(1)} {m.group(2)}", m.group(3), m.group(4), m.group(5)))
+    elif dpkg.is_file():
+        for ln in dpkg.read_text(errors="replace").splitlines():
+            p = ln.split()
+            if len(p) >= 6 and p[2] in ("install", "upgrade", "remove", "purge") and p[0] >= since:
+                rows.append((f"{p[0]} {p[1][:5]}", {"install": "installed", "upgrade": "upgraded", "remove": "removed", "purge": "removed"}[p[2]],
+                             p[3].split(":")[0], f"{p[4]} -> {p[5]}"))
+    else:
+        raise ToolError("No pacman or dpkg log found (this works on Arch- and Debian-based Linux)")
+    counts = {k: sum(1 for r in rows if r[1] == k) for k in ("installed", "upgraded", "downgraded", "removed")}
+    if show != "everything":
+        rows = [r for r in rows if r[1] in ("installed", "removed")]
+    head = ", ".join(f"{n} {k}" for k, n in counts.items() if n) or "no changes"
+    if not rows:
+        return f"Since {since}: {head}"
+    return f"Since {since}: {head}\n\n" + table(rows[::-1][:400], ("when", "what", "package", "version"))

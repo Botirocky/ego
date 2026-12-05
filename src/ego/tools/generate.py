@@ -353,3 +353,44 @@ def self_signed(names, days, key):
     if d > 825:
         note += "\nOver 825 days: some browsers and Apple devices refuse such long certificates."
     return table(rows) + note
+
+
+@tool("systemd-unit", "foundry", "systemd service", "generate", "A .service file for a command, with restart rules and optional sandboxing, plus the commands to enable it",
+      line("name", "Service name", "myapp"), line("command", "Command (full path)", "/usr/local/bin/myapp --serve"),
+      line("user", "Run as user (empty: root, or your user for --user)", ""), line("folder", "Working folder", ""),
+      choice("restart", "Restart", "on-failure", "always", "no"), choice("hardening", "Sandboxing", "strict", "basic", "none"),
+      choice("scope", "Scope", "system", "user"))
+def systemd_unit(name, command, user, folder, restart, hardening, scope):
+    n = required(name, "service name")
+    if not re.fullmatch(r"[A-Za-z0-9_.@-]{1,64}", n):
+        raise ToolError("Service name: letters, digits, - _ . @ only")
+    cmd = required(command, "command")
+    if not cmd.startswith("/") and not cmd.startswith("%h/"):
+        raise ToolError("Command must start with a full path, like /usr/bin/python3 (systemd does not search PATH reliably)")
+    if any(c in cmd + user + folder for c in "\n\r"):
+        raise ToolError("No line breaks")
+    lines = ["[Unit]", f"Description={n}", "After=network-online.target", "Wants=network-online.target", "", "[Service]",
+             "Type=simple", f"ExecStart={cmd}"]
+    if folder.strip():
+        lines.append(f"WorkingDirectory={folder.strip()}")
+    if user.strip() and scope == "system":
+        lines.append(f"User={user.strip()}")
+    if restart != "no":
+        lines += [f"Restart={restart}", "RestartSec=5"]
+    if hardening != "none":
+        lines += ["NoNewPrivileges=true", "PrivateTmp=true", "ProtectSystem=strict" if hardening == "strict" else "ProtectSystem=full",
+                  "ProtectHome=read-only"]
+        if hardening == "strict" and scope == "system":
+            lines += ["ProtectKernelTunables=true", "ProtectKernelModules=true", "ProtectControlGroups=true", "RestrictSUIDSGID=true",
+                      "LockPersonality=true", "RestrictRealtime=true", "SystemCallArchitectures=native", "CapabilityBoundingSet=",
+                      "# Writable paths, if it needs any:", "# ReadWritePaths=/var/lib/" + n]
+    lines += ["", "[Install]", "WantedBy=" + ("default.target" if scope == "user" else "multi-user.target")]
+    if scope == "user":
+        where, ctl = f"~/.config/systemd/user/{n}.service", "systemctl --user"
+    else:
+        where, ctl = f"/etc/systemd/system/{n}.service", "sudo systemctl"
+    steps = [f"# Save as {where}, then:", f"{ctl} daemon-reload", f"{ctl} enable --now {n}", f"{ctl} status {n}",
+             f"journalctl {'--user ' if scope == 'user' else ''}-u {n} -f"]
+    if hardening != "none" and scope == "system":
+        steps.append(f"systemd-analyze security {n}")
+    return "\n".join(lines) + "\n\n" + "\n".join(steps)

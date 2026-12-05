@@ -855,3 +855,40 @@ def msgpack(data):
         items.append(v)
     out = json.dumps(_cbor_json(items), indent=2, ensure_ascii=False, default=str) + f"\n\n{len(buf)} bytes, a stream of {len(items)} items"
     return out + (f"\n! stopped after 1000 items, {len(buf) - end} bytes left" if end < len(buf) else "")
+
+
+@tool("float", "mantissa", "Floating point bits", "encoding", "How a number is stored as a 32- and 64-bit float: sign, exponent, mantissa, hex, and the rounding error",
+      line("number", "Number (1.1, -0.5, 1e-7, inf, nan) or 0x hex bits"))
+def float_bits(number):
+    s = required(number, "number").strip().lower()
+    if s.startswith("0x"):
+        h = s[2:]
+        if not re.fullmatch(r"[0-9a-f]{8}|[0-9a-f]{16}", h):
+            raise ToolError("Hex bits must be 8 digits (float32) or 16 digits (float64)")
+        v = struct.unpack(">f" if len(h) == 8 else ">d", bytes.fromhex(h))[0]
+    else:
+        try:
+            v = float(s)
+        except ValueError:
+            raise ToolError("Not a number") from None
+    from decimal import Decimal, InvalidOperation
+    try:
+        target = Decimal(s) if not s.startswith("0x") and v == v and abs(v) != float("inf") else None
+    except InvalidOperation:
+        target = None
+    rows = []
+    for name, fmt, ebits, mbits in (("float32", ">f", 8, 23), ("float64", ">d", 11, 52)):
+        try:
+            raw = struct.pack(fmt, v)
+        except OverflowError:
+            rows.append((name, "too large: overflows to inf", "", "", ""))
+            continue
+        n = int.from_bytes(raw, "big")
+        bits = bin(n)[2:].zfill(ebits + mbits + 1)
+        exp = int(bits[1:1 + ebits], 2)
+        stored = struct.unpack(fmt, raw)[0]
+        diff = Decimal(stored) - target if target is not None and stored == stored and abs(stored) != float("inf") else 0
+        err = "exact" if diff == 0 else f"{float(diff):+.3g}"
+        e = "special (inf/nan)" if exp == 2 ** ebits - 1 else "subnormal" if exp == 0 and n & ((1 << mbits) - 1) else f"2^{exp - (2 ** (ebits - 1) - 1)}"
+        rows.append((name, f"{bits[0]} {bits[1:1 + ebits]} {bits[1 + ebits:]}", raw.hex(), e, f"{stored!r} ({err})"))
+    return table(rows, ("type", "sign exponent mantissa", "hex", "scale", "stored value"))

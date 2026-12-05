@@ -1587,3 +1587,41 @@ def test_logins_runs_where_last_exists():
     except ToolError as e:
         pytest.skip(str(e))
     assert "sessions" in out or out == "No logins recorded"
+
+
+def test_json_lines():
+    out = go("json-lines", data='{"a":1,"b":"x"}\n{"a":"2"}\nnope\n')
+    assert "broken  1" in out and "Keys with mixed types: a" in out
+    with pytest.raises(ToolError):
+        go("json-lines", data="  ")
+
+
+def test_transliterate():
+    assert go("transliterate", data="Москва Αθήνα Жуков", accents="remove") == "Moskva Athina Zhukov"
+    assert go("transliterate", data="Árvíztűrő", accents="keep") == "Árvíztűrő"
+    with pytest.raises(ToolError):
+        go("transliterate", data="", accents="keep")
+
+
+def test_float_bits():
+    out = go("float", number="0.1")
+    assert "3dcccccd" in out and "3fb999999999999a" in out and "+5.55e-18" in out
+    assert "1.0 (exact)" in go("float", number="0x3f800000")
+    with pytest.raises(ToolError):
+        go("float", number="abc")
+
+
+def test_systemd_unit():
+    out = go("systemd-unit", name="park", command="/usr/bin/park", user="bob", folder="", restart="on-failure", hardening="strict", scope="system")
+    assert "ExecStart=/usr/bin/park" in out and "User=bob" in out and "ProtectSystem=strict" in out and "sudo systemctl enable --now park" in out
+    with pytest.raises(ToolError):
+        go("systemd-unit", name="park", command="park", user="", folder="", restart="no", hardening="none", scope="user")
+
+
+def test_package_history_runs_or_explains():
+    try:
+        out = go("package-history", days="30", show="everything")
+    except ToolError as e:
+        assert "pacman or dpkg" in str(e)
+    else:
+        assert out.startswith("Since ")
