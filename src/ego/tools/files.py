@@ -1830,3 +1830,82 @@ def git_heavy(folder, top):
     rows = [(size(b), sha, name, "" if name in tracked else "gone from HEAD") for b, sha, name in blobs[:n]]
     total = sum(b for b, _, _ in blobs)
     return f"{len(blobs)} file versions, {size(total)} before compression\n\n" + table(rows, ("size", "blob", "path", ""))
+
+
+
+@tool("epub", "shelf", "E-book details", "file", "Title, author, language, chapters, word count, cover and DRM of an EPUB file",
+      path("book", "EPUB file"))
+def epub(book):
+    from xml.etree import ElementTree as ET
+    p = file(book, 500_000_000)
+    try:
+        z = zipfile.ZipFile(p)
+    except zipfile.BadZipFile:
+        raise ToolError("Not an EPUB (an EPUB is a ZIP file)") from None
+    with z:
+        names = set(z.namelist())
+        if "META-INF/container.xml" not in names:
+            raise ToolError("Not an EPUB: META-INF/container.xml is missing")
+        try:
+            root = ET.fromstring(z.read("META-INF/container.xml"))
+            opf_name = next(e.get("full-path") for e in root.iter() if e.tag.endswith("rootfile"))
+            opf = ET.fromstring(z.read(opf_name))
+        except (ET.ParseError, StopIteration, KeyError):
+            raise ToolError("The EPUB package file is missing or broken") from None
+        base = opf_name.rsplit("/", 1)[0] + "/" if "/" in opf_name else ""
+
+        def meta(tag):
+            return [e.text.strip() for e in opf.iter() if e.tag.endswith("}" + tag) and e.text and e.text.strip()]
+
+        items = {e.get("id"): e for e in opf.iter() if e.tag.endswith("}item")}
+        spine = [items[r.get("idref")] for r in opf.iter() if r.tag.endswith("}itemref") and r.get("idref") in items]
+        words = 0
+        for it in spine:
+            name = base + unquote(it.get("href", ""))
+            if name in names:
+                body = re.sub(r"<[^>]+>", " ", z.read(name).decode("utf-8", "replace"))
+                words += len(re.findall(r"\w+", body))
+        cover = any("cover-image" in (e.get("properties") or "") for e in items.values()) or \
+            any(e.tag.endswith("}meta") and e.get("name") == "cover" for e in opf.iter())
+        drm = "META-INF/encryption.xml" in names or "META-INF/rights.xml" in names
+        rows = [("title", ", ".join(meta("title")) or "–"), ("author", ", ".join(meta("creator")) or "–"),
+                ("language", ", ".join(meta("language")) or "–"), ("publisher", ", ".join(meta("publisher")) or "–"),
+                ("date", ", ".join(meta("date")) or "–"), ("identifier", ", ".join(meta("identifier")[:2]) or "–"),
+                ("EPUB version", opf.get("version", "?")), ("chapters (spine)", len(spine)), ("words", f"{words:,}"),
+                ("reading time", f"about {max(1, round(words / 250 / 60))} h" if words >= 15000 else f"about {max(1, round(words / 250))} min"),
+                ("cover", "yes" if cover else "no"), ("images", sum(1 for e in items.values() if (e.get("media-type") or "").startswith("image/"))),
+                ("DRM / encryption", "yes: the text cannot be read without the key" if drm else "no"), ("file size", size(p.stat().st_size))]
+        return table(rows)
+
+
+@tool("git-branches", "orchards", "Git branches", "file", "Every local and remote branch: last commit, author, merged or not, and which are stale",
+      folder("folder", "Repository folder"), line("days", "Stale after days", "90"))
+def git_branches(folder, days):
+    d = directory(folder)
+    limit = number(days, "Days", 1, 10_000)
+    if not shutil.which("git"):
+        raise ToolError("git is not installed")
+
+    def g(*args):
+        r = subprocess.run(["git", "-C", str(d), *args], capture_output=True, text=True, timeout=60)
+        if r.returncode:
+            raise ToolError(r.stderr.strip().splitlines()[0] if r.stderr.strip() else "git failed")
+        return r.stdout
+
+    g("rev-parse", "--git-dir")
+    merged = {ln.strip().lstrip("* ").removeprefix("remotes/") for ln in g("branch", "-a", "--merged", "HEAD").splitlines()}
+    now = time.time()
+    rows, stale = [], 0
+    for ln in g("for-each-ref", "--sort=-committerdate", "--format=%(refname:short)\t%(committerdate:unix)\t%(committerdate:short)\t%(authorname)\t%(upstream:track)",
+                "refs/heads", "refs/remotes").splitlines():
+        name, ts, day, who, track = (ln.split("\t") + [""] * 5)[:5]
+        if name.endswith("/HEAD") or name in ("origin", ""):
+            continue
+        age = int((now - int(ts or now)) // 86400)
+        old = age > limit
+        stale += old
+        rows.append((name, day, f"{age} d", who[:20], "merged" if name in merged else "", track.strip("[]"), "stale" if old else ""))
+    if not rows:
+        return "No branches yet"
+    return f"{len(rows)} branches, {sum(1 for r in rows if r[4])} merged into HEAD, {stale} stale\n\n" + \
+        table(rows[:300], ("branch", "last commit", "age", "author", "", "upstream", ""))

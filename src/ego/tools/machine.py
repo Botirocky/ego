@@ -878,3 +878,43 @@ def deleted_open(root="/"):
     if denied:
         out += f"\n\n{denied} processes were not readable: run as root to see every program."
     return out
+
+
+
+@tool("logins", "visitors", "Login history", "machine", "Who logged in to this machine, from where and when, reboots and crashes, from the login records (Linux)",
+      choice("count", "Entries", "200", "50", "1000"))
+def logins(count):
+    import shutil
+    import subprocess
+    from collections import Counter
+
+    if not shutil.which("last"):
+        raise ToolError("This needs the last command (Linux, util-linux)")
+    r = subprocess.run(["last", "-i", "-w", "--time-format", "iso", "-n", count], capture_output=True, text=True, errors="replace", timeout=30)
+    if r.returncode:
+        raise ToolError(r.stderr.strip().splitlines()[0] if r.stderr.strip() else "last failed")
+    sessions, users, remote, reboots, crashes = [], Counter(), Counter(), 0, 0
+    for ln in r.stdout.splitlines():
+        parts = ln.split()
+        if len(parts) < 4 or ln.startswith("wtmp"):
+            continue
+        user, rest = parts[0], parts[1:]
+        if user == "reboot":
+            reboots += 1
+            continue
+        tty, ip, start = rest[0], rest[1], rest[2]
+        end = " ".join(rest[3:])
+        if "crash" in end:
+            crashes += 1
+        users[user] += 1
+        if ip not in ("0.0.0.0", "::"):
+            remote[ip] += 1
+        sessions.append((start[:16].replace("T", " "), user, tty, "local" if ip in ("0.0.0.0", "::") else ip,
+                         "still here" if "still" in end else "crash" if "crash" in end else end.split("(")[-1].rstrip(")") if "(" in end else end))
+    if not sessions:
+        return "No logins recorded"
+    out = table([("sessions", len(sessions)), ("users", ", ".join(f"{u} ({n})" for u, n in users.most_common())),
+                 ("from the network", sum(remote.values())), ("reboots", reboots), ("sessions ended by a crash", crashes)])
+    if remote:
+        out += "\n\nRemote addresses\n" + table(remote.most_common(20), ("address", "logins"))
+    return out + "\n\nRecent\n" + table(sessions[:40], ("start", "user", "terminal", "from", "length"))

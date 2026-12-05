@@ -5,6 +5,7 @@ import os
 import re
 import socket
 import statistics
+import struct
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -1137,3 +1138,44 @@ def access_log(path):
     else:
         out += "No requests for typical attack paths."
     return out.rstrip()
+
+
+
+@tool("ntp", "drift", "Clock drift", "network", "How far this machine's clock is from a time server (NTP), with delay and stratum",
+      line("server", "Time server", "pool.ntp.org"), network=True)
+def ntp(server):
+    host = required(server, "server")
+    if not re.fullmatch(r"[A-Za-z0-9.:-]{1,253}", host):
+        raise ToolError("Invalid server name")
+    epoch = 2208988800
+    results = []
+    for _ in range(3):
+        packet = bytearray(48)
+        packet[0] = 0x23
+        t1 = time.time()
+        packet[40:48] = struct.pack("!II", int(t1) + epoch, int((t1 % 1) * 2**32))
+        try:
+            with socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.settimeout(4)
+                s.sendto(packet, (host, 123))
+                data, addr = s.recvfrom(512)
+        except (OSError, TimeoutError) as e:
+            raise ToolError(f"No answer from {host} ({e})") from None
+        t4 = time.time()
+        if len(data) < 48:
+            raise ToolError("Short answer from the server")
+
+        def ts(off):
+            sec, frac = struct.unpack("!II", data[off:off + 8])
+            return sec - epoch + frac / 2**32
+
+        t2, t3 = ts(32), ts(40)
+        results.append(((t2 - t1 + t3 - t4) / 2, (t4 - t1) - (t3 - t2), data, addr[0]))
+    offset, delay, data, ip = min(results, key=lambda r: r[1])
+    stratum = data[1]
+    ref = data[12:16]
+    ref_id = ref.decode("ascii", "replace").strip("\x00") if stratum <= 1 else ".".join(map(str, ref))
+    verdict = "fine" if abs(offset) < 0.1 else "noticeable: TLS and 2FA codes still work" if abs(offset) < 30 else "far off: 2FA codes and TLS may fail"
+    sign = "ahead" if offset < 0 else "behind"
+    return table([("server", f"{host} ({ip})"), ("offset", f"{abs(offset) * 1000:.1f} ms {sign}"), ("verdict", verdict),
+                  ("round trip", f"{delay * 1000:.1f} ms"), ("stratum", stratum), ("reference", ref_id or "?")])

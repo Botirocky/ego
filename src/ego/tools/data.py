@@ -1437,3 +1437,39 @@ def pace(distance, time, pace):
             ("speed", f"{km / total * 3600:.2f} km/h   {km / 1.609344 / total * 3600:.2f} mph")]
     preds = [(name, _hms(total * (d / km) ** 1.06)) for name, d in (("5k", 5), ("10k", 10), ("half marathon", 21.0975), ("marathon", 42.195))]
     return table(rows) + "\n\nPredicted (Riegel formula, assumes you trained for the distance)\n" + table(preds)
+
+
+CSS_COLOR = re.compile(r"#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})\b|rgba?\(\s*\d+\s*,?\s*\d+\s*,?\s*\d+[^)]*\)")
+
+
+@tool("css-colors", "swatches", "Colors in CSS", "data", "Every color a stylesheet uses, how often, and pairs so close they are probably the same color",
+      text("css", "CSS, SCSS or any text with colors"), line("distance", "Close when nearer than (0–100)", "4"))
+def css_colors(css, distance):
+    src = required(css, "CSS")
+    near = number(distance, "Distance", 0, 100)
+    counts = {}
+    for m in CSS_COLOR.finditer(src):
+        raw = m.group(0)
+        if raw.startswith("#"):
+            h = raw[1:]
+            h = "".join(c * 2 for c in h) if len(h) in (3, 4) else h
+            rgb = tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+        else:
+            rgb = tuple(min(255, int(x)) for x in re.findall(r"\d+", raw)[:3])
+        key = "#%02x%02x%02x" % rgb
+        counts[key] = counts.get(key, 0) + 1
+    if not counts:
+        raise ToolError("No hex or rgb() colors found")
+    order = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    out = f"{len(order)} distinct colors, {sum(counts.values())} uses\n\n" + table(order, ("color", "uses"))
+    rgb = {k: tuple(int(k[i:i + 2], 16) for i in (1, 3, 5)) for k in counts}
+    pairs = []
+    keys = list(rgb)
+    for i, a in enumerate(keys):
+        for b in keys[i + 1:]:
+            d = math.dist(rgb[a], rgb[b]) / math.dist((0, 0, 0), (255, 255, 255)) * 100
+            if d < near:
+                pairs.append((a, b, f"{d:.1f}"))
+    pairs.sort(key=lambda p: float(p[2]))
+    out += "\n\n" + (f"Nearly the same ({len(pairs)}):\n" + table(pairs[:60], ("color", "color", "distance")) if pairs else "No near-duplicates.")
+    return out

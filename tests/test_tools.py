@@ -1533,3 +1533,57 @@ def test_sandbox_runs_a_tool():
         pytest.skip("bubblewrap cannot run here")
     r = subprocess.run([sys.executable, "-m", "ego", "--sandbox", "run", "mask", "data=hi"], capture_output=True, text=True, timeout=60)
     assert r.returncode == 0 and r.stdout.strip() == "aGk="
+
+
+def test_css_colors():
+    out = go("css-colors", css="a{color:#fff;background:#FEFEFE} b{color:rgb(255,0,0);border:1px solid #f00}", distance="4")
+    assert "#ff0000  2" in out and "#ffffff  #fefefe" in out
+    with pytest.raises(ToolError):
+        go("css-colors", css="a{color:red}", distance="4")
+
+
+def test_epub(tmp_path):
+    import zipfile
+    book = tmp_path / "b.epub"
+    with zipfile.ZipFile(book, "w") as z:
+        z.writestr("META-INF/container.xml", '<container><rootfiles><rootfile full-path="o/c.opf"/></rootfiles></container>')
+        z.writestr("o/c.opf", '<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+                              '<dc:title>T</dc:title><dc:creator>Ada</dc:creator></metadata><manifest><item id="a" href="a.xhtml"/></manifest>'
+                              '<spine><itemref idref="a"/></spine></package>')
+        z.writestr("o/a.xhtml", "<p>one two three</p>")
+    out = go("epub", book=str(book))
+    assert "Ada" in out and "words             3" in out and "DRM / encryption  no" in out
+    (tmp_path / "x.epub").write_text("nope")
+    with pytest.raises(ToolError):
+        go("epub", book=str(tmp_path / "x.epub"))
+
+
+def test_git_branches(tmp_path):
+    import shutil
+    import subprocess
+    if not shutil.which("git"):
+        pytest.skip("git is not installed")
+    g = ["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run([*g, "init", "-q", "-b", "main"], check=True)
+    subprocess.run([*g, "commit", "-q", "--allow-empty", "-m", "a"], check=True)
+    subprocess.run([*g, "branch", "old"], check=True)
+    out = go("git-branches", folder=str(tmp_path), days="90")
+    assert "2 branches, 2 merged" in out and "old" in out
+    with pytest.raises(ToolError):
+        go("git-branches", folder=str(tmp_path), days="0")
+
+
+def test_ntp_rejects_bad_server():
+    with pytest.raises(ToolError):
+        go("ntp", server="bad host; rm")
+
+
+def test_logins_runs_where_last_exists():
+    import shutil
+    if not shutil.which("last"):
+        pytest.skip("no last command")
+    try:
+        out = go("logins", count="50")
+    except ToolError as e:
+        pytest.skip(str(e))
+    assert "sessions" in out or out == "No logins recorded"
