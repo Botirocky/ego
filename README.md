@@ -390,6 +390,8 @@ The scanners in this category only run after you confirm that the target is your
 
 A tool can also be a program in any language: a folder in `~/ego/plugins/` with an `ego-plugin.json` that names the command, the category and the form fields. ego passes the values as JSON on stdin and as `EGO_<FIELD>` environment variables, and shows what the program prints. [plugins/](plugins/) has the format and three examples in Ruby, Rust and shell; `ego --plugins` shows what loaded.
 
+To try a plugin you have not written yourself, start ego with `ego --sandbox` (Linux, needs bubblewrap: `ego install bwrap`). ego then runs with an empty home folder, no network and a read-only system; plugins are mounted read-only, and results and settings live in a temporary folder that is deleted on exit. It works with `ego --sandbox run <tool> ...` too. Network tools fail inside it, by design.
+
 ## Scope
 
 ego looks at things you own: your files, your machine, your devices, your domains, plus public facts about servers, games, groups and repositories. The network and security tools are meant for your own systems or ones you are authorized to test. There are no tools for tracking people, cracking passwords, brute-forcing logins, exploiting or flooding systems, and none will be added.

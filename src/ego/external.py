@@ -20,6 +20,7 @@ class Program:
 
 
 PROGRAMS = {p.name: p for p in [
+    Program("bwrap", "sandbox for ego --sandbox", ("bwrap",), "bubblewrap", "bubblewrap", "bubblewrap"),
     Program("nmap", "port and service scanner", ("nmap",), "nmap", "nmap", "nmap", "nmap", "Insecure.Nmap"),
     Program("testssl", "TLS configuration audit", ("testssl", "testssl.sh"), "testssl.sh", "testssl.sh", "testssl", "testssl"),
     Program("sslscan", "TLS cipher and protocol scanner", ("sslscan",), "sslscan", "sslscan", "sslscan", "sslscan"),

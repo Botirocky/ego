@@ -1510,3 +1510,26 @@ def test_plugins_load_run_and_report_errors(tmp_path):
         assert any("bad:" in e and "fingerprint" in e for e in PLUGIN_ERRORS)
     finally:
         TOOLS.pop("test-echo", None)
+
+
+def test_sandbox_command_hides_home_and_network(tmp_path):
+    from ego import sandbox
+    plugins = tmp_path / "plugins"
+    plugins.mkdir()
+    cmd = sandbox.command(["run", "mask", "data=hi"], tmp_path / "w", plugins)
+    assert cmd[0] == "bwrap" and cmd[-3:] == ["run", "mask", "data=hi"]
+    assert ["--tmpfs", str(Path.home())] == cmd[cmd.index("--tmpfs", cmd.index("/tmp")):][:2]
+    assert "--unshare-all" in cmd and "--new-session" in cmd
+    assert ["--ro-bind", str(plugins), str(tmp_path / "w" / "plugins")] == cmd[cmd.index(str(plugins)) - 1:][:3]
+    assert ["--setenv", "EGO_OUTPUT", str(tmp_path / "w" / "output")] == cmd[cmd.index("EGO_OUTPUT") - 1:][:3]
+
+
+def test_sandbox_runs_a_tool():
+    import shutil
+    import subprocess
+    import sys
+    if not sys.platform.startswith("linux") or not shutil.which("bwrap") or \
+            subprocess.run(["bwrap", "--ro-bind", "/", "/", "--unshare-all", "true"], capture_output=True).returncode:
+        pytest.skip("bubblewrap cannot run here")
+    r = subprocess.run([sys.executable, "-m", "ego", "--sandbox", "run", "mask", "data=hi"], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0 and r.stdout.strip() == "aGk="
