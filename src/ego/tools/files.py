@@ -1784,3 +1784,49 @@ def vcard(path):
     out = table(rows) + "\n\n" + table(fields.most_common(15), ("field", "contacts"))
     out += "\n\n" + (f"Shared by more than one contact ({len(dup)}):\n" + table(dup[:40]) if dup else "No duplicate phones or e-mails.")
     return out
+
+
+@tool("debris", "debris", "Broken links and empty folders", "file", "Symlinks that point nowhere and folders with nothing in them",
+      folder("folder", "Folder"))
+def debris(folder):
+    root = directory(folder)
+    broken, empty, seen = [], [], 0
+    for base, dirs, names in os.walk(root, onerror=lambda e: None):
+        dirs[:] = [d for d in dirs if d not in (".git", "node_modules", ".venv", "__pycache__")]
+        for name in names + dirs:
+            p = Path(base, name)
+            seen += 1
+            if p.is_symlink() and not p.exists():
+                broken.append((str(p.relative_to(root)), os.readlink(p)))
+        if not names and not dirs and Path(base) != root and not os.listdir(base):
+            empty.append(str(Path(base).relative_to(root)))
+    out = f"{seen} entries checked\n\n"
+    out += f"Broken links ({len(broken)})\n" + (table(broken[:200], ("link", "points to")) if broken else "none")
+    out += f"\n\nEmpty folders ({len(empty)})\n" + ("\n".join(sorted(empty)[:200]) if empty else "none")
+    return out
+
+
+@tool("git-heavy", "boulders", "Heaviest files in git history", "file", "The biggest files ever committed, even deleted ones that still bloat the clone",
+      folder("folder", "Repository folder"), line("top", "How many", "20"))
+def git_heavy(folder, top):
+    d = directory(folder)
+    n = number(top, "How many", 1, 500)
+    if not shutil.which("git"):
+        raise ToolError("git is not installed")
+    objs = subprocess.run(["git", "-C", str(d), "rev-list", "--objects", "--all"], capture_output=True, text=True, timeout=120)
+    if objs.returncode:
+        raise ToolError(objs.stderr.strip().splitlines()[0] if objs.stderr.strip() else "Not a git repository")
+    sizes = subprocess.run(["git", "-C", str(d), "cat-file", "--batch-check=%(objecttype) %(objectname) %(objectsize) %(rest)"],
+                           input=objs.stdout, capture_output=True, text=True, timeout=300)
+    blobs = []
+    for ln in sizes.stdout.splitlines():
+        kind, sha, nbytes, *rest = ln.split(" ", 3)
+        if kind == "blob":
+            blobs.append((int(nbytes), sha[:10], rest[0] if rest else "?"))
+    if not blobs:
+        return "No files in the history"
+    tracked = set(subprocess.run(["git", "-C", str(d), "ls-files"], capture_output=True, text=True, timeout=60).stdout.splitlines())
+    blobs.sort(reverse=True)
+    rows = [(size(b), sha, name, "" if name in tracked else "gone from HEAD") for b, sha, name in blobs[:n]]
+    total = sum(b for b, _, _ in blobs)
+    return f"{len(blobs)} file versions, {size(total)} before compression\n\n" + table(rows, ("size", "blob", "path", ""))

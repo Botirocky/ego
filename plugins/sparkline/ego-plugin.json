@@ -1,0 +1,11 @@
+{
+  "id": "sparkline",
+  "codename": "spark",
+  "name": "Sparkline",
+  "category": "data",
+  "summary": "Draw a list of numbers as a one-line chart with min, max, mean and median",
+  "run": ["target/release/sparkline"],
+  "fields": [
+    {"name": "numbers", "label": "Numbers, separated by spaces, commas or lines", "kind": "text"}
+  ]
+}

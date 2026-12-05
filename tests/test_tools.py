@@ -6,9 +6,11 @@ from pathlib import Path
 
 import pytest
 
+os.environ["EGO_PLUGINS"] = str(Path(__file__).parent / "no-plugins")
+
 from ego import art
 from ego.state import State
-from ego.tool import ToolError, load, run
+from ego.tool import PLUGIN_ERRORS, ToolError, load, load_plugins, run
 
 TOOLS = load()
 
@@ -1445,3 +1447,66 @@ def test_tools_0_35(tmp_path):
         go("access-log", path=str(tmp_path / "e.gpx"))
     if os.name != "nt":
         assert "deleted" in go("deleted-open")
+
+
+def test_debris_finds_broken_links_and_empty_folders(tmp_path):
+    (tmp_path / "a" / "empty").mkdir(parents=True)
+    (tmp_path / "a" / "file.txt").write_text("x")
+    try:
+        (tmp_path / "a" / "dead").symlink_to(tmp_path / "missing")
+    except OSError:
+        pytest.skip("no symlinks here")
+    out = go("debris", folder=str(tmp_path))
+    assert "Broken links (1)" in out and "Empty folders (1)" in out
+    with pytest.raises(ToolError):
+        go("debris", folder=str(tmp_path / "nope"))
+
+
+def test_git_heavy_lists_deleted_files(tmp_path):
+    import shutil
+    import subprocess
+    if not shutil.which("git"):
+        pytest.skip("git is not installed")
+    g = ["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run([*g, "init", "-q"], check=True)
+    (tmp_path / "big.bin").write_bytes(b"x" * 50_000)
+    subprocess.run([*g, "add", "."], check=True)
+    subprocess.run([*g, "commit", "-qm", "a"], check=True)
+    subprocess.run([*g, "rm", "-q", "big.bin"], check=True)
+    subprocess.run([*g, "commit", "-qm", "b"], check=True)
+    assert "big.bin  gone from HEAD" in go("git-heavy", folder=str(tmp_path), top="5")
+    with pytest.raises(ToolError):
+        go("git-heavy", folder=str(tmp_path), top="0")
+
+
+def test_password_reuse(tmp_path):
+    f = tmp_path / "export.csv"
+    f.write_text("name,url,username,password\nA,https://a,bob,same-pass\nB,https://b,bob,same-pass\nC,https://c,bob,other-long-pass\n")
+    out = go("password-reuse", export=str(f))
+    assert "same password on 2 accounts" in out and "A (bob)" in out and "same-pass" not in out
+    f.write_text("a,b\n1,2\n")
+    with pytest.raises(ToolError):
+        go("password-reuse", export=str(f))
+
+
+def test_plugins_load_run_and_report_errors(tmp_path):
+    import sys
+    good = tmp_path / "echo"
+    good.mkdir()
+    (good / "main.py").write_text("import json, os, sys\nv = json.load(sys.stdin)\n"
+                                  "if not v['word']: sys.exit('Missing: word')\nprint(v['word'].upper(), os.environ['EGO_WORD'])\n")
+    (good / "ego-plugin.json").write_text(json.dumps({
+        "id": "test-echo", "codename": "testecho", "name": "Echo", "category": "text", "summary": "s",
+        "run": [sys.executable, "main.py"], "fields": [{"name": "word", "label": "Word"}]}))
+    bad = tmp_path / "bad"
+    bad.mkdir()
+    (bad / "ego-plugin.json").write_text(json.dumps({"id": "x", "codename": "fingerprint", "name": "x", "category": "text", "run": "x"}))
+    load_plugins(tmp_path)
+    try:
+        t = TOOLS["test-echo"]
+        assert t.plugin == "echo" and run(t, {"word": "hi"}) == "HI hi"
+        with pytest.raises(ToolError, match="Missing: word"):
+            run(t, {"word": ""})
+        assert any("bad:" in e and "fingerprint" in e for e in PLUGIN_ERRORS)
+    finally:
+        TOOLS.pop("test-echo", None)

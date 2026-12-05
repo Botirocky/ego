@@ -1,0 +1,12 @@
+{
+  "id": "yaml-json",
+  "codename": "molt",
+  "name": "YAML to JSON",
+  "category": "data",
+  "summary": "Turn YAML (compose files, CI configs, Kubernetes) into JSON, or JSON back into YAML",
+  "run": ["ruby", "yaml_json.rb"],
+  "fields": [
+    {"name": "data", "label": "YAML or JSON", "kind": "text"},
+    {"name": "direction", "label": "Direction", "kind": "choice", "choices": ["yaml to json", "json to yaml"]}
+  ]
+}
