@@ -1625,3 +1625,39 @@ def test_package_history_runs_or_explains():
         assert "pacman or dpkg" in str(e)
     else:
         assert out.startswith("Since ")
+
+
+def test_html_text():
+    out = go("html-text", data='<style>x{}</style><script>bad()</script><h1>Title</h1><p>Hi <a href="https://a.b/x">there</a> &amp; you</p><ul><li>one</li></ul>')
+    assert "# Title" in out and "Hi there [1] & you" in out and "- one" in out and "[1] https://a.b/x" in out and "bad()" not in out
+    with pytest.raises(ToolError):
+        go("html-text", data=" ")
+
+
+def test_reverse_proxy():
+    caddy = go("reverse-proxy", domain="app.example.com", upstream="127.0.0.1:8080", server="caddy", websockets="yes", max_body="50")
+    assert caddy.startswith("app.example.com {") and "reverse_proxy 127.0.0.1:8080" in caddy
+    nginx = go("reverse-proxy", domain="app.example.com", upstream="127.0.0.1:8080", server="nginx", websockets="yes", max_body="50")
+    assert "proxy_pass http://127.0.0.1:8080;" in nginx and "Upgrade $http_upgrade" in nginx and "client_max_body_size 50m;" in nginx
+    with pytest.raises(ToolError):
+        go("reverse-proxy", domain="app.example.com", upstream="8080; evil", server="nginx", websockets="no", max_body="50")
+
+
+def test_image_folder(tmp_path):
+    from PIL import Image
+    Image.new("RGB", (3000, 100)).save(tmp_path / "wide.png")
+    Image.new("RGB", (10, 10)).save(tmp_path / "small.jpg")
+    (tmp_path / "broken.png").write_text("x")
+    out = go("image-folder", folder=str(tmp_path), max_px="2560")
+    assert "images               2" in out and "3000×100" in out and "broken.png" in out
+    with pytest.raises(ToolError):
+        go("image-folder", folder=str(tmp_path), max_px="1")
+
+
+def test_dns_race_and_mail_transport_reject_bad_input():
+    with pytest.raises(ToolError):
+        go("dns-race", domain="bad domain", extra="")
+    with pytest.raises(ToolError):
+        go("dns-race", domain="example.com", extra="not-an-ip")
+    with pytest.raises(ToolError):
+        go("mail-transport", domain="bad domain")

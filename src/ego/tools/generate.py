@@ -394,3 +394,35 @@ def systemd_unit(name, command, user, folder, restart, hardening, scope):
     if hardening != "none" and scope == "system":
         steps.append(f"systemd-analyze security {n}")
     return "\n".join(lines) + "\n\n" + "\n".join(steps)
+
+
+@tool("reverse-proxy", "porter", "Reverse proxy config", "generate", "A Caddy or nginx block that puts a local service behind your domain, with HTTPS, WebSockets and sane headers",
+      line("domain", "Domain", "app.example.com"), line("upstream", "Service address", "127.0.0.1:8080"),
+      choice("server", "Server", "caddy", "nginx"), choice("websockets", "WebSockets", "yes", "no"), line("max_body", "Largest upload (MB)", "50"))
+def reverse_proxy(domain, upstream, server, websockets, max_body):
+    d = required(domain, "domain").strip().lower()
+    if not re.fullmatch(r"(?:\*\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+", d):
+        raise ToolError("Invalid domain")
+    up = required(upstream, "service address").strip().removeprefix("http://")
+    if not re.fullmatch(r"[A-Za-z0-9.\-\[\]:]+:\d{1,5}", up):
+        raise ToolError("Service address must be host:port, like 127.0.0.1:8080")
+    mb = number(max_body, "Largest upload", 1, 100_000)
+    if server == "caddy":
+        return "\n".join([f"{d} {{", "\tencode zstd gzip", f"\trequest_body {{\n\t\tmax_size {mb}MB\n\t}}",
+                          f"\treverse_proxy {up}", "\theader {", "\t\tStrict-Transport-Security \"max-age=31536000\"",
+                          "\t\tX-Content-Type-Options nosniff", "\t\tReferrer-Policy strict-origin-when-cross-origin", "\t\t-Server", "\t}", "}", "",
+                          "# Caddy gets and renews the certificate itself; WebSockets work without extra settings.",
+                          "# Add to /etc/caddy/Caddyfile, then: sudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy"])
+    ws = ["        proxy_http_version 1.1;", "        proxy_set_header Upgrade $http_upgrade;", "        proxy_set_header Connection $connection_upgrade;"] if websockets == "yes" else []
+    head = ["map $http_upgrade $connection_upgrade {", "    default upgrade;", "    ''      close;", "}", ""] if websockets == "yes" else []
+    return "\n".join(head + [
+        "server {", "    listen 80;", "    listen [::]:80;", f"    server_name {d};", "    return 301 https://$host$request_uri;", "}", "",
+        "server {", "    listen 443 ssl;", "    listen [::]:443 ssl;", "    http2 on;", f"    server_name {d};", "",
+        f"    ssl_certificate     /etc/letsencrypt/live/{d.lstrip('*.')}/fullchain.pem;", f"    ssl_certificate_key /etc/letsencrypt/live/{d.lstrip('*.')}/privkey.pem;",
+        "    ssl_protocols TLSv1.2 TLSv1.3;", "", f"    client_max_body_size {mb}m;", "    server_tokens off;",
+        "    add_header Strict-Transport-Security \"max-age=31536000\" always;", "    add_header X-Content-Type-Options nosniff always;",
+        "    add_header Referrer-Policy strict-origin-when-cross-origin always;", "",
+        "    location / {", f"        proxy_pass http://{up};", "        proxy_set_header Host $host;", "        proxy_set_header X-Real-IP $remote_addr;",
+        "        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;", "        proxy_set_header X-Forwarded-Proto $scheme;", *ws,
+        "        proxy_read_timeout 300s;", "    }", "}", "",
+        f"# Certificate first: sudo certbot certonly --nginx -d {d}", "# Then: sudo nginx -t && sudo systemctl reload nginx"])

@@ -966,3 +966,51 @@ def set_cookie(data):
         raise ToolError("No name=value cookies found")
     out = f"{len(rows)} cookies, {len(issues)} findings\n\n" + table(rows, ("cookie", "lifetime", "flags"))
     return out + ("\n\n" + "\n".join(f"! {x}" for x in issues) if issues else "\n\nAll cookies are Secure, HttpOnly where it matters, with SameSite set")
+
+
+@tool("mail-transport", "mailroom", "Mail transport security", "domain", "MTA-STS policy, TLS reporting and BIMI logo: does mail to this domain have to arrive encrypted",
+      line("domain", "Domain"), network=True)
+def mail_transport(domain):
+    d = _domain(domain)
+
+    slow = []
+
+    def txt(name):
+        try:
+            return [r.strip('"').replace('" "', "") for r in records(name, "TXT")]
+        except ToolError:
+            slow.append(name)
+            return []
+
+    def found(items, name):
+        return items[0][:100] if items else "lookup timed out" if name in slow else "missing"
+
+    rows = []
+    sts = [t for t in txt(f"_mta-sts.{d}") if t.lower().startswith("v=stsv1")]
+    rows.append(("MTA-STS record", found(sts, f"_mta-sts.{d}")))
+    policy = {}
+    if sts:
+        try:
+            code, _, _, body = fetch(f"https://mta-sts.{d}/.well-known/mta-sts.txt", max_bytes=64_000)
+        except ToolError as e:
+            code, body = 0, b""
+            rows.append(("MTA-STS policy", str(e)))
+        if code == 200:
+            for ln in body.decode(errors="replace").splitlines():
+                k, _, v = ln.partition(":")
+                if v:
+                    policy.setdefault(k.strip().lower(), []).append(v.strip())
+            rows += [("policy mode", ", ".join(policy.get("mode", ["?"]))), ("policy MX", ", ".join(policy.get("mx", ["?"]))),
+                     ("policy max_age", f"{int(policy.get('max_age', ['0'])[0]) // 86400} days" if policy.get("max_age", [""])[0].isdigit() else "?")]
+        elif code:
+            rows.append(("MTA-STS policy", f"HTTP {code} (the policy file must be served over valid HTTPS)"))
+    tls = [t for t in txt(f"_smtp._tls.{d}") if t.lower().startswith("v=tlsrptv1")]
+    rows.append(("TLS-RPT (failure reports)", found(tls, f"_smtp._tls.{d}")))
+    bimi = [t for t in txt(f"default._bimi.{d}") if t.lower().startswith("v=bimi1")]
+    rows.append(("BIMI (logo in inboxes)", found(bimi, f"default._bimi.{d}")))
+    mode = policy.get("mode", [""])[0]
+    verdict = ("enforced: senders must use verified TLS" if mode == "enforce" else
+               "testing only: failures are reported, mail is still delivered unencrypted" if mode == "testing" else
+               "not enforced: mail to this domain can be downgraded to plain text by anyone on the path")
+    rows.append(("verdict", verdict))
+    return table(rows)
