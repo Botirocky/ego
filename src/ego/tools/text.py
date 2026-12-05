@@ -677,3 +677,59 @@ def transliterate(data, accents):
     if accents == "remove":
         res = "".join(c for c in unicodedata.normalize("NFKD", res) if not unicodedata.combining(c))
     return res
+
+
+@tool("html-text", "pulp", "HTML to text", "text", "Readable text from HTML: scripts and styles dropped, headings and lists kept, links listed at the end",
+      text("data", "HTML"))
+def html_text(data):
+    import html as html_lib
+    from html.parser import HTMLParser
+
+    src = required(data, "HTML")
+
+    class P(HTMLParser):
+        def __init__(self):
+            super().__init__(convert_charrefs=True)
+            self.out, self.links, self.skip, self.href = [], [], 0, None
+
+        def handle_starttag(self, tag, attrs):
+            a = dict(attrs)
+            if tag in ("script", "style", "noscript", "template", "svg"):
+                self.skip += 1
+            elif tag in ("p", "div", "section", "article", "tr", "br", "table", "ul", "ol"):
+                self.out.append("\n")
+            elif tag in ("h1", "h2", "h3", "h4", "h5", "h6"):
+                self.out.append("\n\n" + "#" * int(tag[1]) + " ")
+            elif tag == "li":
+                self.out.append("\n- ")
+            elif tag in ("td", "th"):
+                self.out.append(" | ")
+            elif tag == "a" and a.get("href") and not a["href"].startswith(("#", "javascript:")):
+                self.href = a["href"]
+            elif tag == "img" and a.get("alt"):
+                self.out.append(f"[image: {a['alt']}]")
+
+        def handle_endtag(self, tag):
+            if tag in ("script", "style", "noscript", "template", "svg"):
+                self.skip = max(0, self.skip - 1)
+            elif tag in ("p", "h1", "h2", "h3", "h4", "h5", "h6", "table"):
+                self.out.append("\n")
+            elif tag == "a" and self.href:
+                if self.href not in self.links:
+                    self.links.append(self.href)
+                self.out.append(f" [{self.links.index(self.href) + 1}]")
+                self.href = None
+
+        def handle_data(self, d):
+            if not self.skip:
+                self.out.append(re.sub(r"\s+", " ", d))
+
+    p = P()
+    p.feed(src)
+    p.close()
+    body = "".join(p.out)
+    body = "\n".join(ln.strip() for ln in body.splitlines())
+    body = re.sub(r"\n{3,}", "\n\n", body).strip()
+    if p.links:
+        body += "\n\nLinks\n" + "\n".join(f"[{i}] {html_lib.unescape(h)}" for i, h in enumerate(p.links, 1))
+    return body or "No text in this HTML"

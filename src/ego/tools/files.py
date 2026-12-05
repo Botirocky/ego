@@ -1909,3 +1909,43 @@ def git_branches(folder, days):
         return "No branches yet"
     return f"{len(rows)} branches, {sum(1 for r in rows if r[4])} merged into HEAD, {stale} stale\n\n" + \
         table(rows[:300], ("branch", "last commit", "age", "author", "", "upstream", ""))
+
+
+
+@tool("image-folder", "gallery", "Image folder", "file", "Every image in a folder: size, dimensions, format, the heaviest ones and those far bigger than a screen needs",
+      folder("folder", "Folder"), line("max_px", "Larger than needed above (px, long side)", "2560"))
+def image_folder(folder, max_px):
+    from PIL import Image, UnidentifiedImageError
+
+    root = directory(folder)
+    limit = number(max_px, "Pixel limit", 64, 100_000)
+    exts = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tif", ".tiff", ".avif", ".heic"}
+    found, broken = [], []
+    for base, dirs, names in os.walk(root, onerror=lambda e: None):
+        dirs[:] = [d for d in dirs if d not in (".git", "node_modules", ".venv", "__pycache__")]
+        for n in names:
+            if Path(n).suffix.lower() not in exts:
+                continue
+            fp = Path(base, n)
+            try:
+                with Image.open(fp) as im:
+                    found.append((fp.stat().st_size, str(fp.relative_to(root)), im.width, im.height, im.format or "?"))
+            except (UnidentifiedImageError, OSError):
+                broken.append(str(fp.relative_to(root)))
+            if len(found) + len(broken) >= 20_000:
+                break
+    if not found and not broken:
+        return "No images in this folder"
+    total = sum(f[0] for f in found)
+    formats = Counter(f[4] for f in found)
+    big = [f for f in found if max(f[2], f[3]) > limit]
+    out = table([("images", len(found)), ("total size", size(total)), ("formats", ", ".join(f"{k} {v}" for k, v in formats.most_common())),
+                 (f"longer than {limit} px", len(big)), ("unreadable", len(broken))])
+    heavy = sorted(found, reverse=True)[:25]
+    out += "\n\nHeaviest\n" + table([(size(b), f"{w}×{h}", fmt, n) for b, n, w, h, fmt in heavy], ("size", "pixels", "format", "file"))
+    if big:
+        out += f"\n\nBigger than needed (resize to {limit} px to save space)\n" + \
+            table([(f"{w}×{h}", size(b), n) for b, n, w, h, _ in sorted(big, reverse=True)[:40]], ("pixels", "size", "file"))
+    if broken:
+        out += "\n\nUnreadable\n" + "\n".join(broken[:30])
+    return out

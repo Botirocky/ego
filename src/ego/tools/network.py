@@ -1179,3 +1179,51 @@ def ntp(server):
     sign = "ahead" if offset < 0 else "behind"
     return table([("server", f"{host} ({ip})"), ("offset", f"{abs(offset) * 1000:.1f} ms {sign}"), ("verdict", verdict),
                   ("round trip", f"{delay * 1000:.1f} ms"), ("stratum", stratum), ("reference", ref_id or "?")])
+
+
+
+@tool("dns-race", "racetrack", "DNS resolver race", "network", "Which DNS resolver answers fastest from here: your own, Cloudflare, Google, Quad9 and others",
+      line("domain", "Name to look up", "example.com"), line("extra", "Another resolver IP to include (optional)"), network=True)
+def dns_race(domain, extra):
+    import dns.exception
+    import dns.resolver
+
+    name = required(domain, "domain").strip().rstrip(".")
+    if not re.fullmatch(r"[A-Za-z0-9.-]{1,253}", name):
+        raise ToolError("Invalid domain")
+    servers = {"Cloudflare": "1.1.1.1", "Google": "8.8.8.8", "Quad9": "9.9.9.9", "AdGuard": "94.140.14.14", "OpenDNS": "208.67.222.222"}
+    try:
+        own = dns.resolver.Resolver().nameservers
+    except dns.resolver.NoResolverConfiguration:
+        own = []
+    for i, ip in enumerate(own[:2]):
+        servers[f"system {i + 1}"] = str(ip)
+    if extra.strip():
+        try:
+            servers["yours"] = str(ipaddress.ip_address(extra.strip()))
+        except ValueError:
+            raise ToolError("The extra resolver must be an IP address") from None
+
+    def race(item):
+        label, ip = item
+        r = dns.resolver.Resolver(configure=False)
+        r.nameservers, r.lifetime = [ip], 3
+        times, answer = [], "–"
+        for q in (name, name, f"ego-{os.getpid()}-{time.time_ns() % 100000}.{name}"):
+            t = time.perf_counter()
+            try:
+                res = r.resolve(q, "A")
+                answer = res[0].to_text() if q == name else answer
+            except (dns.resolver.NXDOMAIN, dns.resolver.NoAnswer):
+                pass
+            except (dns.exception.DNSException, OSError):
+                return label, ip, None, None, "no answer"
+            times.append((time.perf_counter() - t) * 1000)
+        return label, ip, min(times[:2]), times[2], answer
+
+    with ThreadPoolExecutor(8) as ex:
+        res = list(ex.map(race, servers.items()))
+    ok = sorted((r for r in res if r[2] is not None), key=lambda r: r[2])
+    rows = [(lab, ip, f"{c:.0f} ms", f"{u:.0f} ms", a) for lab, ip, c, u, a in ok] + [(lab, ip, "–", "–", a) for lab, ip, c, _, a in res if c is None]
+    head = f"Fastest: {ok[0][0]} ({ok[0][1]})\n\n" if ok else ""
+    return head + table(rows, ("resolver", "address", "cached", "uncached", "answer")) + "\n\ncached = best of two lookups of the name, uncached = a random name the resolver cannot have stored"
