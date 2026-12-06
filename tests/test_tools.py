@@ -1696,7 +1696,7 @@ def test_kernel_modules_runs_or_explains():
 
 def test_scripts(tmp_path):
     (tmp_path / "a.sh").write_bytes(b"#!/bin/sh\r\necho hi\r\n")
-    (tmp_path / "ok.py").write_text("#!/usr/bin/env python3\nprint(1)\n")
+    (tmp_path / "ok.py").write_bytes(b"#!/usr/bin/env python3\nprint(1)\n")
     (tmp_path / "ok.py").chmod(0o755)
     out = go("scripts", folder=str(tmp_path))
     assert out.startswith("scripts        2\nwith findings  1")
