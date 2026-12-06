@@ -1593,3 +1593,40 @@ def trip_cost(distance, consumption, price, people, trip, extra):
     cost = amount * unit + more
     return table([("distance", f"{km:g} km"), ("uses", f"{amount:.2f} l or kWh"), ("energy", f"{amount * unit:.2f}"), ("tolls, parking", f"{more:.2f}"),
                   ("total", f"{cost:.2f}"), ("per person", f"{cost / n:.2f}"), ("per km", f"{cost / km:.2f}")])
+
+
+UNIT_SIZE = {"g": ("kg", 0.001), "dkg": ("kg", 0.01), "kg": ("kg", 1), "ml": ("l", 0.001), "cl": ("l", 0.01), "dl": ("l", 0.1), "l": ("l", 1),
+             "pcs": ("piece", 1), "db": ("piece", 1), "pc": ("piece", 1), "x": ("piece", 1)}
+
+
+@tool("unit-price", "steelyard", "Unit price", "data", "Which pack is really cheaper: price per kg, litre or piece, and how much more each one costs",
+      text("data", "One product per line: name; price; size (500 g, 1.5 l, 10 pcs)"))
+def unit_price(data):
+    groups, bad = {}, []
+    for ln in required(data, "products").splitlines():
+        if not ln.strip():
+            continue
+        parts = [p.strip() for p in re.split(r"[;\t|]", ln)]
+        m = re.fullmatch(r"([\d.,]+)\s*(?:x\s*([\d.,]+)\s*)?([a-zA-Z]+)", parts[-1].lower()) if len(parts) >= 3 else None
+        try:
+            price = float(re.sub(r"[^\d.,]", "", parts[1]).replace(",", "."))
+            if not m or m.group(3) not in UNIT_SIZE:
+                raise ValueError
+            amount = float(m.group(1).replace(",", ".")) * (float(m.group(2).replace(",", ".")) if m.group(2) else 1)
+            unit, factor = UNIT_SIZE[m.group(3)]
+            per = price / (amount * factor)
+        except (ValueError, IndexError, ZeroDivisionError):
+            bad.append(ln.strip()[:60])
+            continue
+        groups.setdefault(unit, []).append((per, parts[0], f"{price:g}", parts[-1]))
+    if not groups:
+        raise ToolError("No line could be read; write name; price; size like Milk; 389; 1 l")
+    out = []
+    for unit, items in groups.items():
+        items.sort()
+        best = items[0][0]
+        out.append(f"Per {unit}\n" + table([(n, p, s, f"{per:.2f}", "cheapest" if per == best else f"+{(per / best - 1) * 100:.0f}%") for per, n, p, s in items],
+                                          ("product", "price", "size", f"per {unit}", "")))
+    if bad:
+        out.append("Could not read: " + " · ".join(bad[:10]))
+    return "\n\n".join(out)

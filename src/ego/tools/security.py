@@ -1662,3 +1662,35 @@ def password_reuse(export):
     for i, sites in enumerate(reused[:50], 1):
         out += f"\n\nGroup {i}: same password on {len(sites)} accounts\n  " + "\n  ".join(sites[:30])
     return out + ("" if reused else "\n\nEvery password is unique.")
+
+
+@tool("cpu-vulnerabilities", "fissures", "CPU vulnerabilities", "security", "Spectre, Meltdown, MDS, Retbleed and the rest: what the kernel says about this processor, mitigations, SMT and microcode")
+def cpu_vulnerabilities():
+    base = Path("/sys/devices/system/cpu/vulnerabilities")
+    if not base.is_dir():
+        raise ToolError("Only readable on Linux (/sys/devices/system/cpu/vulnerabilities)")
+    rows, bad = [], []
+    for f in sorted(base.iterdir()):
+        try:
+            v = f.read_text().strip()
+        except OSError:
+            continue
+        verdict = "ok" if v.startswith("Not affected") else "VULNERABLE" if v.startswith("Vulnerable") else "mitigated" if v.startswith("Mitigation") else "?"
+        if verdict == "VULNERABLE":
+            bad.append(f.name)
+        rows.append((f.name, verdict, v[:90]))
+    info = Path("/proc/cpuinfo").read_text(errors="replace") if Path("/proc/cpuinfo").exists() else ""
+    model = re.search(r"^model name\s*:\s*(.+)$", info, re.M)
+    micro = re.search(r"^microcode\s*:\s*(\S+)$", info, re.M)
+    smt = Path("/sys/devices/system/cpu/smt/control")
+    cmd = Path("/proc/cmdline").read_text() if Path("/proc/cmdline").exists() else ""
+    off = re.findall(r"\b(mitigations=off|nospectre_v[12]|spectre_v2=off|nopti|mds=off|tsx=on)\b", cmd)
+    out = table([("processor", model.group(1) if model else "?"), ("microcode", micro.group(1) if micro else "?"),
+                 ("SMT / hyper-threading", smt.read_text().strip() if smt.exists() else "?"),
+                 ("mitigations turned off on the kernel command line", ", ".join(off) or "none"), ("vulnerable", len(bad))])
+    out += "\n\n" + table(rows, ("issue", "state", "kernel says"))
+    if bad:
+        out += "\n\nVulnerable: " + ", ".join(bad) + ". Update the kernel and the microcode package (intel-ucode / amd-ucode), then reboot."
+    if "SMT vulnerable" in " ".join(r[2] for r in rows):
+        out += "\nSome issues stay open while SMT is on; turning it off (nosmt) closes them at a speed cost."
+    return out

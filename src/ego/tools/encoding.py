@@ -953,3 +953,57 @@ def base45(data, mode):
         return out.decode()
     except UnicodeDecodeError:
         return f"{len(out)} bytes, not text" + (" (zlib, an EU health certificate starts like this)" if out[:1] == b"\x78" else "") + "\n\n" + out.hex(" ")
+
+
+def _bdecode(b, i=0):
+    c = b[i:i + 1]
+    if c == b"i":
+        end = b.index(b"e", i)
+        return int(b[i + 1:end]), end + 1
+    if c in (b"l", b"d"):
+        i += 1
+        items = []
+        while b[i:i + 1] != b"e":
+            if i >= len(b):
+                raise ValueError("unterminated list")
+            v, i = _bdecode(b, i)
+            items.append(v)
+        if c == b"l":
+            return items, i + 1
+        if len(items) % 2:
+            raise ValueError("dictionary with an odd number of items")
+        return {(k.decode(errors="replace") if isinstance(k, bytes) else str(k)): v for k, v in zip(items[::2], items[1::2])}, i + 1
+    if c.isdigit():
+        colon = b.index(b":", i)
+        n = int(b[i:colon])
+        if colon + 1 + n > len(b):
+            raise ValueError("string runs past the end")
+        return b[colon + 1:colon + 1 + n], colon + 1 + n
+    raise ValueError(f"unexpected byte {c!r} at {i}")
+
+
+def _bshow(v):
+    if isinstance(v, bytes):
+        try:
+            s = v.decode()
+            return s if s.isprintable() else f"<{len(v)} bytes: {v[:16].hex()}…>"
+        except UnicodeDecodeError:
+            return f"<{len(v)} bytes: {v[:16].hex()}{'…' if len(v) > 16 else ''}>"
+    if isinstance(v, list):
+        return [_bshow(x) for x in v]
+    if isinstance(v, dict):
+        return {k: _bshow(x) for k, x in v.items()}
+    return v
+
+
+@tool("bencode", "seedbed", "Bencode", "encoding", "BitTorrent's bencoding (also in DHT and tracker replies) decoded into readable JSON, binary strings shown by length",
+      text("data", "Bencoded text or hex"), choice("input", "Input is", "text", "hex"))
+def bencode(data, input):
+    src = required(data, "bencoded data").strip()
+    try:
+        raw = bytes.fromhex(re.sub(r"\s", "", src)) if input == "hex" else src.encode()
+        val, end = _bdecode(raw)
+    except ValueError as e:
+        raise ToolError(f"Not valid bencode: {e}") from None
+    note = f"\n\n{len(raw) - end} bytes after the end were ignored" if end < len(raw) else ""
+    return json.dumps(_bshow(val), indent=2, ensure_ascii=False) + note
