@@ -1758,7 +1758,7 @@ def test_markdown_table():
 
 def test_bdp():
     out = go("bdp", bandwidth="100", rtt="100", loss="1")
-    assert "1.2 MB" in out and "5.2 Mbit/s" in out and "loss (Mathis)             1.4 Mbit/s" in out
+    assert "1.2 MB" in out and "5.2 Mbit/s" in out and any(ln.startswith("one connection") and ln.endswith(" 1.4 Mbit/s") for ln in out.splitlines())
     with pytest.raises(ToolError):
         go("bdp", bandwidth="0", rtt="10", loss="0")
 
