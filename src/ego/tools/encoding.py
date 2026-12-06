@@ -892,3 +892,31 @@ def float_bits(number):
         e = "special (inf/nan)" if exp == 2 ** ebits - 1 else "subnormal" if exp == 0 and n & ((1 << mbits) - 1) else f"2^{exp - (2 ** (ebits - 1) - 1)}"
         rows.append((name, f"{bits[0]} {bits[1:1 + ebits]} {bits[1 + ebits:]}", raw.hex(), e, f"{stored!r} ({err})"))
     return table(rows, ("type", "sign exponent mantissa", "hex", "scale", "stored value"))
+
+
+@tool("uuencode", "relic", "uuencode", "encoding", "The old Unix-to-Unix encoding of mail and Usenet attachments, with its begin/end lines",
+      text("data", "Text, or a uuencoded block"), choice("mode", "Mode", "encode", "decode"), line("name", "File name in the begin line", "file.txt"))
+def uuencode(data, mode, name):
+    if mode == "encode":
+        raw = required(data, "text").encode()
+        body = "".join(binascii.b2a_uu(raw[i:i + 45], backtick=True).decode() for i in range(0, len(raw), 45))
+        return f"begin 644 {name.strip() or 'file.txt'}\n{body}`\nend"
+    lines = required(data, "uuencoded block").splitlines()
+    start = next((i for i, ln in enumerate(lines) if ln.startswith("begin ")), -1)
+    out, header = bytearray(), lines[start] if start >= 0 else ""
+    for ln in lines[start + 1:]:
+        if ln.strip() == "end":
+            break
+        if not ln or ln[0] in "` ":
+            continue
+        try:
+            out += binascii.a2b_uu(ln)
+        except binascii.Error as e:
+            raise ToolError(f"Broken line: {ln[:40]} ({e})") from None
+    if not out:
+        raise ToolError("No uuencoded data")
+    try:
+        body = out.decode()
+    except UnicodeDecodeError:
+        body = out.hex(" ")
+    return (f"{header}\n\n" if header else "") + body

@@ -1507,3 +1507,30 @@ def json_lines(data):
     if bad:
         out += "\n\nBroken lines\n" + table(bad[:30], ("line", "problem", "start"))
     return out
+
+
+@tool("split-bill", "tab", "Split the bill", "data", "A bill shared between people with a tip, rounded to coins or notes so the shares add up exactly",
+      line("total", "Total"), line("people", "People (a number, or names separated by commas)", "2"), line("tip", "Tip (%)", "0"),
+      choice("unit", "Round shares to", "0.01", "1", "5", "10", "100"))
+def split_bill(total, people, tip, unit):
+    try:
+        amount, pct = float(required(total, "total").replace(",", ".")), float((tip or "0").replace(",", ".").rstrip("%"))
+    except ValueError:
+        raise ToolError("Total and tip must be numbers") from None
+    if amount <= 0 or not 0 <= pct <= 100:
+        raise ToolError("Total must be positive, tip between 0 and 100 %")
+    p = required(people, "people").strip()
+    names = [f"person {i}" for i in range(1, number(p, "People", 1, 1000) + 1)] if p.isdigit() else [n.strip() for n in p.split(",") if n.strip()]
+    if not names:
+        raise ToolError("No people")
+    step = round(float(unit) * 100)
+    grand = round(amount * (100 + pct) / step) * step
+    base, extra = divmod(grand // step, len(names))
+    shares = [(base + (i < extra)) * step for i in range(len(names))]
+    fmt = (lambda c: f"{c / 100:.2f}") if step < 100 else (lambda c: f"{c // 100}")
+    out = table([("bill", f"{amount:.2f}"), ("tip", f"{pct:g} % = {amount * pct / 100:.2f}"), ("to pay", fmt(grand)),
+                 ("rounding", f"{(grand - amount * (100 + pct)) / 100:+.2f}"), ("people", len(names))])
+    out += "\n\n" + table([(n, fmt(s)) for n, s in zip(names, shares)], ("who", "pays"))
+    if extra:
+        out += f"\n\n{extra} of them pay one {unit} more so the shares add up to {fmt(grand)}."
+    return out
