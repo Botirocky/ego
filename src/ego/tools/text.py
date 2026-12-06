@@ -733,3 +733,31 @@ def html_text(data):
     if p.links:
         body += "\n\nLinks\n" + "\n".join(f"[{i}] {html_lib.unescape(h)}" for i, h in enumerate(p.links, 1))
     return body or "No text in this HTML"
+
+
+@tool("text-template", "stencil", "Fill a template", "text", "{{name}} placeholders filled from name=value lines, with the missing and unused names listed",
+      text("data", "Template with {{name}} placeholders"), text("values", "Values (name=value, one per line)"))
+def text_template(data, values):
+    src = required(data, "template")
+    vals = {}
+    for ln in values.splitlines():
+        if "=" in ln and not ln.lstrip().startswith("#"):
+            k, v = ln.split("=", 1)
+            vals[k.strip()] = v.strip().replace("\\n", "\n")
+    used, missing = set(), []
+
+    def fill(m):
+        k = m.group(1)
+        if k in vals:
+            used.add(k)
+            return vals[k]
+        missing.append(k)
+        return m.group(0)
+
+    res = re.sub(r"\{\{\s*([\w.-]+)\s*\}\}", fill, src)
+    notes = []
+    if missing:
+        notes.append("Not filled: " + ", ".join(dict.fromkeys(missing)))
+    if unused := [k for k in vals if k not in used]:
+        notes.append("Unused values: " + ", ".join(unused))
+    return res + ("\n\n" + "\n".join(notes) if notes else "")

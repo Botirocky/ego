@@ -949,3 +949,32 @@ def package_history(days, show):
     if not rows:
         return f"Since {since}: {head}"
     return f"Since {since}: {head}\n\n" + table(rows[::-1][:400], ("when", "what", "package", "version"))
+
+
+@tool("kernel-modules", "cogs", "Kernel modules", "machine", "Loaded Linux kernel modules: memory, who uses them, out-of-tree and unsigned ones, unused ones",
+      choice("sort", "Sort by", "size", "name", "users"))
+def kernel_modules(sort):
+    src = Path("/proc/modules")
+    if not src.exists():
+        raise ToolError("Kernel modules are only listed on Linux (/proc/modules)")
+    mods = []
+    for ln in src.read_text().splitlines():
+        p = ln.split()
+        if len(p) < 4:
+            continue
+        users = [u for u in p[3].split(",") if u and u != "-"]
+        taint = Path("/sys/module", p[0], "taint")
+        flags = taint.read_text().strip() if taint.exists() else ""
+        mods.append((p[0], int(p[1]), int(p[2]), users, flags))
+    if not mods:
+        return "No loadable modules (everything is built into the kernel)"
+    key = {"size": lambda m: -m[1], "name": lambda m: m[0], "users": lambda m: -m[2]}[sort]
+    mods.sort(key=key)
+    odd = [m for m in mods if set(m[4]) & set("OE")]
+    idle = [m[0] for m in mods if m[2] == 0 and not m[3]]
+    out = table([("loaded", len(mods)), ("memory", size(sum(m[1] for m in mods))), ("out-of-tree or unsigned", len(odd)), ("not in use", len(idle))])
+    out += "\n\n" + table([(m[0], size(m[1]), m[2], ", ".join(m[3][:4]) + (" …" if len(m[3]) > 4 else "") or "–", m[4] or "–") for m in mods[:150]],
+                          ("module", "memory", "refs", "used by", "taint"))
+    if odd:
+        out += "\n\nOut-of-tree (O) or unsigned (E): " + ", ".join(m[0] for m in odd)
+    return out + "\n\nTaint letters: O = built outside the kernel tree, E = unsigned, P = proprietary licence."

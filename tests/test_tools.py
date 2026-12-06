@@ -1661,3 +1661,43 @@ def test_dns_race_and_mail_transport_reject_bad_input():
         go("dns-race", domain="example.com", extra="not-an-ip")
     with pytest.raises(ToolError):
         go("mail-transport", domain="bad domain")
+
+
+def test_split_bill():
+    out = go("split-bill", total="100", people="Ann, Bob, Cid", tip="0", unit="0.01")
+    assert "33.34" in out and out.count("33.33") == 2 and "1 of them" in out
+    out = go("split-bill", total="9990", people="4", tip="10", unit="5")
+    assert "10990" in out and "2750" in out
+    with pytest.raises(ToolError):
+        go("split-bill", total="abc", people="2", tip="0", unit="1")
+
+
+def test_text_template():
+    out = go("text-template", data="Hi {{ name }}, {{x}}!", values="name=Bob\nextra=1")
+    assert out.startswith("Hi Bob, {{x}}!") and "Not filled: x" in out and "Unused values: extra" in out
+
+
+def test_uuencode_round_trip():
+    enc = go("uuencode", data="Cat", mode="encode", name="a.txt")
+    assert enc.splitlines()[0] == "begin 644 a.txt" and "#0V%T" in enc and enc.endswith("end")
+    assert go("uuencode", data=enc, mode="decode", name="").endswith("Cat")
+    with pytest.raises(ToolError):
+        go("uuencode", data="begin 644 x\nend", mode="decode", name="")
+
+
+def test_kernel_modules_runs_or_explains():
+    try:
+        out = go("kernel-modules", sort="size")
+    except ToolError as e:
+        assert "Linux" in str(e)
+    else:
+        assert "loaded" in out or "No loadable" in out
+
+
+def test_scripts(tmp_path):
+    (tmp_path / "a.sh").write_bytes(b"#!/bin/sh\r\necho hi\r\n")
+    (tmp_path / "ok.py").write_text("#!/usr/bin/env python3\nprint(1)\n")
+    (tmp_path / "ok.py").chmod(0o755)
+    out = go("scripts", folder=str(tmp_path))
+    assert out.startswith("scripts        2\nwith findings  1")
+    assert "CRLF line endings" in out and "no set -e" in out and "ok.py" not in out

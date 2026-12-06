@@ -1949,3 +1949,53 @@ def image_folder(folder, max_px):
     if broken:
         out += "\n\nUnreadable\n" + "\n".join(broken[:30])
     return out
+
+
+@tool("scripts", "lectern", "Script check", "file", "Shell, Python and other scripts in a folder: shebang, missing interpreter, executable bit, Windows line endings, no set -e",
+      folder("folder", "Folder"))
+def scripts(folder):
+    root = directory(folder)
+    exts = {".sh", ".bash", ".zsh", ".py", ".rb", ".pl", ".fish", ".lua", ".js"}
+    posix = os.name != "nt"
+    rows, checked = [], 0
+    for base, dirs, names in os.walk(root, onerror=lambda e: None):
+        dirs[:] = [d for d in dirs if d not in (".git", "node_modules", ".venv", "venv", "__pycache__", "target")]
+        for n in names:
+            fp = Path(base, n)
+            try:
+                if fp.is_symlink() or fp.stat().st_size > 2_000_000:
+                    continue
+                with fp.open("rb") as fh:
+                    head = fh.read(4096)
+            except OSError:
+                continue
+            bang = head.startswith(b"#!")
+            if not bang and fp.suffix.lower() not in exts:
+                continue
+            checked += 1
+            problems = []
+            first = head.split(b"\n", 1)[0].decode(errors="replace").rstrip("\r")
+            execable = posix and os.access(fp, os.X_OK)
+            if bang:
+                parts = first[2:].split()
+                prog = parts[1] if parts and parts[0].endswith("/env") and len(parts) > 1 else (parts[0] if parts else "")
+                if posix and prog and not (Path(prog).exists() if prog.startswith("/") else shutil.which(prog)):
+                    problems.append(f"interpreter {prog} not found")
+                if posix and not execable:
+                    problems.append("not executable")
+            elif execable:
+                problems.append("executable but no #! line")
+            if b"\r\n" in head:
+                problems.append("CRLF line endings")
+            if re.search(r"\b(ba|z)?sh\b", first) and not re.search(rb"^\s*set\s+-[a-zA-Z]*e", head, re.M):
+                problems.append("no set -e")
+            if problems:
+                rows.append((str(fp.relative_to(root)), first[:40] or "–", "; ".join(problems)))
+            if checked >= 20_000:
+                break
+    if not checked:
+        return "No scripts in this folder"
+    out = table([("scripts", checked), ("with findings", len(rows))])
+    if rows:
+        out += "\n\n" + table(sorted(rows)[:300], ("script", "first line", "findings"))
+    return out
