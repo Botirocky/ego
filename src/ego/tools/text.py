@@ -786,3 +786,38 @@ def acronyms(data):
     missing = sum(1 for k in found if k not in defs)
     return table([("abbreviations", len(found)), ("spelled out", len(found) - missing), ("never explained", missing)]) + "\n\n" + \
         table(rows[:300], ("abbreviation", "times", "first line", "meaning"))
+
+
+@tool("markdown-table", "trellis", "Markdown table", "text", "A ragged Markdown, tab-separated or pasted spreadsheet table lined up into a neat Markdown table",
+      text("data", "Table (Markdown pipes or tabs)"), choice("numbers", "Numbers", "keep alignment", "align right"))
+def markdown_table(data, numbers):
+    lines = [ln for ln in required(data, "table").splitlines() if ln.strip()]
+    rows, aligns = [], None
+    for ln in lines:
+        if "|" in ln:
+            cells = [c.strip() for c in ln.strip().strip("|").split("|")]
+        else:
+            cells = [c.strip() for c in ln.split("\t")]
+        if all(re.fullmatch(r":?-{1,}:?", c) for c in cells if c) and any(cells):
+            aligns = ["c" if c.startswith(":") and c.endswith(":") else "r" if c.endswith(":") else "l" if c.startswith(":") else "" for c in cells]
+            continue
+        rows.append(cells)
+    if len(rows) < 1 or max(len(r) for r in rows) < 2:
+        raise ToolError("Need at least two columns (separate cells with | or tabs)")
+    width = max(len(r) for r in rows)
+    rows = [r + [""] * (width - len(r)) for r in rows]
+    aligns = (aligns or []) + [""] * width
+    if numbers == "align right":
+        for i in range(width):
+            body = [r[i] for r in rows[1:] if r[i]]
+            if body and all(re.fullmatch(r"[-+]?[\d\s.,]+%?", c) for c in body):
+                aligns[i] = "r"
+    w = [max(3, *(len(r[i]) for r in rows)) for i in range(width)]
+
+    def cell(s, i):
+        return s.rjust(w[i]) if aligns[i] == "r" else s.center(w[i]) if aligns[i] == "c" else s.ljust(w[i])
+
+    sep = [(":" if aligns[i] in "lc" and aligns[i] else "-") + "-" * (w[i] - 2) + (":" if aligns[i] in "rc" and aligns[i] else "-") for i in range(width)]
+    out = ["| " + " | ".join(cell(c, i) for i, c in enumerate(rows[0])) + " |", "| " + " | ".join(sep) + " |"]
+    out += ["| " + " | ".join(cell(c, i) for i, c in enumerate(r)) + " |" for r in rows[1:]]
+    return "\n".join(out)

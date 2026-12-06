@@ -1574,3 +1574,22 @@ def timecode(value, source, fps):
     secs = frames * slow / base
     return table([("timecode", tc), ("frames", frames), ("seconds", f"{secs:.3f}"),
                   ("clock time", f"{int(secs // 3600):02}:{int(secs // 60 % 60):02}:{secs % 60:06.3f}"), ("frame rate", f"{base / slow:.3f} fps" + (" drop-frame" if drop else ""))])
+
+
+@tool("trip-cost", "toll", "Trip cost", "data", "Fuel or electricity for a drive: how much it uses, what it costs, per person and per kilometre",
+      line("distance", "Distance (km)"), line("consumption", "Consumption (l or kWh per 100 km)", "6.5"), line("price", "Price per litre or kWh"),
+      line("people", "People sharing", "1"), choice("trip", "Trip", "one way", "return"), line("extra", "Tolls, parking (total)", "0"))
+def trip_cost(distance, consumption, price, people, trip, extra):
+    try:
+        km, use, unit, more = (float(required(v, w).replace(",", ".")) for v, w in
+                               ((distance, "distance"), (consumption, "consumption"), (price, "price"), (extra or "0", "extra")))
+    except ValueError:
+        raise ToolError("Distance, consumption, price and extras must be numbers") from None
+    if km <= 0 or use <= 0 or unit < 0 or more < 0:
+        raise ToolError("Distance and consumption must be positive")
+    n = number(people, "People", 1, 100)
+    km *= 2 if trip == "return" else 1
+    amount = km * use / 100
+    cost = amount * unit + more
+    return table([("distance", f"{km:g} km"), ("uses", f"{amount:.2f} l or kWh"), ("energy", f"{amount * unit:.2f}"), ("tolls, parking", f"{more:.2f}"),
+                  ("total", f"{cost:.2f}"), ("per person", f"{cost / n:.2f}"), ("per km", f"{cost / km:.2f}")])

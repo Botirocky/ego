@@ -1739,3 +1739,47 @@ def test_open_files_runs_or_explains():
         assert "Linux" in str(e)
     else:
         assert "system limit" in out
+
+
+def test_trip_cost():
+    out = go("trip-cost", distance="100", consumption="6", price="600", people="2", trip="return", extra="1000")
+    assert "uses            12.00" in out and "total           8200.00" in out and "per person      4100.00" in out
+    with pytest.raises(ToolError):
+        go("trip-cost", distance="x", consumption="6", price="1", people="1", trip="one way", extra="0")
+
+
+def test_markdown_table():
+    out = go("markdown-table", data="name|qty\n-|-:\napple|3\nbanana|12", numbers="keep alignment")
+    assert out.splitlines() == ["| name   | qty |", "| ------ | --: |", "| apple  |   3 |", "| banana |  12 |"]
+    assert "| b   |  22 |" in go("markdown-table", data="a\t1\nb\t22", numbers="align right")
+    with pytest.raises(ToolError):
+        go("markdown-table", data="just text", numbers="keep alignment")
+
+
+def test_bdp():
+    out = go("bdp", bandwidth="100", rtt="100", loss="1")
+    assert "1.2 MB" in out and "5.2 Mbit/s" in out and "loss (Mathis)             1.4 Mbit/s" in out
+    with pytest.raises(ToolError):
+        go("bdp", bandwidth="0", rtt="10", loss="0")
+
+
+def test_portability(tmp_path):
+    (tmp_path / "Readme.md").write_bytes(b"")
+    (tmp_path / "README.md").write_bytes(b"")
+    (tmp_path / "con.txt").write_bytes(b"")
+    (tmp_path / "ok.txt").write_bytes(b"")
+    out = go("portability", folder=str(tmp_path))
+    if os.name != "nt":
+        (tmp_path / "a:b?.txt").write_bytes(b"")
+        out = go("portability", folder=str(tmp_path))
+        assert "forbidden on Windows: : ?" in out and "differs only in case" in out
+    assert "reserved name on Windows" in out and "ok.txt" not in out
+
+
+def test_stuck_processes_runs_or_explains():
+    try:
+        out = go("stuck-processes", show="zombies and stuck")
+    except ToolError as e:
+        assert "Linux" in str(e)
+    else:
+        assert out.startswith("No zombies") or "state" in out

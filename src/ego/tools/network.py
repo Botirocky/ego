@@ -1253,3 +1253,26 @@ def mtu(mtu, layers):
     if cur < 1280:
         out += "\n\nBelow 1280: IPv6 will not work inside this tunnel."
     return out
+
+
+@tool("bdp", "reservoir", "Bandwidth-delay", "network", "How big a TCP window a link needs, what one connection can reach at this latency, and what packet loss costs",
+      line("bandwidth", "Bandwidth (Mbit/s)", "1000"), line("rtt", "Round trip (ms)", "30"), line("loss", "Packet loss (%)", "0"))
+def bdp(bandwidth, rtt, loss):
+    try:
+        mbit, ms, lost = float(required(bandwidth, "bandwidth").replace(",", ".")), float(required(rtt, "RTT").replace(",", ".")), float((loss or "0").replace(",", "."))
+    except ValueError:
+        raise ToolError("Bandwidth, round trip and loss must be numbers") from None
+    if mbit <= 0 or ms <= 0 or not 0 <= lost < 100:
+        raise ToolError("Bandwidth and round trip must be positive, loss below 100 %")
+    need = mbit * 1e6 / 8 * ms / 1000
+    rows = [("bandwidth-delay product", size(need)), ("window 64 KiB (no scaling) reaches", f"{65536 * 8 / (ms / 1000) / 1e6:.1f} Mbit/s")]
+    rmem = Path("/proc/sys/net/ipv4/tcp_rmem")
+    if rmem.exists():
+        mx = int(rmem.read_text().split()[2])
+        rows.append((f"this machine's max receive buffer {size(mx)} reaches", f"{min(mbit, mx / 2 * 8 / (ms / 1000) / 1e6):.1f} Mbit/s (about half is the window)"))
+        if mx / 2 < need:
+            rows.append(("tip", f"sudo sysctl -w net.ipv4.tcp_rmem='4096 131072 {int(need * 2)}'"))
+    if lost:
+        mathis = 1460 * 8 / (ms / 1000) * 1.22 / (lost / 100) ** 0.5 / 1e6
+        rows.append(("one connection with this loss (Mathis)", f"{min(mbit, mathis):.1f} Mbit/s"))
+    return table(rows)

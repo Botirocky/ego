@@ -1015,3 +1015,37 @@ def open_files(show):
         return out + "\n\nNo process is at half of its limit."
     return out + "\n\n" + table([(name, pid, n, s, lim, f"{pct}%") for n, name, pid, s, lim, pct in rows[:30]],
                                 ("process", "pid", "open", "sockets", "limit", "used"))
+
+
+@tool("stuck-processes", "limbo", "Stuck processes", "machine", "Zombie processes nobody collected and processes stuck waiting on disk or network (state D), with their parents",
+      choice("show", "Show", "zombies and stuck", "zombies only"))
+def stuck_processes(show):
+    proc = Path("/proc")
+    if not (proc / "self" / "stat").exists():
+        raise ToolError("Process states are only read on Linux (/proc)")
+    names, found = {}, []
+    for p in proc.iterdir():
+        if not p.name.isdigit():
+            continue
+        try:
+            raw = (p / "stat").read_text()
+        except OSError:
+            continue
+        name = raw[raw.find("(") + 1:raw.rfind(")")]
+        state, ppid = raw[raw.rfind(")") + 2:].split()[:2]
+        names[int(p.name)] = name
+        if state == "Z" or (state == "D" and show == "zombies and stuck"):
+            try:
+                wchan = (p / "wchan").read_text().strip() or "–"
+            except OSError:
+                wchan = "–"
+            found.append((state, int(p.name), name, int(ppid), wchan))
+    if not found:
+        return "No zombies" + ("" if show == "zombies only" else " and nothing stuck in state D") + "."
+    rows = [("zombie" if s == "Z" else "stuck (D)", pid, n, f"{ppid} {names.get(ppid, '?')}", "–" if s == "Z" else w) for s, pid, n, ppid, w in sorted(found)]
+    out = table(rows, ("state", "pid", "process", "parent", "waiting in"))
+    if any(s == "Z" for s, *_ in found):
+        out += "\n\nZombies cost almost nothing; restarting their parent clears them. Many from one parent means it never waits for its children."
+    if any(s == "D" for s, *_ in found):
+        out += "\n\nState D for long usually means a slow or lost disk or network mount (CIFS, NFS, USB)."
+    return out
