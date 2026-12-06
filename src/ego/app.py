@@ -39,7 +39,7 @@ from . import art
 from .state import OUTPUT, STATE, State, export, history, output_count, save_output
 from .tool import CATEGORIES, PLUGIN_ERRORS, PLUGINS, SENSITIVE_PLUGINS, TOOLS, Tool, ToolError, cli, load, run
 
-VERSION = "0.43.0"
+VERSION = "0.44.0"
 NEUTRAL = dict(foreground="#e6e4e1", background="#0e0e0f", surface="#141415", panel="#1b1b1d", warning="#d6a548",
                error="#e0634f", success="#7fb98b", dark=True)
 THEMES = [

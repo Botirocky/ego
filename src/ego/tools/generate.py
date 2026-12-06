@@ -426,3 +426,32 @@ def reverse_proxy(domain, upstream, server, websockets, max_body):
         "        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;", "        proxy_set_header X-Forwarded-Proto $scheme;", *ws,
         "        proxy_read_timeout 300s;", "    }", "}", "",
         f"# Certificate first: sudo certbot certonly --nginx -d {d}", "# Then: sudo nginx -t && sudo systemctl reload nginx"])
+
+
+EDITOR_PRESETS = {
+    "python": [("*.py", "space", 4), ("*.{toml,cfg,ini}", "space", 4), ("*.{yml,yaml,json}", "space", 2)],
+    "web": [("*.{js,jsx,ts,tsx,mjs,cjs,css,scss,html,vue,svelte}", "space", 2), ("*.{json,yml,yaml}", "space", 2)],
+    "go": [("*.go", "tab", 0), ("*.{yml,yaml,json}", "space", 2)],
+    "rust": [("*.rs", "space", 4), ("*.toml", "space", 4), ("*.{yml,yaml,json}", "space", 2)],
+    "shell": [("*.{sh,bash,zsh}", "space", 4), ("*.{yml,yaml,json}", "space", 2)],
+}
+
+
+@tool("editorconfig", "plumb", "EditorConfig", "generate", "An .editorconfig so every editor uses the same indentation, line endings and final newline in a project",
+      choice("preset", "Project", *EDITOR_PRESETS, "everything"), choice("indent", "Default indentation", "4 spaces", "2 spaces", "tabs"),
+      choice("eol", "Line endings", "lf", "crlf"))
+def editorconfig(preset, indent, eol):
+    style, size = ("tab", 0) if indent == "tabs" else ("space", int(indent[0]))
+
+    def block(glob, st, sz):
+        return f"[{glob}]\nindent_style = {st}\n" + (f"indent_size = {sz}\n" if st == "space" else "indent_size = tab\n")
+
+    out = ["root = true", "", "[*]", "charset = utf-8", f"end_of_line = {eol}", "insert_final_newline = true", "trim_trailing_whitespace = true",
+           f"indent_style = {style}", f"indent_size = {size if style == 'space' else 'tab'}", ""]
+    groups = [g for p, gs in EDITOR_PRESETS.items() if preset in (p, "everything") for g in gs]
+    for glob, st, sz in dict.fromkeys(groups):
+        out.append(block(glob, st, sz))
+    out += ["[*.md]\ntrim_trailing_whitespace = false\n", "[Makefile]\nindent_style = tab\n"]
+    if eol == "lf":
+        out.append("[*.{bat,cmd,ps1}]\nend_of_line = crlf\n")
+    return "\n".join(out).rstrip() + "\n\nSave it as .editorconfig in the project root."

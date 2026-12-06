@@ -821,3 +821,69 @@ def markdown_table(data, numbers):
     out = ["| " + " | ".join(cell(c, i) for i, c in enumerate(rows[0])) + " |", "| " + " | ".join(sep) + " |"]
     out += ["| " + " | ".join(cell(c, i) for i, c in enumerate(r)) + " |" for r in rows[1:]]
     return "\n".join(out)
+
+
+def _luhn_ok(digits):
+    s = 0
+    for i, d in enumerate(reversed(digits)):
+        n = int(d) * (2 if i % 2 else 1)
+        s += n - 9 if n > 9 else n
+    return s % 10 == 0
+
+
+def _iban_ok(v):
+    v = v.replace(" ", "")
+    n = "".join(str(int(c, 36)) for c in v[4:] + v[:4])
+    return 15 <= len(v) <= 34 and int(n) % 97 == 1
+
+
+def _ip6_ok(v):
+    try:
+        ipaddress.IPv6Address(v)
+    except ValueError:
+        return False
+    return True
+
+
+@tool("redact", "blackout", "Redact", "text", "Hide e-mails, IPs, MACs, phone numbers, IBANs, card numbers, tokens, passwords and home folders before sharing a log",
+      text("data", "Text or log"), choice("style", "Replace with", "numbered labels", "asterisks"))
+def redact(data, style):
+    from .machine import SECRETS
+
+    src = required(data, "text")
+    rules = [("URL-LOGIN", re.compile(r"(?<=://)[^/\s:@]+:[^/\s@]+(?=@)"), None),
+             ("SECRET", re.compile(r"(?i)(\b(?:password|passwd|pwd|secret|token|api[_-]?key|apikey)[\"']?\s?[=:]\s?[\"']?)([^\s\"',;]{4,})"), None),
+             ("JWT", re.compile(r"\beyJ[\w-]{8,}\.eyJ[\w-]{8,}\.[\w-]{8,}"), None),
+             *[(kind.upper().replace(" ", "-"), rx, None) for rx, kind in SECRETS if "PRIVATE" not in rx.pattern],
+             ("EMAIL", re.compile(r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b"), None),
+             ("IBAN", re.compile(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?\b"), _iban_ok),
+             ("CARD", re.compile(r"\b\d(?:[ -]?\d){12,18}\b"), lambda v: _luhn_ok(re.sub(r"\D", "", v))),
+             ("MAC", re.compile(r"\b[0-9A-Fa-f]{2}(?:[:-][0-9A-Fa-f]{2}){5}\b"), None),
+             ("IPV6", re.compile(r"(?<![\w:])[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7}(?![\w:])"), _ip6_ok),
+             ("IP", re.compile(r"\b(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}\b"), None),
+             ("PHONE", re.compile(r"(?<![\w+])(?:\+\d{1,3}|06)[ -]?\(?\d{1,3}\)?(?:[ -]?\d{2,4}){2,4}\b"), None),
+             ("USER", re.compile(r"(?<=/home/)[^/\s]+|(?<=\\Users\\)[^\\\s]+"), None)]
+    seen, counts = {}, Counter()
+
+    def sub(kind, check):
+        def go(m):
+            keep, v = (m.group(1), m.group(2)) if m.re.groups == 2 else ("", m.group(0))
+            if v.startswith("[") or (check and not check(v)):
+                return m.group(0)
+            counts[kind] += 1
+            if style == "asterisks":
+                return keep + "*" * min(len(v), 12)
+            key = (kind, v)
+            if key not in seen:
+                seen[key] = f"[{kind}-{sum(1 for k in seen if k[0] == kind) + 1}]"
+            return keep + seen[key]
+        return go
+
+    out = src
+    if "PRIVATE KEY" in out:
+        out, n = re.subn(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", "[PRIVATE-KEY]", out, flags=re.S)
+        counts["PRIVATE-KEY"] += n
+    for kind, rx, check in rules:
+        out = rx.sub(sub(kind, check), out)
+    summary = ", ".join(f"{k.lower()} {n}" for k, n in counts.most_common()) or "nothing found"
+    return f"{out}\n\nRedacted: {summary}. Read it once more before sharing: names, hostnames and free-text secrets are not caught."

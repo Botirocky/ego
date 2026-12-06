@@ -1783,3 +1783,43 @@ def test_stuck_processes_runs_or_explains():
         assert "Linux" in str(e)
     else:
         assert out.startswith("No zombies") or "state" in out
+
+
+def test_unit_price():
+    out = go("unit-price", data="Milk small; 299; 500 ml\nMilk big; 549; 1 l\nRice; 1.200 Ft; 2 kg\nnonsense")
+    assert "Per l" in out and "Per kg" in out and "cheapest" in out and "+9%" in out and "Could not read: nonsense" in out
+    with pytest.raises(ToolError):
+        go("unit-price", data="nothing here")
+
+
+def test_bencode():
+    out = go("bencode", data="d4:spaml1:a1:be3:numi42ee", input="text")
+    assert '"spam": [' in out and '"num": 42' in out
+    assert "<3 bytes" in go("bencode", data="333a3a" + "ff0102", input="hex")
+    with pytest.raises(ToolError):
+        go("bencode", data="d4:spam", input="text")
+
+
+def test_redact():
+    log = ("user bob@example.com from 192.168.1.10 mac aa:bb:cc:dd:ee:ff\n"
+           "again bob@example.com, password=hunter22 card 4111 1111 1111 1111\n"
+           "iban HU42117730161111101800000000 ipv6 2001:db8::1 path /home/bob/x at 12:30:45 tel +36 30 123 4567")
+    out = go("redact", data=log, style="numbered labels")
+    for leaked in ("bob@example.com", "192.168.1.10", "aa:bb:cc", "hunter22", "4111", "HU42", "2001:db8", "/home/bob", "123 4567"):
+        assert leaked not in out
+    assert out.count("[EMAIL-1]") == 2 and "12:30:45" in out and "/home/[USER-1]/x" in out
+
+
+def test_cpu_vulnerabilities_runs_or_explains():
+    try:
+        out = go("cpu-vulnerabilities")
+    except ToolError as e:
+        assert "Linux" in str(e)
+    else:
+        assert "microcode" in out
+
+
+def test_editorconfig():
+    out = go("editorconfig", preset="go", indent="4 spaces", eol="lf")
+    assert out.startswith("root = true") and "[*.go]\nindent_style = tab" in out and "end_of_line = crlf" in out
+    assert "[*.py]" in go("editorconfig", preset="everything", indent="tabs", eol="crlf")
