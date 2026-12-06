@@ -1999,3 +1999,48 @@ def scripts(folder):
     if rows:
         out += "\n\n" + table(sorted(rows)[:300], ("script", "first line", "findings"))
     return out
+
+
+WIN_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+
+
+@tool("portability", "customs", "Name portability", "file", "File names that break on Windows, Samba shares, USB sticks or macOS: forbidden characters, reserved names, case clashes, long paths",
+      folder("folder", "Folder"))
+def portability(folder):
+    import unicodedata
+
+    root = directory(folder)
+    rows, seen = [], 0
+    for base, dirs, names in os.walk(root, onerror=lambda e: None):
+        dirs[:] = [d for d in dirs if d not in (".git", "node_modules", ".venv", "__pycache__")]
+        lower = defaultdict(list)
+        for n in dirs + names:
+            seen += 1
+            lower[n.casefold()].append(n)
+            rel = str(Path(base, n).relative_to(root))
+            probs = []
+            if bad := sorted(set(re.findall(r'[<>:"\\|?*\x00-\x1f]', n))):
+                probs.append("forbidden on Windows: " + " ".join(repr(c)[1:-1] for c in bad))
+            if n.split(".")[0].upper() in WIN_RESERVED:
+                probs.append("reserved name on Windows")
+            if n.endswith((" ", ".")):
+                probs.append("ends with a space or dot")
+            if len(n.encode()) > 255:
+                probs.append("name over 255 bytes")
+            if len(str(Path(base, n))) > 260:
+                probs.append("path over 260 characters")
+            if unicodedata.normalize("NFC", n) != n:
+                probs.append("not NFC (accents typed apart, macOS style)")
+            if probs:
+                rows.append((rel, "; ".join(probs)))
+        for group in lower.values():
+            if len(group) > 1:
+                rows.append((str(Path(base, group[0]).relative_to(root)), "differs only in case from " + ", ".join(group[1:])))
+        if seen >= 100_000:
+            break
+    if not seen:
+        return "The folder is empty"
+    out = table([("names checked", seen), ("problems", len(rows))])
+    if rows:
+        out += "\n\n" + table(sorted(rows)[:400], ("name", "problem"))
+    return out
