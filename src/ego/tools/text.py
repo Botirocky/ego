@@ -761,3 +761,28 @@ def text_template(data, values):
     if unused := [k for k in vals if k not in used]:
         notes.append("Unused values: " + ", ".join(unused))
     return res + ("\n\n" + "\n".join(notes) if notes else "")
+
+
+@tool("acronyms", "glossary", "Acronyms", "text", "Every abbreviation in a document, how often it appears, where it is first used and whether it is ever spelled out",
+      text("data", "Text"))
+def acronyms(data):
+    src = required(data, "text")
+    found = {}
+    for i, ln in enumerate(src.splitlines(), 1):
+        for m in re.finditer(r"\b[A-Z][A-Z0-9&]{1,7}s?\b", ln):
+            k = m.group(0).rstrip("s") if m.group(0)[-1] == "s" else m.group(0)
+            if sum(c.isalpha() for c in k) >= 2:
+                found.setdefault(k, [0, i])[0] += 1
+    if not found:
+        return "No abbreviations found"
+    defs = {}
+    for k in found:
+        letters = "".join(c for c in k if c.isalpha())
+        words = r"\s+(?:(?:of|and|the|for|to|in|on|a|&)\s+)*".join(rf"{c}[\w-]*" for c in letters)
+        m = re.search(rf"\b({words})\s*\(\s*{re.escape(k)}s?\s*\)", src, re.I) or re.search(rf"\b{re.escape(k)}s?\s*\(\s*({words})\s*\)", src, re.I)
+        if m:
+            defs[k] = m.group(1)
+    rows = [(k, n, line_no, defs.get(k, "– not spelled out")) for k, (n, line_no) in sorted(found.items(), key=lambda kv: (-kv[1][0], kv[0]))]
+    missing = sum(1 for k in found if k not in defs)
+    return table([("abbreviations", len(found)), ("spelled out", len(found) - missing), ("never explained", missing)]) + "\n\n" + \
+        table(rows[:300], ("abbreviation", "times", "first line", "meaning"))

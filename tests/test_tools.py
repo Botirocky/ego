@@ -1701,3 +1701,41 @@ def test_scripts(tmp_path):
     out = go("scripts", folder=str(tmp_path))
     assert out.startswith("scripts        2\nwith findings  1")
     assert "CRLF line endings" in out and "no set -e" in out and "ok.py" not in out
+
+
+def test_timecode():
+    assert "00:01:00;02" in go("timecode", value="1800", source="frames", fps="29.97 DF")
+    assert "frames      1800" in go("timecode", value="00:01:00;02", source="timecode", fps="29.97 DF")
+    out = go("timecode", value="01:00:00:00", source="timecode", fps="25")
+    assert "90000" in out and "3600.000" in out
+    with pytest.raises(ToolError):
+        go("timecode", value="00:01:00;00", source="timecode", fps="29.97 DF")
+
+
+def test_base45_rfc_vectors():
+    assert go("base45", data="AB", mode="encode") == "BB8"
+    assert go("base45", data="Hello!!", mode="encode") == "%69 VD92EX0"
+    assert go("base45", data="QED8WEX0", mode="decode") == "ietf!"
+    with pytest.raises(ToolError):
+        go("base45", data="GGW", mode="decode")
+
+
+def test_acronyms():
+    out = go("acronyms", data="The Domain Name System (DNS) is old.\nDNS and TLS matter. TLS again, also APIs.")
+    assert "Domain Name System" in out and "never explained  2" in out and "API" in out
+
+
+def test_mtu():
+    out = go("mtu", mtu="1500", layers="pppoe, wireguard")
+    assert "inner MTU                            1432" in out and "1392" in out
+    with pytest.raises(ToolError):
+        go("mtu", mtu="1500", layers="nope")
+
+
+def test_open_files_runs_or_explains():
+    try:
+        out = go("open-files", show="top 30")
+    except ToolError as e:
+        assert "Linux" in str(e)
+    else:
+        assert "system limit" in out

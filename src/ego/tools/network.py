@@ -1227,3 +1227,29 @@ def dns_race(domain, extra):
     rows = [(lab, ip, f"{c:.0f} ms", f"{u:.0f} ms", a) for lab, ip, c, u, a in ok] + [(lab, ip, "–", "–", a) for lab, ip, c, _, a in res if c is None]
     head = f"Fastest: {ok[0][0]} ({ok[0][1]})\n\n" if ok else ""
     return head + table(rows, ("resolver", "address", "cached", "uncached", "answer")) + "\n\ncached = best of two lookups of the name, uncached = a random name the resolver cannot have stored"
+
+
+LAYERS = {"pppoe": (8, "PPPoE (DSL, many fibre lines)"), "6in4": (20, "IPv6-in-IPv4 tunnel"), "gre": (24, "GRE over IPv4"),
+          "vxlan": (50, "VXLAN over IPv4"), "wireguard": (60, "WireGuard over IPv4"), "wireguard6": (80, "WireGuard over IPv6"),
+          "ipsec": (73, "IPsec ESP tunnel, AES-GCM (about)"), "openvpn": (69, "OpenVPN UDP, AES-GCM (about)"), "ipip": (20, "IP-in-IP")}
+
+
+@tool("mtu", "girth", "MTU calculator", "network", "What fits through stacked tunnels and links: inner MTU and TCP MSS after PPPoE, WireGuard, IPsec, VXLAN and others",
+      line("mtu", "Outer MTU", "1500"), line("layers", "Layers from outside in, comma separated (pppoe, wireguard, wireguard6, ipsec, openvpn, vxlan, gre, 6in4, ipip)", "pppoe, wireguard"))
+def mtu(mtu, layers):
+    cur = number(mtu, "MTU", 576, 65535)
+    rows = [("link", "", cur)]
+    for name in [x.strip().lower() for x in layers.split(",") if x.strip()]:
+        if name not in LAYERS:
+            raise ToolError(f"Unknown layer {name}; known: {', '.join(LAYERS)}")
+        over, what = LAYERS[name]
+        cur -= over
+        rows.append((what, f"-{over}", cur))
+    if cur < 576:
+        raise ToolError(f"Only {cur} bytes left: below the IPv4 minimum of 576")
+    out = table(rows, ("layer", "bytes", "MTU left"))
+    out += "\n\n" + table([("inner MTU", cur), ("TCP MSS over IPv4", cur - 40), ("TCP MSS over IPv6", cur - 60),
+                           ("largest ping (IPv4, don't fragment)", f"ping -M do -s {cur - 28}")])
+    if cur < 1280:
+        out += "\n\nBelow 1280: IPv6 will not work inside this tunnel."
+    return out
