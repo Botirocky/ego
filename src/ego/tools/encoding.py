@@ -920,3 +920,36 @@ def uuencode(data, mode, name):
     except UnicodeDecodeError:
         body = out.hex(" ")
     return (f"{header}\n\n" if header else "") + body
+
+
+B45 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:"
+
+
+@tool("base45", "quill", "Base45", "encoding", "RFC 9285 Base45, the encoding inside EU health certificate and other QR payloads",
+      text("data", "Text"), choice("mode", "Mode", "encode", "decode"))
+def base45(data, mode):
+    if mode == "encode":
+        raw, out = required(data, "text").encode(), []
+        for i in range(0, len(raw), 2):
+            n = int.from_bytes(raw[i:i + 2])
+            digits = 3 if i + 1 < len(raw) else 2
+            out += [B45[n // 45 ** k % 45] for k in range(digits)]
+        return "".join(out)
+    src = required(data, "Base45").strip().removeprefix("HC1:")
+    try:
+        vals = [B45.index(c) for c in src]
+    except ValueError:
+        raise ToolError("Not Base45: only 0-9, A-Z, space and $%*+-./: are allowed") from None
+    if len(vals) % 3 == 1:
+        raise ToolError("Not Base45: wrong length")
+    out = bytearray()
+    for i in range(0, len(vals), 3):
+        chunk = vals[i:i + 3]
+        n = sum(c * 45 ** k for k, c in enumerate(chunk))
+        if n >= (65536 if len(chunk) == 3 else 256):
+            raise ToolError("Not Base45: value out of range")
+        out += n.to_bytes(2 if len(chunk) == 3 else 1)
+    try:
+        return out.decode()
+    except UnicodeDecodeError:
+        return f"{len(out)} bytes, not text" + (" (zlib, an EU health certificate starts like this)" if out[:1] == b"\x78" else "") + "\n\n" + out.hex(" ")

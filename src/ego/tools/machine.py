@@ -978,3 +978,40 @@ def kernel_modules(sort):
     if odd:
         out += "\n\nOut-of-tree (O) or unsigned (E): " + ", ".join(m[0] for m in odd)
     return out + "\n\nTaint letters: O = built outside the kernel tree, E = unsigned, P = proprietary licence."
+
+
+@tool("open-files", "keyholes", "Open files", "machine", "Which processes hold the most open files and sockets, against their own limit and the system-wide one",
+      choice("show", "Show", "top 30", "near the limit"))
+def open_files(show):
+    proc = Path("/proc")
+    if not (proc / "self" / "fd").exists():
+        raise ToolError("Open files are only counted on Linux (/proc)")
+    rows, hidden = [], 0
+    for p in proc.iterdir():
+        if not p.name.isdigit():
+            continue
+        try:
+            fds = list((p / "fd").iterdir())
+            limit = next((ln.split()[3] for ln in (p / "limits").read_text().splitlines() if ln.startswith("Max open files")), "?")
+            name = (p / "comm").read_text().strip()
+        except (PermissionError, FileNotFoundError, ProcessLookupError):
+            hidden += 1
+            continue
+        socks = 0
+        for fd in fds:
+            try:
+                socks += os.readlink(fd).startswith("socket:")
+            except OSError:
+                pass
+        pct = len(fds) * 100 // int(limit) if limit.isdigit() and int(limit) else 0
+        rows.append((len(fds), name, int(p.name), socks, limit, pct))
+    used, _, maximum = (Path("/proc/sys/fs/file-nr").read_text().split() + ["?", "?", "?"])[:3]
+    rows.sort(reverse=True)
+    if show == "near the limit":
+        rows = [r for r in rows if r[5] >= 50]
+    out = table([("open handles on the system", used), ("system limit", maximum), ("processes you can see", len(rows) if show == "top 30" else "–"),
+                 ("processes of other users (hidden)", hidden)])
+    if not rows:
+        return out + "\n\nNo process is at half of its limit."
+    return out + "\n\n" + table([(name, pid, n, s, lim, f"{pct}%") for n, name, pid, s, lim, pct in rows[:30]],
+                                ("process", "pid", "open", "sockets", "limit", "used"))

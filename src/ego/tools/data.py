@@ -1534,3 +1534,43 @@ def split_bill(total, people, tip, unit):
     if extra:
         out += f"\n\n{extra} of them pay one {unit} more so the shares add up to {fmt(grand)}."
     return out
+
+
+FPS = {"25": (25, 1, False), "24": (24, 1, False), "30": (30, 1, False), "23.976": (24, 1.001, False), "29.97": (30, 1.001, False),
+       "29.97 DF": (30, 1.001, True), "50": (50, 1, False), "59.94": (60, 1.001, False), "60": (60, 1, False)}
+
+
+@tool("timecode", "slate", "Timecode", "data", "SMPTE timecode, frame count and seconds into each other, drop-frame 29.97 included",
+      line("value", "Timecode (01:02:03:04), frames or seconds"), choice("source", "The value is", "timecode", "frames", "seconds"),
+      choice("fps", "Frame rate", *FPS))
+def timecode(value, source, fps):
+    base, slow, drop = FPS[fps]
+    v = required(value, "value").strip()
+    try:
+        if source == "timecode":
+            parts = [int(p) for p in re.split(r"[:;.]", v)]
+            if len(parts) != 4 or parts[3] >= base or parts[1] > 59 or parts[2] > 59:
+                raise ValueError
+            mins = parts[0] * 60 + parts[1]
+            frames = (mins * 60 + parts[2]) * base + parts[3]
+            if drop:
+                if parts[2] == 0 and parts[3] < 2 and parts[1] % 10:
+                    raise ToolError(f"{v} does not exist in drop-frame timecode (frames 00 and 01 are skipped)")
+                frames -= 2 * (mins - mins // 10)
+        elif source == "frames":
+            frames = int(v)
+        else:
+            frames = round(float(v.replace(",", ".")) * base / slow)
+    except ValueError:
+        raise ToolError("Could not read the value (timecode as HH:MM:SS:FF)") from None
+    if frames < 0:
+        raise ToolError("Negative time")
+    f = frames
+    if drop:
+        d, m = divmod(f, 17982)
+        f += 18 * d + (2 * ((m - 2) // 1798) if m >= 2 else 0)
+    ff, s = f % base, f // base
+    tc = f"{s // 3600:02}:{s // 60 % 60:02}:{s % 60:02}{';' if drop else ':'}{ff:02}"
+    secs = frames * slow / base
+    return table([("timecode", tc), ("frames", frames), ("seconds", f"{secs:.3f}"),
+                  ("clock time", f"{int(secs // 3600):02}:{int(secs // 60 % 60):02}:{secs % 60:06.3f}"), ("frame rate", f"{base / slow:.3f} fps" + (" drop-frame" if drop else ""))])
