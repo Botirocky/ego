@@ -1,0 +1,29 @@
+pkgname=ego-tui
+pkgver=0.44.1
+pkgrel=1
+pkgdesc="A terminal workshop for looking into your own files, data, domains, network and security"
+arch=('any')
+url="https://github.com/Botirocky/ego"
+license=('MIT')
+depends=('python' 'python-textual' 'python-dnspython' 'python-pillow' 'python-pypdf'
+         'python-qrcode' 'python-psutil' 'python-zxing-cpp' 'python-pyserial')
+makedepends=('python-build' 'python-installer' 'python-hatchling')
+optdepends=('nmap: security scans'
+            'perl-image-exiftool: file metadata'
+            'ffmpeg: media tools'
+            'bubblewrap: ego --sandbox')
+conflicts=('ego')
+source=("$pkgname-$pkgver.tar.gz::https://github.com/Botirocky/ego/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+  cd "ego-$pkgver"
+  python -m build --wheel --no-isolation
+}
+
+package() {
+  cd "ego-$pkgver"
+  python -m installer --destdir="$pkgdir" dist/*.whl
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 packaging/ego.png "$pkgdir/usr/share/pixmaps/ego.png"
+}

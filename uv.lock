@@ -21,8 +21,8 @@ wheels = [
 ]
 
 [[package]]
-name = "ego"
-version = "0.44.0"
+name = "ego-tui"
+version = "0.44.1"
 source = { editable = "." }
 dependencies = [
     { name = "dnspython" },
