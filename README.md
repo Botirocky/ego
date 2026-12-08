@@ -20,6 +20,14 @@ Linux, with [uv](https://docs.astral.sh/uv/):
 
 This installs the `ego` command and an app menu entry that opens ego in kitty with a larger font (`EGO_FONT_SIZE=16 ./install.sh` for bigger). Remove it with `./install.sh --uninstall`.
 
+Arch Linux, from the AUR:
+
+    yay -S ego-tui
+
+Any system with Python 3.12+, from PyPI:
+
+    pipx install ego-tui      # or: uv tool install ego-tui
+
 Windows: download `ego.exe` from [Releases](https://github.com/Botirocky/ego/releases) and run it. In Windows Terminal, `ctrl` + `+` makes the text larger.
 
 From source anywhere: `uv run ego`.
