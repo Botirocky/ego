@@ -9,6 +9,7 @@ import time
 import unicodedata
 from urllib.parse import quote, unquote
 
+from ..state import OUTPUT
 from ..tool import ToolError, choice, line, required, table, text, tool
 
 
@@ -704,7 +705,10 @@ def data_uri(data):
             out += "\n\n! This SVG carries scripts or event handlers"
         if mime.startswith("text/html") or found.startswith("PE") or found.startswith("ELF"):
             out += "\n\n! Data URIs with HTML or programs are a common phishing trick"
-        return out
+        target = OUTPUT / "data-uri" / time.strftime(f"data-%Y%m%d-%H%M%S{mimetypes.guess_extension(mime.lower()) or '.bin'}")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(raw)
+        return out + f"\n\nSaved: {target}"
     p = Path(s).expanduser()
     if not p.is_file():
         raise ToolError("Not a data: URI and no such file")

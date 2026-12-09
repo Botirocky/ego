@@ -10,7 +10,19 @@ from datetime import UTC, datetime
 
 from ..external import call
 from ..state import OUTPUT
-from ..tool import ToolError, choice, line, number, required, table, text, tool
+from ..tool import (
+    ToolError,
+    choice,
+    file,
+    line,
+    number,
+    path,
+    required,
+    size,
+    table,
+    text,
+    tool,
+)
 
 COMMON_PASSWORDS = {"123456", "password", "123456789", "12345678", "qwerty", "abc123", "111111", "123123", "admin", "letmein",
                     "welcome", "iloveyou", "monkey", "dragon", "football", "1234567890", "qwertz", "password1", "000000", "sunshine"}
@@ -94,6 +106,37 @@ def qr(data):
     target.parent.mkdir(parents=True, exist_ok=True)
     q.make_image().save(str(target))
     return art + f"\n\nPNG: {target}"
+
+
+@tool("favicon", "crest", "Favicon set", "generate", "favicon.ico (16, 32, 48), apple-touch-icon and 192/512 px PNGs from one image, with the HTML to paste",
+      path("path", "Source image"))
+def favicon(path):
+    from PIL import Image, ImageOps, UnidentifiedImageError
+
+    p = file(path, 50_000_000)
+    try:
+        im = ImageOps.exif_transpose(Image.open(p)).convert("RGBA")
+    except (UnidentifiedImageError, OSError):
+        raise ToolError("This file cannot be opened as an image") from None
+    side = max(im.size)
+    square = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+    square.paste(im, ((side - im.width) // 2, (side - im.height) // 2))
+    folder = OUTPUT / "favicon" / time.strftime("%Y%m%d-%H%M%S")
+    folder.mkdir(parents=True, exist_ok=True)
+    square.save(folder / "favicon.ico", sizes=[(16, 16), (32, 32), (48, 48)])
+    for name, px in (("apple-touch-icon.png", 180), ("icon-192.png", 192), ("icon-512.png", 512)):
+        square.resize((px, px), Image.Resampling.LANCZOS).save(folder / name, optimize=True)
+    notes = []
+    if abs(im.width - im.height) > max(im.size) // 10:
+        notes.append(f"! The image is {im.width}×{im.height}, not square: it was centred on a transparent square")
+    if side < 512:
+        notes.append(f"! The image is only {side} px, the 512 px icon is upscaled and may look soft")
+    html_ = ('<link rel="icon" href="/favicon.ico" sizes="48x48">\n'
+             '<link rel="icon" href="/icon-192.png" type="image/png" sizes="192x192">\n'
+             '<link rel="apple-touch-icon" href="/apple-touch-icon.png">\n\n'
+             'Web app manifest "icons": [{"src": "/icon-192.png", "sizes": "192x192"}, {"src": "/icon-512.png", "sizes": "512x512"}]')
+    files = table([(f.name, size(f.stat().st_size)) for f in sorted(folder.iterdir())])
+    return "\n\n".join([f"Saved in {folder}", files, html_, *notes])
 
 
 def wifi_escape(v: str) -> str:

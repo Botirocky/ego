@@ -1823,3 +1823,24 @@ def test_editorconfig():
     out = go("editorconfig", preset="go", indent="4 spaces", eol="lf")
     assert out.startswith("root = true") and "[*.go]\nindent_style = tab" in out and "end_of_line = crlf" in out
     assert "[*.py]" in go("editorconfig", preset="everything", indent="tabs", eol="crlf")
+
+
+def test_favicon_and_data_uri_save(tmp_path, monkeypatch):
+    from PIL import Image
+
+    monkeypatch.setattr("ego.tools.generate.OUTPUT", tmp_path / "out")
+    monkeypatch.setattr("ego.tools.encoding.OUTPUT", tmp_path / "out")
+    src = tmp_path / "logo.png"
+    Image.new("RGB", (300, 200), "red").save(src)
+    out = go("favicon", path=str(src))
+    folder = next((tmp_path / "out" / "favicon").iterdir())
+    assert sorted(f.name for f in folder.iterdir()) == ["apple-touch-icon.png", "favicon.ico", "icon-192.png", "icon-512.png"]
+    assert Image.open(folder / "icon-512.png").size == (512, 512)
+    assert Image.open(folder / "favicon.ico").info["sizes"] == {(16, 16), (32, 32), (48, 48)}
+    assert '<link rel="apple-touch-icon"' in out and "not square" in out and src.read_bytes()[:4] == b"\x89PNG"
+    (tmp_path / "notimage.png").write_text("hello")
+    for bad in (str(tmp_path / "notimage.png"), str(tmp_path / "missing.png")):
+        with pytest.raises(ToolError):
+            go("favicon", path=bad)
+    saved = go("data-uri", data="data:image/svg+xml;base64,PHN2Zy8+").rsplit("Saved: ", 1)[1]
+    assert Path(saved).read_bytes() == b"<svg/>" and saved.endswith(".svg")
