@@ -1,3 +1,4 @@
+import csv
 import ipaddress
 import json
 import random
@@ -887,3 +888,28 @@ def redact(data, style):
         out = rx.sub(sub(kind, check), out)
     summary = ", ".join(f"{k.lower()} {n}" for k, n in counts.most_common()) or "nothing found"
     return f"{out}\n\nRedacted: {summary}. Read it once more before sharing: names, hostnames and free-text secrets are not caught."
+
+
+def _split_rows(data: str, sep: str) -> list[list[str]]:
+    lines = [ln for ln in data.splitlines() if ln.strip()]
+    if sep == "spaces":
+        return [ln.split() for ln in lines]
+    if sep == "auto":
+        try:
+            sep = csv.Sniffer().sniff("\n".join(lines[:20]), delimiters=",;\t|").delimiter
+        except csv.Error:
+            return [ln.split() for ln in lines]
+    return [[c.strip() for c in r] for r in csv.reader(lines, delimiter="\t" if sep == "tab" else sep)]
+
+
+@tool("text-columns", "masonry", "Text columns", "text", "Lines a CSV, TSV or space-separated text up into neat columns, numbers right-aligned",
+      text("data", "Text"), choice("sep", "Separator", "auto", ",", ";", "tab", "|", "spaces"), choice("numbers", "Numbers", "right-aligned", "as text"))
+def text_columns(data, sep, numbers):
+    rows = _split_rows(required(data, "text"), sep)
+    width = max(len(r) for r in rows)
+    rows = [r + [""] * (width - len(r)) for r in rows]
+    widths = [max(len(r[i]) for r in rows) for i in range(width)]
+    num = re.compile(r"^[-+]?[\d\s.,]*\d[%]?$")
+    right = [numbers == "right-aligned" and all(num.match(r[i]) or not r[i] for r in rows[1:]) and any(r[i] for r in rows[1:]) for i in range(width)]
+    out = ["  ".join((c.rjust if right[i] else c.ljust)(widths[i]) for i, c in enumerate(r)).rstrip() for r in rows]
+    return "\n".join(out) + f"\n\n{len(rows)} rows, {width} columns"

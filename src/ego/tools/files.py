@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import stat
+import tarfile
 import struct
 import subprocess
 import time
@@ -1397,8 +1398,7 @@ def _env(p: Path) -> dict[str, str]:
     for ln in p.read_text(errors="replace").splitlines():
         m = re.match(r"\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.]*)\s*=\s*(.*)$", ln)
         if m:
-            v = m.group(2).strip()
-            out[m.group(1)] = v[1:-1] if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"" else re.sub(r"\s+#.*$", "", v)
+            out[m.group(1)] = _env_value(m.group(2))
     return out
 
 
@@ -2044,3 +2044,84 @@ def portability(folder):
     if rows:
         out += "\n\n" + table(sorted(rows)[:400], ("name", "problem"))
     return out
+
+
+def _bad_name(name: str) -> str:
+    n = name.replace("\\", "/")
+    if n.startswith("/") or re.match(r"^[A-Za-z]:", n):
+        return "absolute path: extracts outside the target folder"
+    if ".." in n.split("/"):
+        return "'..' in the path: extracts outside the target folder (zip slip)"
+    return ""
+
+
+@tool("archive-audit", "tripwire", "Archive audit", "file", "Checks a zip or tar before extracting: path traversal (zip slip), links pointing out, zip bombs, encrypted and setuid entries",
+      path("path", "Zip or tar file"))
+def archive_audit(path):
+    p = file(path)
+    entries = []
+    if zipfile.is_zipfile(p):
+        with zipfile.ZipFile(p) as z:
+            for i in z.infolist():
+                mode = i.external_attr >> 16
+                link = z.read(i).decode(errors="replace") if stat.S_ISLNK(mode) and i.file_size < 4096 else ""
+                entries.append((i.filename, i.file_size, i.compress_size, link, bool(i.flag_bits & 1), bool(mode & 0o6000), ""))
+        kind = "zip"
+    elif tarfile.is_tarfile(p):
+        with tarfile.open(p) as t:
+            for m in t.getmembers():
+                other = "device or fifo" if m.isdev() else ""
+                entries.append((m.name, m.size, m.size, m.linkname if m.issym() or m.islnk() else "", False, bool(m.mode & 0o6000), other))
+        kind = "tar"
+    else:
+        raise ToolError("Not a zip or tar archive")
+    issues = []
+    for name, _size, _packed, link, encrypted, setid, other in entries:
+        if why := _bad_name(name):
+            issues.append((name, why))
+        if link.startswith("/") or re.match(r"^[A-Za-z]:", link):
+            issues.append((name, f"link to {link}: absolute link, points outside the target folder"))
+        elif link and ".." in link.replace("\\", "/").split("/"):
+            issues.append((name, f"link to {link}: points outside the target folder"))
+        if encrypted:
+            issues.append((name, "encrypted entry"))
+        if setid:
+            issues.append((name, "setuid/setgid bit"))
+        if other:
+            issues.append((name, other))
+    total = sum(e[1] for e in entries)
+    ratio = total / max(1, p.stat().st_size)
+    dups = [n for n, c in Counter(e[0] for e in entries).items() if c > 1]
+    issues += [(n, "appears more than once: the last copy overwrites the first") for n in dups[:20]]
+    if ratio > 100 or total > 10 * 1024 ** 3:
+        issues.append(("(whole archive)", f"unpacks to {size(total)}, {ratio:.0f}× its size: possible zip bomb"))
+    if len(entries) > 100_000:
+        issues.append(("(whole archive)", f"{len(entries)} entries: may exhaust inodes"))
+    head = table([("type", kind), ("entries", len(entries)), ("packed", size(p.stat().st_size)), ("unpacked", size(total)), ("ratio", f"{ratio:.1f}×")])
+    return head + "\n\n" + (table(issues[:200], ("entry", "problem")) if issues else "Nothing dangerous found: safe to extract")
+
+
+@tool("env-example", "silhouette", "Env example", "generate", "Turns a .env into a .env.example: same keys, comments and order, secret values removed",
+      path("path", ".env file"))
+def env_example(path):
+    p = file(path, 5_000_000)
+    secret = re.compile(r"KEY|SECRET|TOKEN|PASS|PWD|PIN|AUTH|CRED|PRIVATE|SALT|DSN|URL|URI", re.I)
+    out, kept, cleared = [], 0, 0
+    for ln in p.read_text(errors="replace").splitlines():
+        m = re.match(r"(\s*(?:export\s+)?)([A-Za-z_][A-Za-z0-9_.]*)(\s*=\s*)(.*)$", ln)
+        if not m:
+            out.append(ln)
+            continue
+        value = _env_value(m.group(4))
+        safe = not secret.search(m.group(2)) and re.fullmatch(r"true|false|yes|no|on|off|\d{1,5}|debug|info|warn|warning|error|development|production|test", value, re.I)
+        out.append(f"{m.group(1)}{m.group(2)}{m.group(3)}{value if safe else ''}")
+        kept += bool(safe and value)
+        cleared += bool(value) and not safe
+    if not kept + cleared and not any(re.match(r"\s*(?:export\s+)?[A-Za-z_][A-Za-z0-9_.]*\s*=", x) for x in out):
+        raise ToolError(f"{p.name} has no KEY=value lines: not an env file")
+    return "\n".join(out) + f"\n\n# {cleared} values removed, {kept} harmless defaults kept (flags, ports, log levels). Save as .env.example"
+
+
+def _env_value(raw: str) -> str:
+    v = raw.strip()
+    return v[1:-1] if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"" else re.sub(r"\s+#.*$", "", v)
