@@ -1630,3 +1630,33 @@ def unit_price(data):
     if bad:
         out.append("Could not read: " + " · ".join(bad[:10]))
     return "\n\n".join(out)
+
+
+def _dewpoint(t: float, rh: float) -> float:
+    a, b = (22.46, 272.62) if t < 0 else (17.62, 243.12)
+    g = math.log(rh / 100) + a * t / (b + t)
+    return b * g / (a - g)
+
+
+@tool("dewpoint", "mist", "Dew point", "data", "Dew or frost point, absolute humidity and heat index from temperature and humidity, with a dew warning for optics",
+      line("temp", "Air temperature (°C)"), line("humidity", "Relative humidity (%)"))
+def dewpoint(temp, humidity):
+    try:
+        t, rh = float(required(temp, "temperature").replace(",", ".")), float(required(humidity, "humidity").replace(",", ".").rstrip("%"))
+    except ValueError:
+        raise ToolError("Temperature and humidity must be numbers") from None
+    if not -60 <= t <= 60 or not 0 < rh <= 100:
+        raise ToolError("Temperature must be between -60 and 60 °C, humidity between 0 and 100 %")
+    td = _dewpoint(t, rh)
+    absolute = 6.112 * math.exp(17.67 * t / (t + 243.5)) * rh * 2.1674 / (273.15 + t)
+    rows = [("frost point" if t < 0 else "dew point", f"{td:.1f} °C"), ("spread", f"{t - td:.1f} °C"), ("absolute humidity", f"{absolute:.1f} g/m³")]
+    if t >= 27 and rh >= 40:
+        f = t * 9 / 5 + 32
+        hi = (-42.379 + 2.04901523 * f + 10.14333127 * rh - 0.22475541 * f * rh - 6.83783e-3 * f * f - 5.481717e-2 * rh * rh
+              + 1.22874e-3 * f * f * rh + 8.5282e-4 * f * rh * rh - 1.99e-6 * f * f * rh * rh)
+        rows.append(("heat index (feels like)", f"{(hi - 32) * 5 / 9:.1f} °C"))
+    spread = t - td
+    note = ("! Dew is forming now: lenses, mirrors and windows will fog up" if spread < 1 else
+            "! Dew is likely soon: use a dew heater or a dew shield on optics" if spread < 3 else
+            "Dew is unlikely while the temperature stays above the dew point by 3 °C or more")
+    return table(rows) + "\n\n" + note

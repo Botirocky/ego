@@ -1011,3 +1011,83 @@ def bencode(data, input):
         raise ToolError(f"Not valid bencode: {e}") from None
     note = f"\n\n{len(raw) - end} bytes after the end were ignored" if end < len(raw) else ""
     return json.dumps(_bshow(val), indent=2, ensure_ascii=False) + note
+
+
+BECH32 = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+BECH_CONST = {"bech32": 1, "bech32m": 0x2BC830A3}
+
+
+def _polymod(values: list[int]) -> int:
+    chk = 1
+    for v in values:
+        top = chk >> 25
+        chk = (chk & 0x1FFFFFF) << 5 ^ v
+        for i, g in enumerate((0x3B6A57B2, 0x26508E6D, 0x1EA119FA, 0x3D4233DD, 0x2A1462B3)):
+            chk ^= g if (top >> i) & 1 else 0
+    return chk
+
+
+def _hrp_expand(hrp: str) -> list[int]:
+    return [ord(c) >> 5 for c in hrp] + [0] + [ord(c) & 31 for c in hrp]
+
+
+def _regroup(data: list[int], frm: int, to: int, pad: bool) -> list[int] | None:
+    acc = bits = 0
+    out = []
+    for v in data:
+        acc = (acc << frm) | v
+        bits += frm
+        while bits >= to:
+            bits -= to
+            out.append((acc >> bits) & ((1 << to) - 1))
+    if pad and bits:
+        out.append((acc << (to - bits)) & ((1 << to) - 1))
+    elif not pad and (bits >= frm or (acc << (to - bits)) & ((1 << to) - 1)):
+        return None
+    return out
+
+
+@tool("bech32", "helix", "Bech32", "encoding", "Decodes and encodes Bech32 and Bech32m strings: Bitcoin SegWit and Taproot addresses, Nostr npub/note keys, Cosmos and Lightning prefixes",
+      text("data", "Bech32 string, or hex to encode"), choice("mode", "Mode", "decode", "encode bech32", "encode bech32m"), line("hrp", "Prefix to encode with (e.g. npub, bc)"))
+def bech32(data, mode, hrp):
+    s = required(data, "input").strip()
+    if mode != "decode":
+        prefix = required(hrp, "prefix").strip().lower()
+        try:
+            raw = bytes.fromhex(re.sub(r"\s+", "", s))
+        except ValueError:
+            raise ToolError("Encoding needs hex input") from None
+        five = _regroup(list(raw), 8, 5, True) or []
+        variant = mode.split()[1]
+        poly = _polymod(_hrp_expand(prefix) + five + [0] * 6) ^ BECH_CONST[variant]
+        return prefix + "1" + "".join(BECH32[d] for d in five + [(poly >> 5 * (5 - i)) & 31 for i in range(6)])
+    if s.lower() != s and s.upper() != s:
+        raise ToolError("Mixed upper and lower case: not valid Bech32")
+    s = s.lower()
+    pos = s.rfind("1")
+    if pos < 1 or pos + 7 > len(s) or any(c not in BECH32 for c in s[pos + 1:]):
+        raise ToolError("Not a Bech32 string (prefix, the separator '1', then at least 6 checksum characters)")
+    prefix, values = s[:pos], [BECH32.index(c) for c in s[pos + 1:]]
+    variant = next((n for n, c in BECH_CONST.items() if _polymod(_hrp_expand(prefix) + values) == c), None)
+    if variant is None:
+        raise ToolError("Checksum is wrong: a character was mistyped")
+    payload = values[:-6]
+    rows = [("prefix", prefix), ("variant", variant), ("length", f"{len(s)} characters")]
+    if prefix in ("bc", "tb", "bcrt") and payload:
+        prog = _regroup(payload[1:], 5, 8, False)
+        kind = {(0, 20): "P2WPKH (SegWit v0 key hash)", (0, 32): "P2WSH (SegWit v0 script hash)", (1, 32): "P2TR (Taproot)"}
+        if prog is None:
+            raise ToolError("Bad padding in the witness program")
+        rows += [("network", {"bc": "Bitcoin mainnet", "tb": "Bitcoin testnet/signet", "bcrt": "Bitcoin regtest"}[prefix]),
+                 ("witness version", payload[0]), ("type", kind.get((payload[0], len(prog)), "unknown witness program")),
+                 ("program", bytes(prog).hex())]
+        if (payload[0] == 0) != (variant == "bech32"):
+            rows.append(("!", "wrong variant for this witness version: wallets will reject it"))
+        return table(rows)
+    raw = _regroup(payload, 5, 8, False)
+    if raw is None:
+        raise ToolError("Bad padding in the data part")
+    meaning = {"npub": "Nostr public key", "nsec": "Nostr SECRET key: never share it", "note": "Nostr event id",
+               "nprofile": "Nostr profile (TLV)", "nevent": "Nostr event (TLV)", "lnbc": "Lightning invoice (mainnet)"}
+    rows += [("meaning", meaning.get(prefix, "unknown prefix")), ("bytes", len(raw)), ("hex", bytes(raw).hex())]
+    return table(rows)

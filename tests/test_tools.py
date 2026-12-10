@@ -1844,3 +1844,69 @@ def test_favicon_and_data_uri_save(tmp_path, monkeypatch):
             go("favicon", path=bad)
     saved = go("data-uri", data="data:image/svg+xml;base64,PHN2Zy8+").rsplit("Saved: ", 1)[1]
     assert Path(saved).read_bytes() == b"<svg/>" and saved.endswith(".svg")
+
+
+def test_dewpoint():
+    out = go("dewpoint", temp="20", humidity="50")
+    assert "9.3 °C" in out and "unlikely" in out
+    assert "forming now" in go("dewpoint", temp="10", humidity="95")
+    assert "frost point" in go("dewpoint", temp="-5", humidity="80")
+    assert "heat index" in go("dewpoint", temp="32", humidity="60")
+    with pytest.raises(ToolError):
+        go("dewpoint", temp="20", humidity="0")
+
+
+def test_text_columns():
+    out = go("text-columns", data="name,qty\napple,5\nbanana,12\n", sep="auto", numbers="right-aligned")
+    lines = out.splitlines()
+    assert lines[1].startswith("apple") and lines[1].endswith(" 5") and lines[2].endswith("12")
+    assert lines[1].index("5") == lines[2].index("2")
+    assert "3 rows, 2 columns" in out
+    assert go("text-columns", data="a b\nccc d", sep="spaces", numbers="as text").splitlines()[1] == "ccc  d"
+
+
+def test_archive_audit(tmp_path):
+    import tarfile
+    import zipfile
+
+    good = tmp_path / "good.zip"
+    with zipfile.ZipFile(good, "w") as z:
+        z.writestr("dir/a.txt", "hello")
+    assert "safe to extract" in go("archive-audit", path=str(good))
+    bad = tmp_path / "bad.zip"
+    with zipfile.ZipFile(bad, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("../evil.sh", "x")
+        z.writestr("big.bin", b"\0" * 5_000_000)
+    out = go("archive-audit", path=str(bad))
+    assert "zip slip" in out and "zip bomb" in out
+    t = tmp_path / "links.tar"
+    with tarfile.open(t, "w") as tar:
+        info = tarfile.TarInfo("passwd")
+        info.type, info.linkname = tarfile.SYMTYPE, "/etc/passwd"
+        tar.addfile(info)
+    assert "absolute link" in go("archive-audit", path=str(t))
+    (tmp_path / "x.txt").write_bytes(b"not an archive")
+    with pytest.raises(ToolError):
+        go("archive-audit", path=str(tmp_path / "x.txt"))
+
+
+def test_env_example(tmp_path):
+    env = tmp_path / ".env"
+    env.write_bytes(b"# database\nAPI_KEY=abc123\nPORT=8080\nDEBUG=true\nexport DB_URL='postgres://u:p@h/db'\nNAME=shop # comment\n\n")
+    out = go("env-example", path=str(env))
+    assert out.splitlines()[:6] == ["# database", "API_KEY=", "PORT=8080", "DEBUG=true", "export DB_URL=", "NAME="]
+    assert "abc123" not in out and "postgres" not in out and "3 values removed, 2 harmless" in out
+
+
+def test_bech32():
+    out = go("bech32", data="BC1QW508D6QEJXTDG4Y5R3ZARVARY0C5XW7KV8F3T4", mode="decode", hrp="")
+    assert "P2WPKH" in out and "751e76e8199196d454941c45d1b3a323f1433bd6" in out and re.search(r"variant\s+bech32\n", out)
+    tr = go("bech32", data="bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0", mode="decode", hrp="")
+    assert "Taproot" in tr and "bech32m" in tr and "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798" in tr
+    hexkey = "3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d"
+    npub = go("bech32", data=hexkey, mode="encode bech32", hrp="npub")
+    assert npub == "npub180cvv07tjdrrgpa0j7j7tmnyl2yr6yr7l8j4s3evf6u64th6gkwsyjh6w6"
+    assert hexkey in go("bech32", data=npub, mode="decode", hrp="") and "Nostr public key" in go("bech32", data=npub, mode="decode", hrp="")
+    for bad in ("npub180cvv07tjdrrgpa0j7j7tmnyl2yr6yr7l8j4s3evf6u64th6gkwsyjh6w7", "Npub1abc", "hello"):
+        with pytest.raises(ToolError):
+            go("bech32", data=bad, mode="decode", hrp="")

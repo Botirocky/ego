@@ -1,5 +1,5 @@
 pkgname=ego-tui
-pkgver=0.45.0
+pkgver=0.46.0
 pkgrel=1
 pkgdesc="A terminal workshop for looking into your own files, data, domains, network and security"
 arch=('any')
