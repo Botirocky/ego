@@ -2364,3 +2364,170 @@ def auth_bypass_headers(allowed):
     _allowed(allowed)
     rows = [(h, why) for h, why in BYPASS_HEADERS]
     return table(rows, ("header", "what it tries")) + "\n\nSend each against a 403 path and watch for a 200. For systems you are authorized to test."
+
+
+@tool("cve-id", "docket", "Parse a CVE id", "security",
+      "Validate a CVE identifier and build the links to look it up — NVD, MITRE and the CISA known-exploited list",
+      line("data", "CVE id", "CVE-2021-44228"))
+def cve_id(data):
+    s = required(data, "CVE id").strip().upper()
+    m = re.fullmatch(r"CVE-(\d{4})-(\d{4,})", s)
+    if not m:
+        raise ToolError("Format is CVE-YYYY-NNNN, e.g. CVE-2021-44228")
+    year = int(m[1])
+    if year < 1999 or year > 2100:
+        raise ToolError("The year looks wrong")
+    rows = [("id", s), ("year", m[1]), ("NVD", f"https://nvd.nist.gov/vuln/detail/{s}"),
+            ("MITRE", f"https://www.cve.org/CVERecord?id={s}"),
+            ("exploited?", f"https://www.cisa.gov/known-exploited-vulnerabilities-catalog?search={s}")]
+    return table(rows)
+
+
+CWE = {"20": "Improper input validation", "22": "Path traversal (../)", "78": "OS command injection",
+       "79": "Cross-site scripting (XSS)", "89": "SQL injection", "90": "LDAP injection", "94": "Code injection",
+       "200": "Exposure of sensitive information", "269": "Improper privilege management",
+       "287": "Improper authentication", "295": "Improper certificate validation", "306": "Missing authentication",
+       "352": "Cross-site request forgery (CSRF)", "434": "Unrestricted file upload", "476": "NULL pointer dereference",
+       "502": "Deserialization of untrusted data", "522": "Insufficiently protected credentials",
+       "611": "XML external entity (XXE)", "787": "Out-of-bounds write", "798": "Hard-coded credentials",
+       "862": "Missing authorization", "863": "Incorrect authorization", "918": "Server-side request forgery (SSRF)"}
+
+
+@tool("cwe", "taxon", "Look up a CWE", "security",
+      "Name a CWE weakness id, or list the common ones — the standard categories behind most web and application vulnerabilities",
+      line("data", "CWE id or number (optional)", ""))
+def cwe(data):
+    s = re.sub(r"(?i)cwe[-\s]*", "", data).strip()
+    if s:
+        if not s.isdigit():
+            raise ToolError("Give a CWE number, e.g. 79 or CWE-79")
+        name = CWE.get(s)
+        if name:
+            return f"CWE-{s}: {name}\n\nDetails: https://cwe.mitre.org/data/definitions/{s}.html"
+        return f"CWE-{s} is not in the built-in list. Look it up: https://cwe.mitre.org/data/definitions/{s}.html"
+    rows = [(f"CWE-{k}", v) for k, v in sorted(CWE.items(), key=lambda x: int(x[0]))]
+    return table(rows, ("id", "weakness"))
+
+
+@tool("csp-build", "escarp", "Build a CSP header", "security",
+      "Assemble a Content-Security-Policy that locks a page to its own origin, with optional allowances — a strong default to tighten from. Analyse an existing one with the csp tool",
+      choice("strictness", "Baseline", "strict (self only)", "moderate (self + https)"),
+      line("allow_scripts", "Extra script sources (space-separated, optional)", ""),
+      choice("frame", "Allow being framed", "no (clickjacking-safe)", "same origin"))
+def csp_build(strictness, allow_scripts, frame):
+    script = "'self'" + ("".join(f" {s}" for s in allow_scripts.split()) if allow_scripts.strip() else "")
+    img = "'self' data:" if strictness.startswith("strict") else "'self' https: data:"
+    directives = [f"default-src 'self'", f"script-src {script}", f"style-src 'self'", f"img-src {img}",
+                  f"connect-src 'self'", f"font-src 'self'", f"object-src 'none'", f"base-uri 'self'",
+                  f"form-action 'self'", f"frame-ancestors {'none' if frame.startswith('no') else 'self'}".replace("none", "'none'").replace("self", "'self'")]
+    policy = "; ".join(directives)
+    return (f"Content-Security-Policy: {policy}\n\n"
+            "object-src 'none' and base-uri 'self' block common XSS tricks; frame-ancestors stops clickjacking. "
+            "Avoid 'unsafe-inline' in script-src — use nonces or hashes instead.")
+
+
+@tool("hsts", "ratchet", "HSTS header", "security",
+      "Build or read a Strict-Transport-Security header — how long browsers are forced onto HTTPS, and the preload and subdomain flags",
+      line("data", "max-age seconds, or an existing header to read", "63072000"),
+      choice("subdomains", "Include subdomains", "yes", "no"), choice("preload", "Request preload", "no", "yes"))
+def hsts(data, subdomains, preload):
+    s = required(data, "value").strip()
+    if "max-age" in s.lower():
+        m = re.search(r"max-age\s*=\s*(\d+)", s, re.I)
+        secs = int(m[1]) if m else 0
+        days = secs // 86400
+        notes = [f"max-age = {secs}s ({days} days)"]
+        if days < 180:
+            notes.append("! under 180 days; preload lists want at least 1 year")
+        notes.append("includeSubDomains present" if "includesubdomains" in s.lower() else "! no includeSubDomains")
+        notes.append("preload present" if "preload" in s.lower() else "no preload flag")
+        return "\n".join(notes)
+    if not s.isdigit():
+        raise ToolError("Give a max-age in seconds, or paste an existing header")
+    parts = [f"max-age={s}"]
+    if subdomains == "yes":
+        parts.append("includeSubDomains")
+    if preload == "yes":
+        parts.append("preload")
+    return f"Strict-Transport-Security: {'; '.join(parts)}\n\n" + (
+        "Preload requires max-age >= 31536000, includeSubDomains and preload, then submission to hstspreload.org."
+        if preload == "yes" else "Two years (63072000) with includeSubDomains is the common strong value.")
+
+
+METADATA_ENDPOINTS = [
+    ("AWS", "http://169.254.169.254/latest/meta-data/ (IMDSv1) — iam/security-credentials/ for keys"),
+    ("AWS IMDSv2", "needs a token: PUT http://169.254.169.254/latest/api/token first"),
+    ("GCP", "http://metadata.google.internal/computeMetadata/v1/ (header: Metadata-Flavor: Google)"),
+    ("Azure", "http://169.254.169.254/metadata/instance?api-version=2021-02-01 (header: Metadata: true)"),
+    ("DigitalOcean", "http://169.254.169.254/metadata/v1/"),
+    ("Alibaba", "http://100.100.100.200/latest/meta-data/"),
+    ("Oracle OCI", "http://169.254.169.254/opc/v2/instance/ (header: Authorization: Bearer Oracle)"),
+    ("Kubernetes", "https://kubernetes.default.svc/ with the service-account token"),
+]
+
+
+@tool("ssrf-targets", "innards", "SSRF metadata endpoints", "security",
+      "The internal cloud metadata URLs an SSRF is usually pointed at to steal credentials — for testing systems you are authorized to assess",
+      choice(*PERMISSION))
+def ssrf_targets(allowed):
+    _allowed(allowed)
+    rows = [(cloud, url) for cloud, url in METADATA_ENDPOINTS]
+    return table(rows, ("cloud", "endpoint")) + ("\n\nTry these through an SSRF-able parameter. Pair with the ip-int tool for "
+                                                  "address forms that slip past filters. Authorized testing only.")
+
+
+RISKY_EXPOSED = {23: "Telnet (plaintext)", 21: "FTP (plaintext)", 445: "SMB", 139: "NetBIOS", 135: "MSRPC",
+                 3389: "RDP", 5900: "VNC", 3306: "MySQL", 5432: "PostgreSQL", 1433: "MSSQL", 6379: "Redis (often no auth)",
+                 27017: "MongoDB", 9200: "Elasticsearch", 11211: "Memcached", 2375: "Docker API (root-equivalent)",
+                 5984: "CouchDB", 9000: "various admin", 8080: "HTTP alt / admin", 161: "SNMP", 512: "rexec", 513: "rlogin",
+                 514: "rsh", 2049: "NFS", 1521: "Oracle DB", 25: "SMTP (relay risk)"}
+
+
+@tool("port-exposure", "parapet", "Risky open ports", "security",
+      "Check a list of open ports against the services that should almost never face the internet — databases, remote desktop, plaintext logins",
+      text("data", "Open ports: numbers or nmap output"))
+def port_exposure(data):
+    found = set(int(n) for n in re.findall(r"\b(\d{1,5})\b", required(data, "ports")) if 0 < int(n) <= 65535)
+    if not found:
+        raise ToolError("No port numbers found")
+    hits = sorted((p, RISKY_EXPOSED[p]) for p in found if p in RISKY_EXPOSED)
+    if not hits:
+        return f"Checked {len(found)} ports: none are on the never-expose list."
+    rows = [(str(p), svc) for p, svc in hits]
+    return (f"{len(hits)} of {len(found)} ports are dangerous to expose:\n\n" + table(rows, ("port", "service")) +
+            "\n\nIf any of these are reachable from the internet, firewall them or bind them to localhost.")
+
+
+SEC_HEADERS = {
+    "content-security-policy": "controls what the page may load (XSS defence)",
+    "strict-transport-security": "forces HTTPS (HSTS)",
+    "x-frame-options": "blocks framing (clickjacking) — or use CSP frame-ancestors",
+    "x-content-type-options": "stops MIME sniffing (should be nosniff)",
+    "referrer-policy": "limits what the Referer header leaks",
+    "permissions-policy": "restricts browser features (camera, geolocation …)",
+}
+
+
+@tool("security-headers", "battlements", "Grade response headers", "security",
+      "Paste a set of HTTP response headers and get a grade on the security ones — which are present, which are missing, and what each defends against",
+      text("data", "Raw response headers"))
+def security_headers(data):
+    lines = required(data, "headers").splitlines()
+    present = {}
+    for ln in lines:
+        if ":" in ln:
+            k, _, v = ln.partition(":")
+            present[k.strip().lower()] = v.strip()
+    rows, missing = [], []
+    for h, why in SEC_HEADERS.items():
+        if h in present:
+            rows.append((h, "present", present[h][:40]))
+        else:
+            rows.append((h, "MISSING", why))
+            missing.append(h)
+    if "server" in present:
+        rows.append(("server", "leaks version?", present["server"]))
+    if "x-powered-by" in present:
+        rows.append(("x-powered-by", "remove this", present["x-powered-by"]))
+    grade = ["A", "B", "C", "D", "F"][min(len(missing), 4)]
+    return f"Grade: {grade} ({len(SEC_HEADERS) - len(missing)}/{len(SEC_HEADERS)} security headers present)\n\n" + table(rows, ("header", "status", "value / note"))

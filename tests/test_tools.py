@@ -1611,3 +1611,49 @@ def test_channel_plan():
     assert out.count("AP ") >= 4 and "11" in out
     with pytest.raises(ToolError):
         go("channel-plan", aps="0", band="5 GHz")
+
+
+def test_cve_id():
+    out = go("cve-id", data="CVE-2021-44228")
+    assert "nvd.nist.gov" in out and "2021" in out
+    with pytest.raises(ToolError):
+        go("cve-id", data="not-a-cve")
+
+
+def test_cwe():
+    assert "Cross-site scripting" in go("cwe", data="79")
+    assert "CWE-89" in go("cwe", data="")
+    with pytest.raises(ToolError):
+        go("cwe", data="abc")
+
+
+def test_csp_build():
+    out = go("csp-build", strictness="strict (self only)", allow_scripts="", frame="no (clickjacking-safe)")
+    assert "default-src 'self'" in out and "object-src 'none'" in out and "frame-ancestors 'none'" in out
+
+
+def test_hsts():
+    assert "max-age=63072000; includeSubDomains; preload" in go("hsts", data="63072000", subdomains="yes", preload="yes")
+    assert "under 180 days" in go("hsts", data="max-age=100", subdomains="no", preload="no")
+    with pytest.raises(ToolError):
+        go("hsts", data="abc", subdomains="no", preload="no")
+
+
+def test_ssrf_targets():
+    out = go("ssrf-targets", allowed="yes")
+    assert "169.254.169.254" in out and "metadata.google.internal" in out
+    with pytest.raises(ToolError):
+        go("ssrf-targets", allowed="no")
+
+
+def test_port_exposure():
+    out = go("port-exposure", data="22 80 3389 6379 443")
+    assert "RDP" in out and "Redis" in out
+    assert "none are on the never-expose" in go("port-exposure", data="80 443")
+    with pytest.raises(ToolError):
+        go("port-exposure", data="no ports here")
+
+
+def test_security_headers():
+    out = go("security-headers", data="Content-Type: text/html\nX-Frame-Options: DENY\nServer: nginx/1.2")
+    assert "Grade:" in out and "content-security-policy" in out and "MISSING" in out
