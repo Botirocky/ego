@@ -1389,3 +1389,57 @@ def test_usernames():
     assert "jdoe" in go("usernames", data="John Doe", domain="")
     with pytest.raises(ToolError):
         go("usernames", data="", domain="")
+
+
+def test_gtfobins():
+    out = go("gtfobins", binary="tar")
+    assert "checkpoint-action" in out
+    assert "Known binaries" in go("gtfobins", binary="nosuchbin")
+
+
+def _mk_jwt(secret, alg="HS256"):
+    import base64 as b, hashlib, hmac, json as j
+    def e(x):
+        return b.urlsafe_b64encode(x).rstrip(b"=").decode()
+    h = e(j.dumps({"alg": alg, "typ": "JWT"}, separators=(",", ":")).encode())
+    p = e(j.dumps({"u": 1}, separators=(",", ":")).encode())
+    mod = {"HS256": hashlib.sha256}[alg]
+    sig = e(hmac.new(secret.encode(), f"{h}.{p}".encode(), mod).digest())
+    return f"{h}.{p}.{sig}"
+
+
+def test_jwt_crack():
+    assert 'Secret found: "secret"' in go("jwt-crack", data=_mk_jwt("secret"), wordlist="", allowed="yes")
+    assert "none matched" in go("jwt-crack", data=_mk_jwt("Zx9#longrandom!!"), wordlist="", allowed="yes")
+    with pytest.raises(ToolError):
+        go("jwt-crack", data="a.b.c", wordlist="", allowed="no")
+
+
+def test_jwt_forge():
+    tok = _mk_jwt("secret")
+    out = go("jwt-forge", data=tok, set="role=admin", allowed="yes")
+    assert "alg=none" in out
+    header, payload, sig = out.split("\n")[2].split(":", 1)[1].strip().split(".")
+    import base64
+    claims = json.loads(base64.urlsafe_b64decode(payload + "=="))
+    assert claims.get("role") == "admin"
+
+
+def test_hash_crack():
+    assert 'Cracked: "password"' in go("hash-crack", hash="5f4dcc3b5aa765d61d8327deb882cf99", algo="auto", wordlist="", allowed="yes")
+    assert 'Cracked: "password"' in go("hash-crack", hash="8846f7eaee8fb117ad06bdd830b7586c", algo="ntlm", wordlist="", allowed="yes")
+    assert "no match" in go("hash-crack", hash="0" * 32, algo="md5", wordlist="", allowed="yes")
+    with pytest.raises(ToolError):
+        go("hash-crack", hash="xyz", algo="md5", wordlist="", allowed="yes")
+
+
+def test_cipher_suite():
+    assert "RC4 is broken" in go("cipher-suite", data="0x0005")
+    assert "A modern, strong suite" in go("cipher-suite", data="TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256")
+
+
+def test_dorks_and_headers():
+    assert "Shodan" in go("dorks", domain="example.com", allowed="yes")
+    assert "X-Forwarded-For" in go("auth-bypass-headers", allowed="yes")
+    with pytest.raises(ToolError):
+        go("dorks", domain="example.com", allowed="no")
