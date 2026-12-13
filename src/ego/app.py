@@ -53,7 +53,7 @@ THEMES = [
 THEME_NAMES = {"ego-darkroom": "darkroom", "ego-violet": "violet", "ego-phosphor": "phosphor"}
 CATEGORY_NAME = dict(CATEGORIES)
 CATEGORY_KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "minus", "equals_sign"]
-SENSITIVE = {"bech32", "gitleaks", "pwned-password", "wifi-qr", "password", "password-strength", "passphrase", "token", "totp", "hmac", "jwt", "ini", "check-digit", "flipper-file", "flipper-signal", "wireguard", "env-compare", "curl-convert", "htpasswd", "password-reuse"}
+SENSITIVE = {"bech32", "gitleaks", "pwned-password", "wifi-qr", "password", "password-strength", "passphrase", "token", "totp", "hmac", "jwt", "ini", "check-digit", "flipper-file", "flipper-signal", "wireguard", "env-compare", "curl-convert", "htpasswd", "password-reuse", "ntlm", "crack-time", "wordlist-mutate", "wpa-hash", "secret-scan"}
 
 
 def short_path(p: Path) -> str:

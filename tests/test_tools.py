@@ -993,18 +993,18 @@ def test_cidr_merge():
         go("cidr-merge", data="not-an-ip")
 
 
-NMAP_XML = ('<?xml version="1.0"?><nmaprun><host><address addr="10.0.0.5"/>'
+GREP_XML = ('<?xml version="1.0"?><nmaprun><host><address addr="10.0.0.5"/>'
             '<ports><port protocol="tcp" portid="22"><state state="open"/><service name="ssh" product="OpenSSH" version="8.9"/></port>'
             '<port protocol="tcp" portid="80"><state state="open"/><service name="http"/></port>'
             '<port protocol="tcp" portid="443"><state state="closed"/></port></ports></host></nmaprun>')
-NMAP_XML2 = ('<?xml version="1.0"?><nmaprun><host><address addr="10.0.0.5"/>'
+GREP_XML2 = ('<?xml version="1.0"?><nmaprun><host><address addr="10.0.0.5"/>'
              '<ports><port protocol="tcp" portid="22"><state state="open"/><service name="ssh"/></port>'
              '<port protocol="tcp" portid="3306"><state state="open"/><service name="mysql"/></port></ports></host></nmaprun>')
 
 
 def test_nmap_grep(tmp_path):
     p = tmp_path / "scan.xml"
-    p.write_text(NMAP_XML)
+    p.write_text(GREP_XML)
     out = go("nmap-grep", path=str(p))
     assert "10.0.0.5" in out and "22/tcp" in out and "OpenSSH 8.9" in out
     assert "443" not in out
@@ -1012,8 +1012,8 @@ def test_nmap_grep(tmp_path):
 
 def test_nmap_diff(tmp_path):
     a, b = tmp_path / "a.xml", tmp_path / "b.xml"
-    a.write_text(NMAP_XML)
-    b.write_text(NMAP_XML2)
+    a.write_text(GREP_XML)
+    b.write_text(GREP_XML2)
     out = go("nmap-diff", old=str(a), new=str(b))
     assert "3306/tcp opened" in out and "80/tcp closed" in out
 
@@ -1028,3 +1028,79 @@ def test_network_probes_gated():
         go("banner-grab", target="no-port", send="", allowed="yes")
     with pytest.raises(ToolError):
         go("reverse-sweep", range="10.0.0.0/8", allowed="yes")
+
+
+def test_hash_id():
+    out = go("hash-id", data="5f4dcc3b5aa765d61d8327deb882cf99")
+    assert "MD5, NTLM" in out
+    assert "SHA-1" in go("hash-id", data="5baa61e4c9b93f3f0682250b6cf8331b7ee68fd8")
+    assert "bcrypt" in go("hash-id", data="$2y$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy")
+    assert "3200" in go("hash-id", data="$2y$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy")
+
+
+def test_jwt_audit():
+    out = go("jwt-audit", allowed="yes", data="eyJhbGciOiJub25lIn0.eyJ1c2VyIjoiYWRtaW4ifQ.")
+    assert "alg is 'none'" in out and "no exp" in out
+    hs = go("jwt-audit", allowed="yes", data="eyJhbGciOiJIUzI1NiJ9.eyJleHAiOjF9.sig")
+    assert "HMAC" in hs and "expired" in hs
+    with pytest.raises(ToolError):
+        go("jwt-audit", allowed="yes", data="only.two")
+    with pytest.raises(ToolError):
+        go("jwt-audit", allowed="no", data="a.b.c")
+
+
+def test_ntlm():
+    out = go("ntlm", allowed="yes", data="password")
+    assert "8846f7eaee8fb117ad06bdd830b7586c" in out
+    assert "066ddfd4ef0e9cd7c256fe77191ef43c" in go("ntlm", allowed="yes", data="hello")
+    with pytest.raises(ToolError):
+        go("ntlm", allowed="no", data="x")
+
+
+def test_crack_time():
+    out = go("crack-time", allowed="yes", data="hunter2")
+    assert "36-symbol" in out and "years" in out
+    with pytest.raises(ToolError):
+        go("crack-time", allowed="no", data="x")
+
+
+def test_cvss():
+    assert "9.8" in go("cvss", vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H")
+    assert "Critical" in go("cvss", vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H")
+    assert "6.1" in go("cvss", vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N")
+    assert "0.0" in go("cvss", vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N")
+    with pytest.raises(ToolError):
+        go("cvss", vector="CVSS:3.1/AV:N")
+
+
+def test_default_creds():
+    assert "admin" in go("default-creds", product="tp-link")
+    assert "jenkins" in go("default-creds", product="jenkins")
+    assert "Known:" in go("default-creds", product="nonexistent-xyz")
+
+
+def test_secret_scan():
+    out = go("secret-scan", data='key="AKIAIOSFODNN7EXAMPLE"')
+    assert "AWS key" in out
+    assert "No secrets" in go("secret-scan", data="just some words here")
+
+
+def test_url_risk():
+    out = go("url-risk", data="http://paypal.com.secure-login.tk/verify")
+    assert "high" in out and "cheap TLD" in out
+    assert "@" in go("url-risk", data="http://good.example@evil.example/")
+    assert "clean" in go("url-risk", data="https://example.com/page")
+
+
+def test_payloads():
+    out = go("payloads", kind="ssti", allowed="yes")
+    assert "{{7*7}}" in out
+    with pytest.raises(ToolError):
+        go("payloads", kind="xss", allowed="no")
+
+
+def test_wordlist_mutate():
+    out = go("wordlist-mutate", data="admin", years="recent (2015-2026)", allowed="yes")
+    assert "Admin" in out and "4dm1n" in out and "admin2024" in out
+    with pytest.raises(ToolError):
+        go("wordlist-mutate", data="", years="none", allowed="yes")
