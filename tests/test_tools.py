@@ -1758,3 +1758,57 @@ def test_rc4():
 def test_hash_all():
     out = go("hash-all", data="abc", data_format="text")
     assert "900150983cd24fb0d6963f7d28e17f72" in out and "a9993e364706816aba3e25717850c26c9cd0d89d" in out
+
+
+def test_number_format():
+    out = go("number-format", data="1048576")
+    assert "1,048,576" in out and "1.00 MiB" in out and "0x100000" in out
+    with pytest.raises(ToolError):
+        go("number-format", data="notanumber")
+
+
+def test_set_ops():
+    assert go("set-ops", data="a\nb\nc", other="b\nc\nd", op="common (intersection)").endswith("b\nc")
+    assert "a" in go("set-ops", data="a\nb", other="b", op="only in first")
+
+
+def test_table_format():
+    out = go("table-format", data="a,b\n1,2", delim="auto")
+    assert "a" in out and "b" in out and "1" in out
+
+
+def test_json_sort():
+    assert go("json-sort", data='{"b":1,"a":2}') == '{\n  "a": 2,\n  "b": 1\n}'
+
+
+def test_ascii_table():
+    out = go("ascii-table")
+    assert "0x41" in out and "0x20" in out
+
+
+def test_mime_type():
+    assert "application/pdf" in go("mime-type", data=".pdf")
+    assert go("mime-type", data="image/png").count(".png") == 1 or ".png" in go("mime-type", data="image/png")
+
+
+def test_stats():
+    out = go("stats", data="1 2 3 4 5")
+    assert "mean" in out and "median" in out
+    with pytest.raises(ToolError):
+        go("stats", data="no numbers")
+
+
+def test_histogram():
+    out = go("histogram", data="x\nx\ny")
+    assert "2 distinct" in out and "x" in out
+
+
+def test_transpose():
+    assert go("transpose", data="a,b\n1,2") == "a,1\nb,2"
+
+
+def test_sample():
+    out = go("sample", data="a\nb\nc\nd\ne", count="2")
+    assert len(out.splitlines()) == 2
+    with pytest.raises(ToolError):
+        go("sample", data="", count="2")

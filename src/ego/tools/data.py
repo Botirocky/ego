@@ -1058,3 +1058,159 @@ def json_escape(data, mode):
     except json.JSONDecodeError as e:
         raise ToolError(f"Not a valid JSON string: {e}") from None
     return str(v)
+
+
+@tool("number-format", "comma", "Format a number", "data",
+      "Show a number several ways at once — with thousands separators, in scientific notation, as hex, and as a human-readable byte size",
+      line("data", "A number", "1048576"))
+def number_format(data):
+    s = required(data, "number").strip().replace(",", "").replace("_", "")
+    try:
+        val = int(s)
+        is_int = True
+    except ValueError:
+        try:
+            val = float(s)
+            is_int = False
+        except ValueError:
+            raise ToolError("That is not a number") from None
+    rows = [("grouped", f"{val:,}"), ("scientific", f"{val:.4e}")]
+    if is_int:
+        rows.append(("hex", hex(val)))
+        rows.append(("binary", bin(val)))
+        n, unit = float(val), "B"
+        for u in ("B", "KiB", "MiB", "GiB", "TiB", "PiB"):
+            unit = u
+            if abs(n) < 1024:
+                break
+            n /= 1024
+        rows.append(("as bytes", f"{n:.2f} {unit}"))
+    return table(rows)
+
+
+@tool("set-ops", "venn", "Compare two lists", "data",
+      "Set operations on two lists of lines — what they share, what only one has — handy for diffing wordlists, IPs or IDs",
+      text("data", "First list, one item per line"), text("other", "Second list, one item per line"),
+      choice("op", "Operation", "common (intersection)", "only in first", "only in second", "combined (union)", "in one but not both"))
+def set_ops(data, other, op):
+    a = [ln.strip() for ln in required(data, "first list").splitlines() if ln.strip()]
+    b = [ln.strip() for ln in other.splitlines() if ln.strip()]
+    sa, sb = set(a), set(b)
+    result = {"common (intersection)": sa & sb, "only in first": sa - sb, "only in second": sb - sa,
+              "combined (union)": sa | sb, "in one but not both": sa ^ sb}[op]
+    ordered = sorted(result)
+    return f"{op}: {len(ordered)} items (first has {len(sa)}, second has {len(sb)})\n\n" + ("\n".join(ordered) or "(empty)")
+
+
+@tool("table-format", "grid", "Align into a table", "data",
+      "Turn CSV or tab-separated rows into a clean, column-aligned text table",
+      text("data", "CSV or TSV rows"), choice("delim", "Delimiter", "auto", "comma", "tab", "pipe"))
+def table_format(data, delim):
+    s = required(data, "rows")
+    delims = {"comma": ",", "tab": "\t", "pipe": "|"}
+    first = s.splitlines()[0] if s.splitlines() else ""
+    sep = delims.get(delim)
+    if sep is None:
+        sep = "\t" if "\t" in first else ("|" if "|" in first else ",")
+    rows = [tuple(c.strip() for c in ln.split(sep)) for ln in s.splitlines() if ln.strip()]
+    if not rows:
+        raise ToolError("No rows")
+    width = max(len(r) for r in rows)
+    rows = [r + ("",) * (width - len(r)) for r in rows]
+    return table(rows[1:], rows[0]) if len(rows) > 1 else table(rows)
+
+
+@tool("json-sort", "tidyjson", "Sort JSON keys", "data",
+      "Rewrite a JSON document with every object's keys in alphabetical order — so two versions line up and diff cleanly",
+      text("data", "JSON"))
+def json_sort(data):
+    return json.dumps(_json(required(data, "JSON")), indent=2, ensure_ascii=False, sort_keys=True)
+
+
+@tool("ascii-table", "runes", "ASCII reference", "data",
+      "The printable ASCII characters with their decimal, hex and octal codes — a quick lookup table")
+def ascii_table():
+    rows = [(str(c), hex(c), oct(c)[2:], repr(chr(c)).strip("'")) for c in range(32, 127)]
+    return table(rows, ("dec", "hex", "oct", "char"))
+
+
+@tool("mime-type", "herald", "MIME type lookup", "data",
+      "Look up the MIME type for a file extension, or the extensions for a MIME type — the content types servers send and browsers read",
+      line("data", "An extension (.pdf) or a MIME type (image/png)"))
+def mime_type(data):
+    import mimetypes
+    s = required(data, "value").strip()
+    if "/" in s:
+        exts = mimetypes.guess_all_extensions(s)
+        if not exts:
+            return f"No known extensions for {s}."
+        return f"{s} →\n" + "\n".join(exts)
+    ext = s if s.startswith(".") else "." + s
+    mt = mimetypes.types_map.get(ext.lower()) or mimetypes.guess_type("x" + ext)[0]
+    if not mt:
+        return f"No known MIME type for {ext}."
+    return f"{ext} → {mt}"
+
+
+@tool("stats", "summation", "Number statistics", "data",
+      "Summary statistics for a list of numbers — count, sum, min, max, mean, median and standard deviation",
+      text("data", "Numbers, separated by spaces, commas or newlines"))
+def stats(data):
+    import statistics
+    nums = [float(x) for x in re.findall(r"-?\d+\.?\d*(?:e-?\d+)?", required(data, "numbers"))]
+    if not nums:
+        raise ToolError("No numbers found")
+    rows = [("count", str(len(nums))), ("sum", f"{sum(nums):g}"), ("min", f"{min(nums):g}"), ("max", f"{max(nums):g}"),
+            ("mean", f"{statistics.fmean(nums):g}"), ("median", f"{statistics.median(nums):g}")]
+    if len(nums) > 1:
+        rows.append(("std dev", f"{statistics.stdev(nums):g}"))
+    return table(rows)
+
+
+@tool("histogram", "tally6", "Value histogram", "data",
+      "Count how often each line appears and draw a bar chart of the counts — see the distribution of a log column or a word list at a glance",
+      text("data", "Lines"))
+def histogram(data):
+    from collections import Counter
+    items = [ln.strip() for ln in required(data, "lines").splitlines() if ln.strip()]
+    if not items:
+        raise ToolError("No lines")
+    counts = Counter(items)
+    top = counts.most_common(30)
+    most = top[0][1]
+    rows = [(k[:30], str(n), "█" * max(1, round(n / most * 30))) for k, n in top]
+    return f"{len(counts)} distinct values in {len(items)} lines\n\n" + table(rows, ("value", "count", ""))
+
+
+@tool("transpose", "pivot2", "Transpose a table", "data",
+      "Swap the rows and columns of a CSV — turn a wide table tall or a tall one wide",
+      text("data", "CSV"))
+def transpose(data):
+    import csv as _c
+    import io
+    rows = list(_c.reader(io.StringIO(required(data, "CSV"))))
+    if not rows:
+        raise ToolError("No rows")
+    width = max(len(r) for r in rows)
+    rows = [r + [""] * (width - len(r)) for r in rows]
+    out = io.StringIO()
+    w = _c.writer(out, lineterminator="\n")
+    for col in zip(*rows):
+        w.writerow(col)
+    return out.getvalue().rstrip("\n")
+
+
+@tool("sample", "lottery", "Random sample of lines", "data",
+      "Pick a random handful of lines from a big list — a quick representative peek without reading the whole thing",
+      text("data", "Lines"), line("count", "How many to pick", "10"))
+def sample(data, count):
+    import random
+    lines = [ln for ln in required(data, "lines").splitlines() if ln.strip()]
+    if not lines:
+        raise ToolError("No lines")
+    try:
+        n = int(count)
+    except ValueError:
+        raise ToolError("Count must be a whole number") from None
+    n = max(1, min(n, len(lines)))
+    return "\n".join(random.sample(lines, n))
