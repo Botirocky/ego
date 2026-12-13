@@ -1313,3 +1313,42 @@ def rail_fence(data, rails, mode):
     for pos, ch in zip(order, s):
         out[pos] = ch
     return "".join(out)
+
+
+@tool("percent-variants", "overencode", "URL-encoding variants", "encoding",
+      "Several percent-encodings of a string — full, double and mixed-case — the forms used to slip payloads past web filters and WAFs during authorized testing",
+      text("data", "String, e.g. ../../etc/passwd"))
+def percent_variants(data):
+    import urllib.parse
+    s = required(data, "string")
+    full = "".join(f"%{b:02X}" for b in s.encode())
+    minimal = urllib.parse.quote(s, safe="")
+    double = "".join(f"%25{b:02X}" for b in s.encode())
+    mixedcase = "".join(f"%{b:02x}" if i % 2 else f"%{b:02X}" for i, b in enumerate(s.encode()))
+    rows = [("minimal (standard)", minimal), ("full (every byte)", full), ("double-encoded", double), ("mixed-case hex", mixedcase)]
+    return table(rows) + "\n\nFor testing filters on systems you are authorized to assess."
+
+
+ESCAPE_RX = [
+    (re.compile(r"\\x([0-9a-fA-F]{2})"), lambda m: chr(int(m[1], 16))),
+    (re.compile(r"\\u\{([0-9a-fA-F]+)\}"), lambda m: chr(int(m[1], 16))),
+    (re.compile(r"\\u([0-9a-fA-F]{4})"), lambda m: chr(int(m[1], 16))),
+    (re.compile(r"%u([0-9a-fA-F]{4})"), lambda m: chr(int(m[1], 16))),
+    (re.compile(r"%([0-9a-fA-F]{2})"), lambda m: chr(int(m[1], 16))),
+    (re.compile(r"&#x([0-9a-fA-F]+);"), lambda m: chr(int(m[1], 16))),
+    (re.compile(r"&#(\d+);"), lambda m: chr(int(m[1]))),
+    (re.compile(r"\\0?([0-7]{1,3})"), lambda m: chr(int(m[1], 8))),
+]
+
+
+@tool("unescape", "menagerie", "Decode escape sequences", "encoding",
+      "Decode the mixed numeric escapes used to hide payloads — backslash-xHH, backslash-uHHHH, %HH, %uHHHH, HTML entities and octal — back into plain text, all at once",
+      text("data", "Obfuscated string"))
+def unescape(data):
+    s = required(data, "string")
+    before = s
+    for rx, fn in ESCAPE_RX:
+        s = rx.sub(fn, s)
+    if s == before:
+        return "No recognised escape sequences found."
+    return s

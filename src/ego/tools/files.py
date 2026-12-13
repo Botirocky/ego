@@ -1467,3 +1467,91 @@ def symlinks(path):
     if not rows:
         return f"No symbolic links under {root}"
     return table(rows, ("link", "target", "state")) + "\n\n" + ("\n".join(issues[:40]) if issues else "✓ No links escape the folder")
+
+
+@tool("sqlite-tables", "archivist", "SQLite overview", "file",
+      "List the tables in a SQLite database with their row counts and columns — a quick map of an app database, a browser profile or a messaging store",
+      path("path", "SQLite file"))
+def sqlite_tables(path):
+    import sqlite3
+    p = file(path, 500_000_000)
+    with open(p, "rb") as fh:
+        if fh.read(16) != b"SQLite format 3\x00":
+            raise ToolError("This is not a SQLite 3 database")
+    con = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
+    try:
+        names = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")]
+        rows = []
+        for t in names:
+            try:
+                n = con.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0]
+            except sqlite3.DatabaseError:
+                n = "?"
+            cols = [c[1] for c in con.execute(f'PRAGMA table_info("{t}")')]
+            rows.append((t, str(n), ", ".join(cols)[:60]))
+    finally:
+        con.close()
+    if not rows:
+        return "No tables in this database."
+    return f"{len(rows)} tables\n\n" + table(rows, ("table", "rows", "columns"))
+
+
+@tool("file-times", "horology", "File timestamps", "file",
+      "The modified, accessed and changed times of a file, and a flag for timestamps in the future or out of order — a sign of tampering (timestomping)",
+      path("path", "File"))
+def file_times(path):
+    from datetime import datetime
+    p = file(path, 10_000_000_000)
+    st = os.stat(p)
+    now = datetime.now().timestamp()
+    rows = [("modified (mtime)", datetime.fromtimestamp(st.st_mtime).isoformat(sep=" ", timespec="seconds")),
+            ("accessed (atime)", datetime.fromtimestamp(st.st_atime).isoformat(sep=" ", timespec="seconds")),
+            ("changed (ctime)", datetime.fromtimestamp(st.st_ctime).isoformat(sep=" ", timespec="seconds"))]
+    issues = []
+    if st.st_mtime > now + 86400:
+        issues.append("! modified time is in the future")
+    if st.st_ctime > now + 86400:
+        issues.append("! changed time is in the future")
+    if st.st_mtime < st.st_ctime - 86400 * 365 * 20:
+        issues.append("! modified time is long before the inode-change time")
+    return table(rows) + ("\n\n" + "\n".join(issues) if issues else "\n\nNothing obviously tampered.")
+
+
+@tool("file-base64", "strongbox", "File to Base64", "file",
+      "Base64-encode a whole file, and build a data: URI for it — for embedding an image in HTML/CSS or moving a small file as text",
+      path("path", "File"))
+def file_base64(path):
+    p = file(path, 5_000_000)
+    raw = p.read_bytes()
+    b64 = base64.b64encode(raw).decode()
+    mime = mimetypes.guess_type(str(p))[0] or "application/octet-stream"
+    out = f"{len(raw)} bytes, {mime}\n\n{b64}"
+    if len(b64) < 4000:
+        out += f"\n\ndata URI:\ndata:{mime};base64,{b64}"
+    return out
+
+
+@tool("office-meta", "colophon", "Office document metadata", "file",
+      "Pull the hidden metadata out of a Word, Excel or PowerPoint file — author, last editor, company, and the create and edit times stored inside the .docx/.xlsx/.pptx",
+      path("path", "Office file"))
+def office_meta(path):
+    import zipfile
+    p = file(path, 200_000_000)
+    if not zipfile.is_zipfile(p):
+        raise ToolError("Not a modern Office file (.docx/.xlsx/.pptx are ZIP containers)")
+    fields = {"dc:creator": "author", "cp:lastModifiedBy": "last edited by", "dcterms:created": "created",
+              "dcterms:modified": "modified", "cp:revision": "revision", "dc:title": "title"}
+    app_fields = {"Company": "company", "Application": "application", "AppVersion": "app version", "TotalTime": "editing minutes"}
+    rows = []
+    with zipfile.ZipFile(p) as z:
+        names = z.namelist()
+        for part, mapping in (("docProps/core.xml", fields), ("docProps/app.xml", app_fields)):
+            if part in names:
+                xml = z.read(part).decode(errors="replace")
+                for tag, label in mapping.items():
+                    m = re.search(rf"<{tag}[^>]*>([^<]*)</{tag}>", xml)
+                    if m and m[1].strip():
+                        rows.append((label, m[1].strip()))
+    if not rows:
+        return "No metadata found in this document."
+    return table(rows, ("field", "value"))

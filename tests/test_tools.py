@@ -1489,3 +1489,60 @@ def test_raw_http():
     assert "POST /api HTTP/1.1" in out and "Host: example.com" in out and "Content-Length: 7" in out
     with pytest.raises(ToolError):
         go("raw-http", method="GET", url="/no-host", headers="", body="")
+
+
+def test_percent_variants():
+    out = go("percent-variants", data="../x")
+    assert "%2E%2E%2F%78" in out and "%252E" in out
+
+
+def test_unescape():
+    assert go("unescape", data=r"%2e%2e%2f\x65\x74\x63&#47;passwd") == "../etc/passwd"
+    assert "No recognised" in go("unescape", data="plain text")
+
+
+def test_sqlite_tables(tmp_path):
+    import sqlite3
+    db = tmp_path / "t.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE users(id INTEGER, name TEXT)")
+    con.execute("INSERT INTO users VALUES (1, 'bob')")
+    con.commit()
+    con.close()
+    out = go("sqlite-tables", path=str(db))
+    assert "users" in out and "name" in out and "1 tables" in out
+    with pytest.raises(ToolError):
+        bad = tmp_path / "x.db"
+        bad.write_text("not a database")
+        go("sqlite-tables", path=str(bad))
+
+
+def test_file_times(tmp_path):
+    f = tmp_path / "a.txt"
+    f.write_text("hi")
+    out = go("file-times", path=str(f))
+    assert "modified (mtime)" in out
+
+
+def test_file_base64(tmp_path):
+    f = tmp_path / "a.txt"
+    f.write_bytes(b"hi")
+    out = go("file-base64", path=str(f))
+    assert "aGk=" in out and "data:text/plain;base64,aGk=" in out
+
+
+def test_office_meta(tmp_path):
+    import zipfile
+    f = tmp_path / "doc.docx"
+    with zipfile.ZipFile(f, "w") as z:
+        z.writestr("[Content_Types].xml", "<Types/>")
+        z.writestr("docProps/core.xml",
+                   '<cp:coreProperties xmlns:cp="x" xmlns:dc="y">'
+                   '<dc:creator>Alice</dc:creator><cp:lastModifiedBy>Bob</cp:lastModifiedBy>'
+                   '</cp:coreProperties>')
+    out = go("office-meta", path=str(f))
+    assert "Alice" in out and "Bob" in out
+    with pytest.raises(ToolError):
+        plain = tmp_path / "p.txt"
+        plain.write_text("x")
+        go("office-meta", path=str(plain))
