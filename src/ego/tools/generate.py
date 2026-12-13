@@ -404,3 +404,185 @@ def secret_split(data, shares, mode):
     all_shares = rand + [last]
     return (f"{n} shares (all are needed to recover the secret):\n\n" + "\n".join(sh.hex() for sh in all_shares) +
             "\n\nRecombine with: secret-split mode=combine, pasting every share.")
+
+
+def _cron_field(val, lo, hi, label):
+    val = val.strip() or "*"
+    for part in val.split(","):
+        if part == "*":
+            continue
+        m = re.fullmatch(r"(\*|\d+)(?:-(\d+))?(?:/(\d+))?", part)
+        if not m:
+            raise ToolError(f"{label}: '{part}' is not a valid cron term")
+        for g in (m[1], m[2]):
+            if g and g != "*" and not (lo <= int(g) <= hi):
+                raise ToolError(f"{label}: {g} is out of range ({lo}-{hi})")
+    return val
+
+
+@tool("cron-make", "metronome", "Build a cron line", "generate",
+      "Assemble a crontab schedule from its five fields, checking each is in range — minute, hour, day of month, month, day of week",
+      line("minute", "Minute (0-59)", "0"), line("hour", "Hour (0-23)", "*"), line("dom", "Day of month (1-31)", "*"),
+      line("month", "Month (1-12)", "*"), line("dow", "Day of week (0-6, 0=Sun)", "*"))
+def cron_make(minute, hour, dom, month, dow):
+    fields = [_cron_field(minute, 0, 59, "minute"), _cron_field(hour, 0, 23, "hour"),
+              _cron_field(dom, 1, 31, "day of month"), _cron_field(month, 1, 12, "month"),
+              _cron_field(dow, 0, 7, "day of week")]
+    expr = " ".join(fields)
+    return f"{expr}  /path/to/command\n\nTest it at crontab.guru. Add with: crontab -e"
+
+
+@tool("ssh-config", "concierge", "SSH config entry", "generate",
+      "Build a ~/.ssh/config Host block so you can connect with a short name instead of a long command line",
+      line("alias", "Short name you will type", "myserver"), line("hostname", "Host or IP", "203.0.113.10"),
+      line("user", "Username", "root"), line("port", "Port", "22"), line("identityfile", "Key file (optional)", "~/.ssh/id_ed25519"))
+def ssh_config(alias, hostname, user, port, identityfile):
+    a = required(alias, "alias").strip()
+    if " " in a:
+        raise ToolError("The alias cannot contain spaces")
+    if not port.strip().isdigit() or not 1 <= int(port) <= 65535:
+        raise ToolError("Port must be 1-65535")
+    lines = [f"Host {a}", f"    HostName {required(hostname, 'hostname').strip()}",
+             f"    User {required(user, 'user').strip()}", f"    Port {port.strip()}"]
+    if identityfile.strip():
+        lines.append(f"    IdentityFile {identityfile.strip()}")
+    return "\n".join(lines) + f"\n\nAppend to ~/.ssh/config, then: ssh {a}"
+
+
+@tool("nanoid", "mote", "Generate a Nano ID", "generate",
+      "A compact, URL-safe random id (Nano ID) — shorter than a UUID and safe in links and filenames",
+      line("length", "Length", "21"), line("count", "How many", "1"))
+def nanoid(length, count):
+    alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-"
+    try:
+        n, c = int(length), int(count)
+    except ValueError:
+        raise ToolError("Length and count must be whole numbers") from None
+    if not 1 <= n <= 256 or not 1 <= c <= 500:
+        raise ToolError("Length 1-256, count 1-500")
+    return "\n".join("".join(secrets.choice(alphabet) for _ in range(n)) for _ in range(c))
+
+
+@tool("random-bytes", "chaff", "Random bytes", "generate",
+      "Cryptographically random bytes in the form you need — hex, Base64 or URL-safe Base64 — for keys, salts and nonces",
+      line("count", "How many bytes", "32"), choice("format", "Format", "hex", "base64", "base64url"))
+def random_bytes(count, format):
+    try:
+        n = int(count)
+    except ValueError:
+        raise ToolError("Count must be a whole number") from None
+    if not 1 <= n <= 4096:
+        raise ToolError("Between 1 and 4096 bytes")
+    raw = secrets.token_bytes(n)
+    if format == "hex":
+        return raw.hex()
+    if format == "base64url":
+        return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+    return base64.b64encode(raw).decode()
+
+
+@tool("uuid5", "heritage", "Deterministic UUID (v5)", "generate",
+      "A UUID that is always the same for the same name — version 5, derived from a namespace and a name, for stable ids",
+      choice("namespace", "Namespace", "DNS", "URL", "OID", "X500"), line("name", "Name", "example.com"))
+def uuid5(namespace, name):
+    ns = {"DNS": uuid_lib.NAMESPACE_DNS, "URL": uuid_lib.NAMESPACE_URL, "OID": uuid_lib.NAMESPACE_OID,
+          "X500": uuid_lib.NAMESPACE_X500}[namespace]
+    return str(uuid_lib.uuid5(ns, required(name, "name")))
+
+
+@tool("slugify", "sluice", "Make a URL slug", "generate",
+      "Turn a title into a clean URL slug — lowercase, accents removed, spaces and punctuation collapsed to single hyphens",
+      line("data", "Title or phrase", "Héllo, World! 2026"))
+def slugify(data):
+    import unicodedata
+    s = unicodedata.normalize("NFKD", required(data, "text")).encode("ascii", "ignore").decode()
+    s = re.sub(r"[^a-zA-Z0-9]+", "-", s).strip("-").lower()
+    if not s:
+        raise ToolError("Nothing left after cleaning — try a different phrase")
+    return s
+
+
+@tool("password-batch", "muster3", "Batch of passwords", "generate",
+      "Generate several strong random passwords at once — for provisioning accounts or seeding a password manager",
+      line("length", "Length", "16"), line("count", "How many", "10"), choice("symbols", "Include symbols", "yes", "no"))
+def password_batch(length, count, symbols):
+    try:
+        n, c = int(length), int(count)
+    except ValueError:
+        raise ToolError("Length and count must be whole numbers") from None
+    if not 8 <= n <= 128 or not 1 <= c <= 200:
+        raise ToolError("Length 8-128, count 1-200")
+    chars = string.ascii_letters + string.digits + ("!@#$%^&*-_=+?" if symbols == "yes" else "")
+    return "\n".join("".join(secrets.choice(chars) for _ in range(n)) for _ in range(c))
+
+
+@tool("serial-key", "activation", "License key", "generate",
+      "Generate a formatted product/license key in grouped blocks, like ABCD-EFGH-JKLM-NPQR",
+      line("groups", "Number of groups", "4"), line("size", "Characters per group", "4"), line("count", "How many keys", "1"))
+def serial_key(groups, size, count):
+    try:
+        g, sz, c = int(groups), int(size), int(count)
+    except ValueError:
+        raise ToolError("Groups, size and count must be whole numbers") from None
+    if not 1 <= g <= 10 or not 2 <= sz <= 8 or not 1 <= c <= 200:
+        raise ToolError("Groups 1-10, size 2-8, count 1-200")
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    return "\n".join("-".join("".join(secrets.choice(alphabet) for _ in range(sz)) for _ in range(g)) for _ in range(c))
+
+
+@tool("numeric-pin", "digit", "Numeric PIN", "generate",
+      "Generate a random numeric PIN of a chosen length, avoiding obvious sequences and repeats",
+      line("length", "Digits", "6"), line("count", "How many", "1"))
+def pin(length, count):
+    try:
+        n, c = int(length), int(count)
+    except ValueError:
+        raise ToolError("Length and count must be whole numbers") from None
+    if not 3 <= n <= 12 or not 1 <= c <= 200:
+        raise ToolError("Length 3-12, count 1-200")
+    out = []
+    while len(out) < c:
+        p = "".join(secrets.choice("0123456789") for _ in range(n))
+        if len(set(p)) == 1:
+            continue
+        if p in "01234567890123456789" or p in "98765432109876543210":
+            continue
+        out.append(p)
+    return "\n".join(out)
+
+
+@tool("random-ip", "scatter", "Random IP addresses", "generate",
+      "Generate random IPv4 addresses, optionally from inside a given subnet — useful test data for logs and allow-lists",
+      line("count", "How many", "5"), line("cidr", "Inside this subnet (optional)", ""))
+def random_ip(count, cidr):
+    import ipaddress
+    import random
+    try:
+        c = int(count)
+    except ValueError:
+        raise ToolError("Count must be a whole number") from None
+    if not 1 <= c <= 1000:
+        raise ToolError("Count 1-1000")
+    if cidr.strip():
+        try:
+            net = ipaddress.ip_network(cidr.strip(), strict=False)
+        except ValueError:
+            raise ToolError("Not a valid CIDR block") from None
+        lo, hi = int(net.network_address), int(net.broadcast_address)
+        return "\n".join(str(ipaddress.ip_address(random.randint(lo, hi))) for _ in range(c))
+    return "\n".join(".".join(str(random.randint(0, 255)) for _ in range(4)) for _ in range(c))
+
+
+@tool("hosts-block", "quarantine", "Blocklist entries", "generate",
+      "Turn a list of domains into /etc/hosts or Pi-hole block entries that point them at a dead address",
+      text("data", "Domains, one per line"), choice("target", "Point them at", "0.0.0.0", "127.0.0.1"))
+def hosts_block(data, target):
+    domains = [d.strip().lower() for d in required(data, "domains").splitlines() if d.strip()]
+    clean = []
+    for d in domains:
+        d = re.sub(r"^https?://", "", d).split("/")[0]
+        if re.fullmatch(r"[a-z0-9.-]+\.[a-z]{2,}", d):
+            clean.append(d)
+    if not clean:
+        raise ToolError("No valid domains found")
+    return "\n".join(f"{target} {d}" for d in dict.fromkeys(clean))

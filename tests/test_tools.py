@@ -1852,3 +1852,67 @@ def test_wrap():
 def test_sort_natural():
     assert go("sort-natural", data="item10\nitem2\nitem1", order="ascending") == "item1\nitem2\nitem10"
     assert go("sort-natural", data="item1\nitem2", order="descending") == "item2\nitem1"
+
+
+def test_cron_make():
+    assert go("cron-make", minute="0", hour="3", dom="*", month="*", dow="1").startswith("0 3 * * 1")
+    with pytest.raises(ToolError):
+        go("cron-make", minute="99", hour="*", dom="*", month="*", dow="*")
+
+
+def test_ssh_config():
+    out = go("ssh-config", alias="web", hostname="1.2.3.4", user="root", port="22", identityfile="~/.ssh/id")
+    assert "Host web" in out and "HostName 1.2.3.4" in out
+    with pytest.raises(ToolError):
+        go("ssh-config", alias="web", hostname="1.2.3.4", user="root", port="0", identityfile="")
+
+
+def test_nanoid():
+    assert len(go("nanoid", length="10", count="1")) == 10
+    with pytest.raises(ToolError):
+        go("nanoid", length="0", count="1")
+
+
+def test_random_bytes():
+    assert len(go("random-bytes", count="8", format="hex")) == 16
+    assert "=" not in go("random-bytes", count="8", format="base64url")
+
+
+def test_uuid5():
+    assert go("uuid5", namespace="DNS", name="example.com") == "cfbff0d1-9375-5685-968c-48ce8b15ae17"
+
+
+def test_slugify():
+    assert go("slugify", data="Héllo, World! 2026") == "hello-world-2026"
+    with pytest.raises(ToolError):
+        go("slugify", data="!!!")
+
+
+def test_password_batch():
+    out = go("password-batch", length="12", count="3", symbols="no")
+    assert len(out.splitlines()) == 3 and all(len(p) == 12 for p in out.splitlines())
+
+
+def test_serial_key():
+    out = go("serial-key", groups="2", size="4", count="1")
+    assert re.fullmatch(r"[A-Z0-9]{4}-[A-Z0-9]{4}", out)
+
+
+def test_numeric_pin():
+    out = go("numeric-pin", length="4", count="2")
+    assert len(out.splitlines()) == 2 and all(p.isdigit() and len(p) == 4 for p in out.splitlines())
+
+
+def test_random_ip():
+    out = go("random-ip", count="3", cidr="10.0.0.0/24")
+    import ipaddress
+    assert all(ipaddress.ip_address(ln) in ipaddress.ip_network("10.0.0.0/24") for ln in out.splitlines())
+    with pytest.raises(ToolError):
+        go("random-ip", count="3", cidr="bad")
+
+
+def test_hosts_block():
+    out = go("hosts-block", data="ads.example.com\nhttp://bad.test/x", target="0.0.0.0")
+    assert "0.0.0.0 ads.example.com" in out and "0.0.0.0 bad.test" in out
+    with pytest.raises(ToolError):
+        go("hosts-block", data="not a domain", target="0.0.0.0")
