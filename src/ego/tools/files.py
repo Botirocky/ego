@@ -1280,3 +1280,190 @@ def env_example(path):
 def _env_value(raw: str) -> str:
     v = raw.strip()
     return v[1:-1] if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"" else re.sub(r"\s+#.*$", "", v)
+
+
+CARVE_SIGS = [
+    (b"\x89PNG\r\n\x1a\n", "PNG"), (b"\xff\xd8\xff", "JPEG"), (b"GIF8", "GIF"), (b"%PDF-", "PDF"),
+    (b"PK\x03\x04", "ZIP/Office"), (b"Rar!\x1a\x07", "RAR"), (b"\x1f\x8b\x08", "gzip"), (b"BZh", "bzip2"),
+    (b"\xfd7zXZ\x00", "xz"), (b"7z\xbc\xaf\x27\x1c", "7-Zip"), (b"\x7fELF", "ELF"), (b"OggS", "Ogg"),
+    (b"ID3", "MP3"), (b"RIFF", "RIFF/WAV/AVI"), (b"SQLite format 3\x00", "SQLite"), (b"\x1a\x45\xdf\xa3", "Matroska"),
+    (b"BM", "BMP"), (b"\x25\x21PS", "PostScript"), (b"-----BEGIN", "PEM"),
+]
+
+
+@tool("carve", "dredge", "Carve embedded files", "file",
+      "Scan a file for other files hidden or appended inside it by their magic headers — a pure-Python binwalk for when a download looks too big or odd",
+      path("path", "File"))
+def carve(path):
+    p = file(path, 200_000_000)
+    data = p.read_bytes()
+    hits = []
+    for sig, name in CARVE_SIGS:
+        start = 0
+        while True:
+            i = data.find(sig, start)
+            if i < 0:
+                break
+            hits.append((i, name, len(sig)))
+            start = i + 1
+            if len(hits) > 5000:
+                break
+    hits.sort()
+    inside = [(o, n) for o, n, _ in hits if o > 0]
+    rows = [(f"0x{o:x}", f"{o}", n) for o, n, _ in hits[:200]]
+    note = (f"\n\n! {len(inside)} signatures past the start: this file may have other files appended or embedded. "
+            "Pull them out with binwalk -e, or dd skip=<offset>." if inside else
+            "\n\nOnly the header at offset 0 matched: nothing obvious is embedded.")
+    return f"{len(hits)} known signatures in {p.name} ({size(len(data))})\n\n" + table(rows, ("offset", "decimal", "type")) + note
+
+
+@tool("lsb-stego", "undertone", "LSB steganography", "file",
+      "Pull the least-significant bits out of an image's pixels and show any hidden text — the most common way data is smuggled in pictures (CTFs, exfiltration)",
+      path("path", "Image (PNG/BMP)"), choice("bits", "Bits per channel", "1", "2"))
+def lsb_stego(path, bits):
+    from PIL import Image
+    p = file(path, 80_000_000)
+    try:
+        img = Image.open(p).convert("RGB")
+    except Exception:
+        raise ToolError("Could not open the image (use a PNG or BMP; lossy JPEG destroys LSB data)") from None
+    n = int(bits)
+    mask = (1 << n) - 1
+    out = bytearray()
+    acc = count = 0
+    for px in img.getdata():
+        for ch in px:
+            acc = (acc << n) | (ch & mask)
+            count += n
+            if count >= 8:
+                count -= 8
+                out.append((acc >> count) & 0xff)
+        if len(out) > 20000:
+            break
+    text = out.split(b"\x00", 1)[0] if b"\x00" in out[:2000] else bytes(out[:2000])
+    try:
+        decoded = text.decode("utf-8")
+        printable = sum(c.isprintable() or c in "\n\t " for c in decoded) / max(len(decoded), 1)
+    except UnicodeDecodeError:
+        decoded, printable = "", 0
+    if printable > 0.85 and len(decoded.strip()) > 3:
+        return f"Hidden text found in the {n}-bit LSB plane:\n\n{decoded[:1000]}"
+    return (f"No clear text in the {n}-bit LSB plane (tried RGB order). First bytes as hex:\n\n{bytes(out[:48]).hex(' ')}\n\n"
+            "Hidden data may use another channel order, a password, or a tool like steghide. Check the alpha channel too.")
+
+
+@tool("file-type", "augur", "True file type", "file",
+      "Identify what a file really is from its magic bytes on disk, and warn when that disagrees with its extension — the trick behind disguised uploads",
+      path("path", "File"))
+def file_type(path):
+    from .encoding import MAGIC
+    p = file(path)
+    head = p.read_bytes()[:32] if p.stat().st_size else b""
+    hits = [name for sig, name in MAGIC if head.startswith(sig) or (sig == b"ftyp" and head[4:8] == b"ftyp")]
+    if not hits:
+        try:
+            head.decode("utf-8")
+            hits = ["UTF-8 text"]
+        except UnicodeDecodeError:
+            hits = ["unknown binary"]
+    by_ext = mimetypes.guess_type(p.name)[0] or "none"
+    rows = [("name", p.name), ("by content", hits[0]), ("by extension", f"{p.suffix or '(none)'} → {by_ext}"),
+            ("first bytes", head[:12].hex(" "))]
+    ext_fam = {"PNG image": "png", "JPEG image": "jpg jpeg", "PDF document": "pdf", "GIF image": "gif",
+               "ZIP / Office / JAR / APK": "zip docx xlsx pptx jar apk", "ELF executable (Linux)": "", "SQLite database": "db sqlite"}
+    fam = ext_fam.get(hits[0])
+    warn = ""
+    if fam and p.suffix and p.suffix.lower().lstrip(".") not in fam.split():
+        warn = f"\n\n! The content is {hits[0]} but the extension is {p.suffix}: this file is disguised."
+    return table(rows) + warn
+
+
+@tool("eml", "postmortem", "Email (.eml) analysis", "file",
+      "Open a saved .eml message: the headers, the Received hop chain, SPF/DKIM/DMARC results, and every attachment with its SHA-256 and the links in the body",
+      path("path", "Email .eml file"))
+def eml(path):
+    import email
+    from email import policy
+    p = file(path, 50_000_000)
+    msg = email.message_from_bytes(p.read_bytes(), policy=policy.default)
+    rows = [(h, str(msg[h])[:90]) for h in ("From", "To", "Subject", "Date", "Return-Path", "Reply-To") if msg[h]]
+    received = msg.get_all("Received", [])
+    auth = msg.get_all("Authentication-Results", [])
+    atts, body_text = [], ""
+    for part in msg.walk():
+        fn = part.get_filename()
+        if fn:
+            payload = part.get_payload(decode=True) or b""
+            atts.append((fn[:40], size(len(payload)), hashlib.sha256(payload).hexdigest()[:16]))
+        elif part.get_content_type() == "text/plain" and not fn:
+            try:
+                body_text += part.get_content()
+            except Exception:
+                pass
+    urls = sorted(set(re.findall(r"https?://[^\s\"'<>)]+", body_text)))[:30]
+    out = [table(rows, ("header", "value"))]
+    out.append(f"Received hops: {len(received)}" + (f" (first relay: {received[-1].split(';')[0][:70]})" if received else ""))
+    if auth:
+        flags = re.findall(r"(spf|dkim|dmarc)=(\w+)", " ".join(auth), re.I)
+        out.append("Authentication: " + ", ".join(f"{k.lower()}={v}" for k, v in flags) if flags else "Authentication header present")
+        if any(v.lower() in ("fail", "softfail", "none") for _, v in flags):
+            out.append("! one of SPF/DKIM/DMARC did not pass: treat the sender with suspicion")
+    if atts:
+        out.append("Attachments\n" + table(atts, ("name", "size", "sha256")))
+    if urls:
+        out.append("Links in the body\n" + "\n".join(urls))
+    return "\n\n".join(out)
+
+
+@tool("dir-hashes", "quorum", "Hash a folder", "file",
+      "SHA-256 every file in a folder to make a manifest you can keep and compare later — a baseline for spotting tampering",
+      folder("path", "Folder"), choice("algo", "Hash", "sha256", "sha1", "md5", "blake2b"))
+def dir_hashes(path, algo):
+    root = directory(path)
+    files = sorted(f for f in root.rglob("*") if f.is_file() and not f.is_symlink())
+    if not files:
+        return f"No files under {root}"
+    rows, total = [], 0
+    for f in files[:20000]:
+        try:
+            h = hashlib.new(algo)
+            with f.open("rb") as fh:
+                for chunk in iter(lambda: fh.read(1 << 20), b""):
+                    h.update(chunk)
+            rows.append((h.hexdigest(), str(f.relative_to(root))))
+            total += f.stat().st_size
+        except OSError:
+            rows.append(("(unreadable)", str(f.relative_to(root))))
+    head = f"{len(rows)} files, {size(total)}, {algo}"
+    body = "\n".join(f"{h}  {name}" for h, name in rows)
+    tail = f"\n… and {len(files) - 20000} more" if len(files) > 20000 else ""
+    return f"{head}\n\n{body}{tail}"
+
+
+SENSITIVE_PATHS = ("/etc", "/root", "/home", "/.ssh", "/proc", "/sys", "/boot", "/var")
+
+
+@tool("symlinks", "tendril", "Symlink audit", "file",
+      "List the symbolic links in a folder and flag the ones that escape it or point at sensitive system paths — a common trick for breaking out of a directory",
+      folder("path", "Folder"))
+def symlinks(path):
+    root = directory(path).resolve()
+    rows, issues = [], []
+    for f in root.rglob("*"):
+        if not f.is_symlink():
+            continue
+        target = os.readlink(f)
+        try:
+            resolved = f.resolve(strict=False)
+        except OSError:
+            resolved = Path(target)
+        broken = not resolved.exists()
+        escapes = root not in resolved.parents and resolved != root
+        rows.append((str(f.relative_to(root)), target[:50], "broken" if broken else "escapes" if escapes else "ok"))
+        if escapes and any(str(resolved).startswith(s) for s in SENSITIVE_PATHS):
+            issues.append(f"✗ {f.relative_to(root)} → {resolved} (points into a sensitive path)")
+        elif escapes:
+            issues.append(f"! {f.relative_to(root)} → {resolved} (leaves the folder)")
+    if not rows:
+        return f"No symbolic links under {root}"
+    return table(rows, ("link", "target", "state")) + "\n\n" + ("\n".join(issues[:40]) if issues else "✓ No links escape the folder")

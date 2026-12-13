@@ -1202,3 +1202,65 @@ def test_domain_network_tools_validate():
     for tid in ("cert-transparency", "well-known", "dns-bruteforce"):
         with pytest.raises(ToolError):
             go(tid, domain="not a domain!!")
+
+
+def _lsb_png(p, msg):
+    from PIL import Image
+    data = msg + b"\x00"
+    bits = [(byte >> i) & 1 for byte in data for i in range(7, -1, -1)]
+    img = Image.new("RGB", (16, 16), (100, 120, 140))
+    flat = [c for px in img.getdata() for c in px]
+    for i, b in enumerate(bits):
+        flat[i] = (flat[i] & ~1) | b
+    it = iter(flat)
+    img.putdata([(next(it), next(it), next(it)) for _ in range(256)])
+    img.save(p)
+
+
+def test_lsb_stego(tmp_path):
+    png = tmp_path / "s.png"
+    _lsb_png(png, b"FLAG{found}")
+    assert "FLAG{found}" in go("lsb-stego", path=str(png), bits="1")
+
+
+def test_carve(tmp_path):
+    png = tmp_path / "s.png"
+    _lsb_png(png, b"x")
+    blob = tmp_path / "a.bin"
+    blob.write_bytes(png.read_bytes() + b"PK\x03\x04" + b"y" * 20)
+    out = go("carve", path=str(blob))
+    assert "PNG" in out and "ZIP/Office" in out and "appended or embedded" in out
+
+
+def test_file_type(tmp_path):
+    real = tmp_path / "real.png"
+    _lsb_png(real, b"x")
+    fake = tmp_path / "fake.txt"
+    fake.write_bytes(real.read_bytes())
+    out = go("file-type", path=str(fake))
+    assert "PNG image" in out and "disguised" in out
+
+
+def test_eml(tmp_path):
+    m = tmp_path / "m.eml"
+    m.write_text("From: a@evil.test\nTo: b@good.test\nSubject: hi\nReceived: from x by y; Mon\n"
+                 "Authentication-Results: mx; spf=fail dkim=none\n\nvisit http://evil.test/pay\n")
+    out = go("eml", path=str(m))
+    assert "a@evil.test" in out and "spf=fail" in out and "did not pass" in out
+    assert "http://evil.test/pay" in out
+
+
+def test_dir_hashes(tmp_path):
+    (tmp_path / "a.txt").write_text("hello")
+    (tmp_path / "b.txt").write_text("world")
+    out = go("dir-hashes", path=str(tmp_path), algo="sha256")
+    assert "2 files" in out and "a.txt" in out and "b.txt" in out
+    assert "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824" in out
+
+
+def test_symlinks(tmp_path):
+    (tmp_path / "ok.lnk").symlink_to(tmp_path / "a.txt")
+    (tmp_path / "a.txt").write_text("x")
+    (tmp_path / "bad.lnk").symlink_to("/etc/passwd")
+    out = go("symlinks", path=str(tmp_path))
+    assert "bad.lnk" in out and "sensitive path" in out
