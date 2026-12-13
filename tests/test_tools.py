@@ -1721,3 +1721,40 @@ def test_ttl_os():
     assert "Windows" in go("ttl-os", ttl="120")
     with pytest.raises(ToolError):
         go("ttl-os", ttl="999")
+
+
+def test_rsa_tool():
+    out = go("rsa-tool", n="3233", e="17", c="2790")
+    assert "private exponent d" in out and "2753" in out and "61" in out
+    with pytest.raises(ToolError):
+        go("rsa-tool", n="2", e="17", c="")
+
+
+def test_crc():
+    out = go("crc", data="123456789", data_format="text")
+    assert "cbf43926" in out
+
+
+def test_pbkdf2():
+    out = go("pbkdf2", password="password", salt="salt", iterations="1", hash="sha1", dklen="20")
+    assert "0c60c80f961f0e71f3a9b524af6012062fe037a6" in out
+    with pytest.raises(ToolError):
+        go("pbkdf2", password="x", salt="y", iterations="abc", hash="sha1", dklen="20")
+
+
+def test_caesar_brute():
+    out = go("caesar-brute", data="KHOOR")
+    assert "HELLO" in out
+
+
+def test_rc4():
+    enc = go("rc4", data="Plaintext", rc4key="Key", mode="encrypt")
+    assert enc == "bbf316e8d940af0ad3"
+    assert go("rc4", data=enc, rc4key="Key", mode="decrypt") == "Plaintext"
+    with pytest.raises(ToolError):
+        go("rc4", data="x", rc4key="", mode="encrypt")
+
+
+def test_hash_all():
+    out = go("hash-all", data="abc", data_format="text")
+    assert "900150983cd24fb0d6963f7d28e17f72" in out and "a9993e364706816aba3e25717850c26c9cd0d89d" in out

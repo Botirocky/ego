@@ -1352,3 +1352,145 @@ def unescape(data):
     if s == before:
         return "No recognised escape sequences found."
     return s
+
+
+@tool("rsa-tool", "modulus", "RSA helper (small keys)", "encoding",
+      "Work with small RSA keys the way CTF challenges give them — factor the modulus n, derive the private exponent d, and decrypt a ciphertext if you paste one",
+      line("n", "Modulus n"), line("e", "Public exponent e", "65537"), line("c", "Ciphertext c (optional)", ""))
+def rsa_tool(n, e, c):
+    try:
+        nv = int(required(n, "n"))
+        ev = int(required(e, "e"))
+    except ValueError:
+        raise ToolError("n and e must be whole numbers") from None
+    if nv < 4:
+        raise ToolError("n is too small to be a modulus")
+    p = None
+    i = 2
+    limit = min(nv, 1 << 24)
+    while i * i <= nv and i <= limit:
+        if nv % i == 0:
+            p = i
+            break
+        i += 1 if i == 2 else 2
+    if not p:
+        raise ToolError("Could not factor n by trial division (it is a real-size key — use a dedicated tool)")
+    q = nv // p
+    phi = (p - 1) * (q - 1)
+    try:
+        d = pow(ev, -1, phi)
+    except ValueError:
+        raise ToolError(f"e={ev} is not invertible mod phi; wrong e for this n") from None
+    rows = [("p", str(p)), ("q", str(q)), ("phi(n)", str(phi)), ("private exponent d", str(d))]
+    if c.strip():
+        try:
+            cv = int(c)
+        except ValueError:
+            raise ToolError("Ciphertext c must be a whole number") from None
+        m = pow(cv, d, nv)
+        rows.append(("decrypted m", str(m)))
+        try:
+            bs = m.to_bytes((m.bit_length() + 7) // 8, "big")
+            txt = bs.decode()
+            if txt and all(c in "\n\t" or c.isprintable() for c in txt):
+                rows.append(("m as text", txt))
+        except (ValueError, UnicodeDecodeError):
+            pass
+    return table(rows)
+
+
+@tool("crc", "checkmark", "CRC checksums", "encoding",
+      "Compute CRC-32 and CRC-16/CCITT checksums of text or hex — the error-check values used in file formats and protocols",
+      text("data", "Data"), choice("data_format", "Data is", "text", "hex"))
+def crc(data, data_format):
+    import zlib
+    s = required(data, "data")
+    if data_format == "hex":
+        b = bytes.fromhex(re.sub(r"[^0-9a-fA-F]", "", s))
+    else:
+        b = s.encode()
+    crc32 = zlib.crc32(b) & 0xFFFFFFFF
+    reg = 0xFFFF
+    for byte in b:
+        reg ^= byte << 8
+        for _ in range(8):
+            reg = ((reg << 1) ^ 0x1021) & 0xFFFF if reg & 0x8000 else (reg << 1) & 0xFFFF
+    rows = [("CRC-32", f"{crc32:08x}"), ("CRC-32 (decimal)", str(crc32)), ("CRC-16/CCITT-FALSE", f"{reg:04x}")]
+    return table(rows)
+
+
+@tool("pbkdf2", "millstone", "PBKDF2 key derivation", "encoding",
+      "Stretch a password into a key with PBKDF2-HMAC — the slow hash behind many login systems. Shows the derived key as hex",
+      text("password", "Password"), line("salt", "Salt"), line("iterations", "Iterations", "100000"),
+      choice("hash", "Hash", "sha256", "sha1", "sha512"), line("dklen", "Key length in bytes", "32"))
+def pbkdf2(password, salt, iterations, hash, dklen):
+    try:
+        it = int(iterations)
+        dk = int(dklen)
+    except ValueError:
+        raise ToolError("Iterations and key length must be whole numbers") from None
+    if not 1 <= it <= 10_000_000:
+        raise ToolError("Iterations out of range (1 to 10 million)")
+    if not 1 <= dk <= 1024:
+        raise ToolError("Key length must be 1 to 1024 bytes")
+    key = hashlib.pbkdf2_hmac(hash, required(password, "password").encode(), required(salt, "salt").encode(), it, dk)
+    return f"derived key ({dk} bytes, {hash}, {it} iterations):\n\n{key.hex()}"
+
+
+@tool("caesar-brute", "ransacker", "Caesar brute force", "encoding",
+      "Show all 26 shifts of a Caesar-ciphered text at once, so you can eyeball the one that reads as English — the fastest way to crack it",
+      text("data", "Ciphertext"))
+def caesar_brute(data):
+    s = required(data, "text")
+    rows = []
+    for shift in range(26):
+        out = "".join(
+            chr((ord(c) - (65 if c.isupper() else 97) + shift) % 26 + (65 if c.isupper() else 97)) if c.isalpha() else c
+            for c in s)
+        rows.append((str(shift), out[:60]))
+    return table(rows, ("shift", "plaintext"))
+
+
+@tool("rc4", "stream", "RC4 cipher", "encoding",
+      "Encrypt or decrypt with RC4 — a broken stream cipher still seen in old protocols and CTF challenges. Data and output are hex; decryption is the same operation",
+      text("data", "Data (text to encrypt, hex to decrypt)"), line("rc4key", "Key"),
+      choice("mode", "Mode", "encrypt", "decrypt"))
+def rc4(data, rc4key, mode):
+    key = required(rc4key, "key").encode()
+    if not key:
+        raise ToolError("The key cannot be empty")
+    if mode == "decrypt":
+        src = bytes.fromhex(re.sub(r"[^0-9a-fA-F]", "", required(data, "data")))
+    else:
+        src = required(data, "data").encode()
+    s = list(range(256))
+    j = 0
+    for i in range(256):
+        j = (j + s[i] + key[i % len(key)]) % 256
+        s[i], s[j] = s[j], s[i]
+    out = bytearray()
+    i = j = 0
+    for byte in src:
+        i = (i + 1) % 256
+        j = (j + s[i]) % 256
+        s[i], s[j] = s[j], s[i]
+        out.append(byte ^ s[(s[i] + s[j]) % 256])
+    if mode == "decrypt":
+        try:
+            return out.decode()
+        except UnicodeDecodeError:
+            return f"(binary)\nhex: {out.hex()}"
+    return out.hex()
+
+
+@tool("hash-all", "quintet", "All the hashes", "encoding",
+      "Compute MD5, SHA-1, SHA-256, SHA-512 and CRC-32 of text or hex in one go — handy for identifying or matching a value",
+      text("data", "Data"), choice("data_format", "Data is", "text", "hex"))
+def hash_all(data, data_format):
+    import zlib
+    s = required(data, "data")
+    b = bytes.fromhex(re.sub(r"[^0-9a-fA-F]", "", s)) if data_format == "hex" else s.encode()
+    rows = [("MD5", hashlib.md5(b).hexdigest()), ("SHA-1", hashlib.sha1(b).hexdigest()),
+            ("SHA-256", hashlib.sha256(b).hexdigest()), ("SHA-512", hashlib.sha512(b).hexdigest()),
+            ("CRC-32", f"{zlib.crc32(b) & 0xFFFFFFFF:08x}")]
+    return table(rows)
