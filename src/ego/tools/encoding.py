@@ -3,6 +3,7 @@ import binascii
 import hashlib
 import html
 import json
+import math
 import re
 import struct
 import time
@@ -1092,3 +1093,223 @@ def leb128(data, mode):
                 break
         rows.append((buf[start:i].hex(" "), n, n - (1 << shift) if b & 0x40 else n, (n >> 1) ^ -(n & 1)))
     return f"{len(rows)} value{'s' * (len(rows) != 1)}\n\n" + table(rows, header=("bytes", "unsigned", "signed", "zigzag"))
+
+
+@tool("rot", "pivot", "ROT / Caesar", "encoding",
+      "Rotate letters by every amount at once (all 25 Caesar shifts), plus ROT13 and ROT47 — for quick puzzle and CTF solving",
+      text("data", "Text"), line("shift", "Only this shift (0-25, optional)"))
+def rot(data, shift):
+    s = required(data, "text")
+    def caesar(t, n):
+        return "".join(chr((ord(c) - b + n) % 26 + b) if (b := 65 if c.isupper() else 97 if c.islower() else 0) else c for c in t)
+    if shift.strip():
+        try:
+            n = int(shift) % 26
+        except ValueError:
+            raise ToolError("Shift must be a whole number") from None
+        return f"ROT{n}: {caesar(s, n)}"
+    rot47 = "".join(chr(33 + (ord(c) - 33 + 47) % 94) if 33 <= ord(c) <= 126 else c for c in s)
+    rows = [(f"ROT{n:>2}", caesar(s, n)[:80]) for n in range(1, 26)]
+    return (f"ROT13: {caesar(s, 13)}\nROT47: {rot47}\n\n" + table(rows, ("shift", "result")))
+
+
+@tool("entropy-string", "chaos", "String entropy", "encoding",
+      "Shannon entropy of a string and what it suggests: plain text, Base64/hex encoding, or random/encrypted data",
+      text("data", "String"))
+def entropy_string(data):
+    s = required(data, "string").strip()
+    if not s:
+        raise ToolError("Empty string")
+    from collections import Counter
+    counts = Counter(s)
+    n = len(s)
+    ent = -sum(c / n * math.log2(c / n) for c in counts.values())
+    maxbits = math.log2(len(counts)) if len(counts) > 1 else 0
+    verdict = ("looks like random or encrypted data (very high entropy)" if ent > 4.5 else
+               "looks Base64/hex encoded or compressed" if ent > 3.5 else
+               "looks like ordinary text or a word" if ent > 1 else "very repetitive")
+    rows = [("length", n), ("distinct characters", len(counts)), ("Shannon entropy", f"{ent:.2f} bits/char"),
+            ("of a possible", f"{maxbits:.2f} bits/char"), ("total", f"{ent * n:.0f} bits")]
+    return table(rows) + "\n\n" + verdict
+
+
+@tool("base-detect", "diviner", "Detect encoding", "encoding",
+      "Work out which encoding a blob is — Base64, Base64url, Base32, Base58, Base85, hex or URL — and show what it decodes to",
+      text("data", "Encoded blob"))
+def base_detect(data):
+    s = re.sub(r"\s", "", required(data, "blob"))
+    out = []
+
+    def preview(b: bytes) -> str:
+        txt = b.decode("utf-8", errors="replace")
+        printable = sum(c.isprintable() or c in "\n\t" for c in txt) / max(len(txt), 1)
+        shown = txt if printable > 0.8 else b[:32].hex(" ")
+        return f"{shown[:80]} ({len(b)} bytes)"
+    tries = [
+        ("hex", lambda: bytes.fromhex(s) if re.fullmatch(r"(?:[0-9a-fA-F]{2})+", s) else None),
+        ("Base64", lambda: base64.b64decode(s + "=" * (-len(s) % 4), validate=True) if re.fullmatch(r"[A-Za-z0-9+/]+=*", s) else None),
+        ("Base64url", lambda: base64.urlsafe_b64decode(s + "=" * (-len(s) % 4)) if re.fullmatch(r"[A-Za-z0-9_-]+=*", s) and ("-" in s or "_" in s) else None),
+        ("Base32", lambda: base64.b32decode(s + "=" * (-len(s) % 8), casefold=True) if re.fullmatch(r"[A-Za-z2-7]+=*", s) else None),
+        ("Base85", lambda: base64.b85decode(s) if re.fullmatch(r"[0-9A-Za-z!#$%&()*+\-;<=>?@^_`{|}~]+", s) else None),
+        ("URL-encoded", lambda: urllib.parse.unquote_to_bytes(s) if "%" in s else None),
+    ]
+    for name, fn in tries:
+        try:
+            b = fn()
+        except (binascii.Error, ValueError):
+            b = None
+        if b:
+            out.append((name, preview(b)))
+    if re.fullmatch(r"[A-HJ-NP-Za-km-z1-9]+", s) and 20 <= len(s) <= 90:
+        out.append(("Base58 (likely)", "a Bitcoin/IPFS-style string — decode with the base58 tool"))
+    if not out:
+        return "Could not match a common encoding. It may be raw text or a custom format."
+    return table(out, ("encoding", "decodes to"))
+
+
+@tool("timestamp-decode", "sundial", "Decode a timestamp", "encoding",
+      "Read a mystery number as a date in every common clock: Unix seconds/millis/micros/nanos, Windows FILETIME, and Apple/Cocoa time",
+      line("value", "The number", "1700000000"))
+def timestamp_decode(value):
+    import datetime as dt
+    s = required(value, "number").strip()
+    try:
+        n = int(float(s))
+    except ValueError:
+        raise ToolError("Give a number") from None
+
+    def show(epoch, divisor, base):
+        try:
+            d = dt.datetime(1970, 1, 1, tzinfo=dt.UTC) + dt.timedelta(seconds=base + epoch / divisor)
+            return d.strftime("%Y-%m-%d %H:%M:%S UTC")
+        except (OverflowError, ValueError):
+            return "out of range"
+    rows = [("Unix seconds", show(n, 1, 0)), ("Unix milliseconds", show(n, 1000, 0)),
+            ("Unix microseconds", show(n, 1_000_000, 0)), ("Unix nanoseconds", show(n, 1_000_000_000, 0)),
+            ("Windows FILETIME (100ns since 1601)", show(n, 1e7, -11644473600)),
+            ("Apple/Cocoa (since 2001)", show(n, 1, 978307200))]
+    plausible = [name for name, v in rows if v != "out of range" and "2000" <= v[:4] <= "2035"]
+    note = "Most likely: " + ", ".join(plausible) if plausible else "None land in a recent year — maybe it is not a timestamp."
+    return table(rows) + "\n\n" + note
+
+
+@tool("uuid-decode", "chronomancer", "Decode a UUID", "encoding",
+      "Read a UUID: its version and variant, and for time-based v1 and v7 the timestamp hidden inside",
+      line("value", "UUID"))
+def uuid_decode(value):
+    import datetime as dt
+    import uuid as uuidlib
+    s = required(value, "UUID").strip().strip("{}")
+    try:
+        u = uuidlib.UUID(s)
+    except ValueError:
+        raise ToolError("Not a valid UUID") from None
+    rows = [("version", u.version), ("variant", u.variant), ("hex", u.hex)]
+    if u.version == 1:
+        ts = (u.time - 0x01b21dd213814000) / 1e7
+        rows.append(("timestamp", dt.datetime.fromtimestamp(ts, dt.UTC).strftime("%Y-%m-%d %H:%M:%S UTC")))
+        rows.append(("node (MAC)", ":".join(f"{u.node >> s & 0xff:02x}" for s in (40, 32, 24, 16, 8, 0))))
+    elif u.version == 7:
+        ms = u.int >> 80
+        rows.append(("timestamp", dt.datetime.fromtimestamp(ms / 1000, dt.UTC).strftime("%Y-%m-%d %H:%M:%S UTC")))
+    elif u.version == 4:
+        rows.append(("note", "random: no information encoded"))
+    return table(rows)
+
+
+MAGIC = [
+    (b"\x89PNG\r\n\x1a\n", "PNG image"), (b"\xff\xd8\xff", "JPEG image"), (b"GIF87a", "GIF image"),
+    (b"GIF89a", "GIF image"), (b"%PDF-", "PDF document"), (b"PK\x03\x04", "ZIP / Office / JAR / APK"),
+    (b"Rar!\x1a\x07", "RAR archive"), (b"\x1f\x8b", "gzip"), (b"BZh", "bzip2"), (b"\xfd7zXZ\x00", "xz"),
+    (b"7z\xbc\xaf\x27\x1c", "7-Zip"), (b"\x7fELF", "ELF executable (Linux)"), (b"MZ", "PE executable (Windows)"),
+    (b"\xca\xfe\xba\xbe", "Java class / Mach-O fat"), (b"\xfe\xed\xfa", "Mach-O (macOS)"),
+    (b"OggS", "Ogg media"), (b"ID3", "MP3 (ID3)"), (b"RIFF", "RIFF (WAV/AVI)"), (b"\x00\x00\x01\x00", "ICO icon"),
+    (b"SQLite format 3\x00", "SQLite database"), (b"-----BEGIN", "PEM text block"), (b"\xed\xab\xee\xdb", "RPM package"),
+    (b"\xd0\xcf\x11\xe0", "old Office (doc/xls/ppt)"), (b"\x25\x21PS", "PostScript"), (b"\x42\x4d", "BMP image"),
+    (b"\x49\x49\x2a\x00", "TIFF image"), (b"\x4d\x4d\x00\x2a", "TIFF image"), (b"wOF2", "WOFF2 font"),
+    (b"\x1a\x45\xdf\xa3", "Matroska/WebM"), (b"ftyp", "MP4/MOV (at offset 4)"),
+]
+
+
+@tool("magic-bytes", "talisman", "Identify by magic bytes", "encoding",
+      "Name a file type from the first bytes of its header, pasted as hex or Base64 — handy when an extension is wrong or missing",
+      text("data", "File header as hex or Base64"))
+def magic_bytes(data):
+    s = re.sub(r"\s", "", required(data, "header"))
+    try:
+        if re.fullmatch(r"(?:0x)?(?:[0-9a-fA-F]{2})+", s):
+            b = bytes.fromhex(s.removeprefix("0x"))
+        else:
+            b = base64.b64decode(s + "=" * (-len(s) % 4), validate=True)
+    except (binascii.Error, ValueError):
+        raise ToolError("Give the header as hex (89 50 4e 47) or Base64") from None
+    if not b:
+        raise ToolError("No bytes given")
+    hits = [name for sig, name in MAGIC if b.startswith(sig) or (sig == b"ftyp" and b[4:8] == b"ftyp")]
+    head = b[:16].hex(" ")
+    if not hits:
+        return f"First bytes: {head}\n\nNo known signature matched. It may be plain text or a format without magic bytes."
+    return f"First bytes: {head}\n\n" + "\n".join(f"→ {h}" for h in dict.fromkeys(hits))
+
+
+@tool("pem-info", "husk", "PEM blocks", "encoding",
+      "List the PEM blocks in pasted text (certificates, keys, CSRs): the type of each and how many bytes it holds, without needing openssl",
+      text("data", "PEM text"))
+def pem_info(data):
+    t = required(data, "PEM text")
+    blocks = re.findall(r"-----BEGIN ([^-]+)-----\s*(.*?)\s*-----END \1-----", t, re.S)
+    if not blocks:
+        raise ToolError("No -----BEGIN ...----- blocks found")
+    rows = []
+    for label, body in blocks:
+        try:
+            raw = base64.b64decode(re.sub(r"\s", "", body), validate=True)
+            n = f"{len(raw)} bytes"
+        except binascii.Error:
+            n = "unreadable Base64"
+        warn = " ⚠ private key" if "PRIVATE KEY" in label.upper() else ""
+        rows.append((label.strip(), n, warn.strip()))
+    return table(rows, ("type", "size", "note"))
+
+
+@tool("charset-convert", "transcode", "Character encoding", "encoding",
+      "Show a string's bytes in UTF-8, UTF-16 and Latin-1, and try to repair mojibake (text wrongly decoded as Latin-1)",
+      text("data", "Text"))
+def charset_convert(data):
+    s = required(data, "text")
+    rows = []
+    for name, enc in (("UTF-8", "utf-8"), ("UTF-16-LE", "utf-16-le"), ("Latin-1", "latin-1"), ("CP1252", "cp1252")):
+        try:
+            rows.append((name, s.encode(enc).hex(" ")[:70]))
+        except UnicodeEncodeError:
+            rows.append((name, "cannot be represented in this encoding"))
+    out = table(rows, ("encoding", "bytes"))
+    try:
+        fixed = s.encode("latin-1").decode("utf-8")
+        if fixed != s and any(c in s for c in "ÃÂâ€™Ã©Ã¶"):
+            out += f"\n\nLooks like mojibake. Repaired (Latin-1 → UTF-8): {fixed}"
+    except (UnicodeEncodeError, UnicodeDecodeError):
+        pass
+    return out
+
+
+@tool("rail-fence", "zigzag", "Rail fence cipher", "encoding",
+      "The rail fence (zig-zag) transposition cipher used in puzzles and CTFs: encode or decode with a chosen number of rails",
+      text("data", "Text"), line("rails", "Number of rails", "3"), choice("mode", "Mode", "encode", "decode"))
+def rail_fence(data, rails, mode):
+    s = required(data, "text")
+    try:
+        r = int(required(rails, "rails"))
+    except ValueError:
+        raise ToolError("Rails must be a whole number") from None
+    if not 2 <= r <= 100 or r > len(s):
+        raise ToolError("Rails must be between 2 and the length of the text")
+    pattern = list(range(r)) + list(range(r - 2, 0, -1))
+    idx = [pattern[i % len(pattern)] for i in range(len(s))]
+    if mode == "encode":
+        return "".join(s[i] for rail in range(r) for i in range(len(s)) if idx[i] == rail)
+    order = sorted(range(len(s)), key=lambda i: idx[i])
+    out = [""] * len(s)
+    for pos, ch in zip(order, s):
+        out[pos] = ch
+    return "".join(out)

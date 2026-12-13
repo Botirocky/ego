@@ -1031,11 +1031,11 @@ def test_network_probes_gated():
 
 
 def test_hash_id():
-    out = go("hash-id", data="5f4dcc3b5aa765d61d8327deb882cf99")
+    out = go("hashcat-mode", data="5f4dcc3b5aa765d61d8327deb882cf99")
     assert "MD5, NTLM" in out
-    assert "SHA-1" in go("hash-id", data="5baa61e4c9b93f3f0682250b6cf8331b7ee68fd8")
-    assert "bcrypt" in go("hash-id", data="$2y$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy")
-    assert "3200" in go("hash-id", data="$2y$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy")
+    assert "SHA-1" in go("hashcat-mode", data="5baa61e4c9b93f3f0682250b6cf8331b7ee68fd8")
+    assert "bcrypt" in go("hashcat-mode", data="$2y$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy")
+    assert "3200" in go("hashcat-mode", data="$2y$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy")
 
 
 def test_jwt_audit():
@@ -1104,3 +1104,62 @@ def test_wordlist_mutate():
     assert "Admin" in out and "4dm1n" in out and "admin2024" in out
     with pytest.raises(ToolError):
         go("wordlist-mutate", data="", years="none", allowed="yes")
+
+
+def test_rot():
+    assert "Hello World" in go("rot", data="Uryyb Jbeyq", shift="13")
+    assert "ROT13: Hello" in go("rot", data="Uryyb", shift="")
+    with pytest.raises(ToolError):
+        go("rot", data="x", shift="abc")
+
+
+def test_entropy_string():
+    assert "repetitive" in go("entropy-string", data="aaaaaaaa")
+    assert "random or encrypted" in go("entropy-string", data="xV9$kL2@mQ7!zR4&bN1^pW8*")
+
+
+def test_base_detect():
+    out = go("base-detect", data="SGVsbG8gd29ybGQ=")
+    assert "Base64" in out and "Hello world" in out
+    assert "hex" in go("base-detect", data="48656c6c6f")
+
+
+def test_timestamp_decode():
+    out = go("timestamp-decode", value="1700000000")
+    assert "2023-11-14" in out and "Unix seconds" in out
+    with pytest.raises(ToolError):
+        go("timestamp-decode", value="abc")
+
+
+def test_uuid_decode():
+    assert "2024-05-12" in go("uuid-decode", value="018f6c1a-7b2e-7c3d-8e4f-123456789abc")
+    assert "random" in go("uuid-decode", value="f47ac10b-58cc-4372-a567-0e02b2c3d479")
+    with pytest.raises(ToolError):
+        go("uuid-decode", value="not-a-uuid")
+
+
+def test_magic_bytes():
+    assert "PNG image" in go("magic-bytes", data="89504e470d0a1a0a")
+    assert "PDF" in go("magic-bytes", data="255044462d")
+    assert "No known signature" in go("magic-bytes", data="00010203")
+
+
+def test_pem_info():
+    out = go("pem-info", data="-----BEGIN CERTIFICATE-----\naGVsbG8=\n-----END CERTIFICATE-----")
+    assert "CERTIFICATE" in out and "5 bytes" in out
+    assert "private key" in go("pem-info", data="-----BEGIN RSA PRIVATE KEY-----\naGVsbG8=\n-----END RSA PRIVATE KEY-----")
+    with pytest.raises(ToolError):
+        go("pem-info", data="no blocks")
+
+
+def test_charset_convert():
+    out = go("charset-convert", data="A")
+    assert "UTF-8" in out and "41" in out
+
+
+def test_rail_fence():
+    enc = go("rail-fence", data="WEAREDISCOVEREDFLEEATONCE", rails="3", mode="encode")
+    assert enc == "WECRLTEERDSOEEFEAOCAIVDEN"
+    assert go("rail-fence", data=enc, rails="3", mode="decode") == "WEAREDISCOVEREDFLEEATONCE"
+    with pytest.raises(ToolError):
+        go("rail-fence", data="ab", rails="5", mode="encode")

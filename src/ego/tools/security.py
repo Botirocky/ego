@@ -1811,8 +1811,8 @@ HEX_LEN = {32: ("MD5, NTLM or MD4", "0 (MD5) / 1000 (NTLM)"), 40: ("SHA-1", "100
            64: ("SHA-256", "1400"), 96: ("SHA-384", "10800"), 128: ("SHA-512", "1700")}
 
 
-@tool("hash-id", "profiler", "Identify a hash", "security",
-      "Guess what kind of hash a string is from its shape and length, and the hashcat mode to crack it (your own hashes only)",
+@tool("hashcat-mode", "profiler", "Hashcat mode", "security",
+      "Identify a hash from its shape and length and give the hashcat -m mode to crack it (your own hashes only); pairs with the encoding hash-id tool",
       text("data", "Hashes, one per line"))
 def hash_id(data):
     rows = []
