@@ -881,3 +881,228 @@ def mail_transport(domain):
                "not enforced: mail to this domain can be downgraded to plain text by anyone on the path")
     rows.append(("verdict", verdict))
     return table(rows)
+
+
+SPF_LOOKUP = ("include", "a", "mx", "ptr", "exists", "redirect")
+
+
+@tool("spf-check", "envoy", "SPF record audit", "domain",
+      "Check an SPF record you paste in: the too-many-lookups limit (10), a safe or missing all rule, and risky +all or ptr mechanisms — all offline",
+      text("data", "SPF record, e.g. v=spf1 include:_spf.google.com ~all"))
+def spf_check(data):
+    s = required(data, "SPF record").strip()
+    if "v=spf1" not in s:
+        raise ToolError("That is not an SPF record (it must contain v=spf1)")
+    terms = s.split()
+    lookups = [t for t in terms if any(t.lower().startswith(m + ":") or t.lower() == m for m in SPF_LOOKUP)]
+    issues = []
+    if len(lookups) > 10:
+        issues.append(f"✗ {len(lookups)} DNS-lookup mechanisms: SPF allows 10, over that it fails (permerror)")
+    all_term = next((t for t in terms if t.lower().endswith("all") and t.lower() in ("+all", "-all", "~all", "?all", "all")), None)
+    if all_term in ("+all", "all"):
+        issues.append("✗ +all lets anyone send as your domain: use -all or ~all")
+    elif all_term is None:
+        issues.append("! no 'all' mechanism: the policy is open-ended")
+    elif all_term == "?all":
+        issues.append("! ?all is neutral and enforces nothing")
+    if any(t.lower().startswith("ptr") for t in terms):
+        issues.append("! ptr is slow, unreliable and deprecated: remove it")
+    rows = [("DNS-lookup mechanisms", f"{len(lookups)} / 10"), ("all rule", all_term or "none"),
+            ("mechanisms", ", ".join(lookups) or "none")]
+    return table(rows) + "\n\n" + ("\n".join(issues) if issues else "✓ Looks sound")
+
+
+@tool("dmarc-check", "edict", "DMARC record audit", "domain",
+      "Read a DMARC record you paste in: the policy (none/quarantine/reject), how much it covers, and whether reports are collected — offline",
+      text("data", "DMARC record, e.g. v=DMARC1; p=reject; rua=mailto:x@y"))
+def dmarc_check(data):
+    s = required(data, "DMARC record").strip()
+    if "v=DMARC1" not in s:
+        raise ToolError("That is not a DMARC record (it must contain v=DMARC1)")
+    tags = dict(re.findall(r"(\w+)\s*=\s*([^;]+)", s))
+    p = tags.get("p", "").strip().lower()
+    pct = tags.get("pct", "100").strip()
+    issues = []
+    if p == "none":
+        issues.append("! p=none only monitors: it does not stop spoofing. Move to quarantine, then reject")
+    elif p not in ("quarantine", "reject"):
+        issues.append("✗ no valid policy (p=): the record does nothing")
+    if pct != "100" and pct.isdigit():
+        issues.append(f"! pct={pct}: only that share of mail is checked")
+    if "rua" not in tags:
+        issues.append("! no rua address: you get no aggregate reports to see what fails")
+    rows = [("policy", p or "none/invalid"), ("subdomain policy", tags.get("sp", "(same as p)")),
+            ("coverage", f"{pct}%"), ("aggregate reports", tags.get("rua", "none")),
+            ("alignment", f"dkim={tags.get('adkim', 'r')} spf={tags.get('aspf', 'r')}")]
+    return table(rows) + "\n\n" + ("\n".join(issues) if issues else "✓ Enforcing and reporting")
+
+
+@tool("dkim-parse", "wax", "DKIM record", "domain",
+      "Read a DKIM public-key record you paste in: key type and size, test/revoked flags, and allowed hash and service types — offline",
+      text("data", "DKIM record (v=DKIM1; k=rsa; p=...)"))
+def dkim_parse(data):
+    import base64
+    import binascii
+    s = required(data, "DKIM record").strip()
+    tags = {k: v.strip() for k, v in re.findall(r"(\w+)\s*=\s*([^;]*)", s)}
+    if "p" not in tags:
+        raise ToolError("No p= tag in the record: this is not a DKIM public-key record")
+    p = re.sub(r"\s", "", tags["p"])
+    issues = []
+    rows = [("key type", tags.get("k", "rsa (default)")), ("flags", tags.get("t", "none"))]
+    if not p:
+        issues.append("✗ empty public key: this selector is revoked")
+    else:
+        try:
+            der = base64.b64decode(p, validate=True)
+            bits = len(der) * 8
+            approx = "≈" if True else ""
+            rows.append(("key size", f"{approx}{bits} bits of DER (RSA modulus is a bit smaller)"))
+            if tags.get("k", "rsa") == "rsa" and bits < 1100:
+                issues.append("! RSA key under ~1024 bits: too weak, use 2048")
+        except binascii.Error:
+            issues.append("✗ the public key is not valid Base64")
+    if "y" in tags.get("t", ""):
+        issues.append("! t=y is test mode: receivers may ignore DKIM failures")
+    return table(rows) + "\n\n" + ("\n".join(issues) if issues else "✓ Looks usable")
+
+
+def _murmur3_32(data: bytes, seed: int = 0) -> int:
+    c1, c2 = 0xcc9e2d51, 0x1b873593
+    length = len(data)
+    h1 = seed & 0xffffffff
+    rounded = (length // 4) * 4
+    for i in range(0, rounded, 4):
+        k1 = int.from_bytes(data[i:i + 4], "little")
+        k1 = (k1 * c1) & 0xffffffff
+        k1 = ((k1 << 15) | (k1 >> 17)) & 0xffffffff
+        k1 = (k1 * c2) & 0xffffffff
+        h1 ^= k1
+        h1 = ((h1 << 13) | (h1 >> 19)) & 0xffffffff
+        h1 = (h1 * 5 + 0xe6546b64) & 0xffffffff
+    k1 = 0
+    tail = data[rounded:]
+    for j, b in enumerate(tail):
+        k1 ^= b << (8 * j)
+    if tail:
+        k1 = (k1 * c1) & 0xffffffff
+        k1 = ((k1 << 15) | (k1 >> 17)) & 0xffffffff
+        k1 = (k1 * c2) & 0xffffffff
+        h1 ^= k1
+    h1 ^= length
+    h1 ^= h1 >> 16
+    h1 = (h1 * 0x85ebca6b) & 0xffffffff
+    h1 ^= h1 >> 13
+    h1 = (h1 * 0xc2b2ae35) & 0xffffffff
+    h1 ^= h1 >> 16
+    return h1 - 0x100000000 if h1 & 0x80000000 else h1
+
+
+@tool("favicon-hash", "effigy", "Favicon hash", "domain",
+      "The MurmurHash3 of a favicon the way Shodan computes it, so you can hunt for every host serving the same icon. Paste the icon as Base64",
+      text("data", "Favicon file as Base64"))
+def favicon_hash(data):
+    import base64
+    import binascii
+    s = re.sub(r"\s", "", required(data, "favicon"))
+    try:
+        raw = base64.b64decode(s, validate=True)
+    except binascii.Error:
+        raise ToolError("Give the favicon as Base64 (base64 favicon.ico)") from None
+    if not raw:
+        raise ToolError("No data")
+    encoded = base64.encodebytes(raw)
+    h = _murmur3_32(encoded)
+    return (f"favicon hash: {h}\n\nFind other hosts with the same icon:\n"
+            f"  Shodan:  http.favicon.hash:{h}\n  Censys:  services.http.response.favicons.md5-hash via the web UI")
+
+
+@tool("cert-transparency", "annals", "Certificate transparency", "domain",
+      "Pull a domain's issued TLS certificates from the crt.sh transparency logs — a fast, passive way to find subdomains",
+      line("domain", "Domain"), network=True)
+def cert_transparency(domain):
+    d = _domain(domain)
+    status, _, _, body = fetch(f"https://crt.sh/?q=%25.{d}&output=json", max_bytes=20_000_000, timeout=40)
+    if status != 200:
+        raise ToolError(f"crt.sh answered {status}: try again shortly")
+    try:
+        rows = json.loads(body or b"[]")
+    except json.JSONDecodeError:
+        raise ToolError("crt.sh sent an unreadable answer (too many certificates?). Try a narrower domain.") from None
+    names = set()
+    for r in rows:
+        for n in str(r.get("name_value", "")).splitlines():
+            n = n.strip().lstrip("*.").lower()
+            if n.endswith(d):
+                names.add(n)
+    if not names:
+        return f"No certificates logged for {d}"
+    issuers = {str(r.get("issuer_name", "")).split("O=")[-1].split(",")[0] for r in rows}
+    return (f"{len(names)} names seen in certificates for {d}\n\n" + "\n".join(sorted(names)[:300]) +
+            (f"\n… and {len(names) - 300} more" if len(names) > 300 else "") +
+            "\n\nIssuers: " + ", ".join(sorted(i for i in issuers if i)[:8]))
+
+
+WELL_KNOWN = ["security.txt", ".well-known/security.txt", "robots.txt", "sitemap.xml", ".well-known/mta-sts.txt",
+              ".well-known/openid-configuration", ".well-known/assetlinks.json", ".well-known/apple-app-site-association",
+              ".well-known/change-password", ".well-known/dnt-policy.txt", ".well-known/host-meta", ".well-known/nostr.json",
+              "ads.txt", "humans.txt", ".git/config", ".env", "crossdomain.xml"]
+
+
+@tool("well-known", "lantern", "Well-known files", "domain",
+      "Check which standard discovery and metadata files a site serves (.well-known, security.txt, sitemap) and flag any that should not be public",
+      line("domain", "Domain"), network=True)
+def well_known(domain):
+    d = _domain(domain)
+    rows, leaks = [], []
+    for name in WELL_KNOWN:
+        try:
+            status, _, _, body = fetch(f"https://{d}/{name}", max_bytes=4000, timeout=8)
+        except ToolError:
+            rows.append((name, "no answer"))
+            continue
+        found = status == 200 and body and b"<!doctype html" not in body[:40].lower() and b"<html" not in body[:40].lower()
+        rows.append((name, "present" if found else str(status)))
+        if found and name in (".git/config", ".env"):
+            leaks.append(name)
+    out = table(rows, ("path", "status"))
+    if leaks:
+        out += "\n\n✗ Should never be public: " + ", ".join(leaks)
+    return out
+
+
+SUBDOMAIN_WORDS = """www mail remote blog webmail server ns1 ns2 smtp secure vpn api dev staging test portal admin
+gitlab git jenkins ci cd docs status monitor grafana kibana db mysql sql ftp cpanel webdisk autodiscover m mobile
+shop store app apps cloud cdn img images static assets media files download beta demo old new internal intranet
+proxy gateway auth login sso ldap mx mx1 mx2 pop imap ns dns dashboard panel manage console""".split()
+
+
+@tool("dns-bruteforce", "prospect", "Subdomain brute force", "domain",
+      "Try a built-in list of common subdomain names against a domain and report the ones that resolve — active reconnaissance of your own domain",
+      line("domain", "Domain"), network=True)
+def dns_bruteforce(domain):
+    import dns.resolver
+    from concurrent.futures import ThreadPoolExecutor
+    d = _domain(domain)
+    res = dns.resolver.Resolver()
+    res.lifetime = res.timeout = 3
+
+    def lookup(name):
+        host = f"{name}.{d}"
+        try:
+            ans = res.resolve(host, "A")
+            return host, ", ".join(sorted(str(a) for a in ans))
+        except Exception:
+            try:
+                c = res.resolve(host, "CNAME")
+                return host, "CNAME " + str(c[0]).rstrip(".")
+            except Exception:
+                return host, None
+    rows = []
+    with ThreadPoolExecutor(max_workers=40) as ex:
+        for host, val in ex.map(lookup, SUBDOMAIN_WORDS):
+            if val:
+                rows.append((host, val))
+    if not rows:
+        return f"None of the common names resolved under {d}"
+    return f"{len(rows)} subdomains found under {d}\n\n" + table(sorted(rows), ("subdomain", "points to"))

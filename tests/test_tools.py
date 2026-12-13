@@ -1163,3 +1163,42 @@ def test_rail_fence():
     assert go("rail-fence", data=enc, rails="3", mode="decode") == "WEAREDISCOVEREDFLEEATONCE"
     with pytest.raises(ToolError):
         go("rail-fence", data="ab", rails="5", mode="encode")
+
+
+def test_spf_check():
+    many = "v=spf1 " + " ".join(f"include:x{i}.com" for i in range(11)) + " ~all"
+    assert "11 DNS-lookup" in go("spf-check", data=many)
+    assert "+all lets anyone" in go("spf-check", data="v=spf1 +all")
+    assert "Looks sound" in go("spf-check", data="v=spf1 include:_spf.google.com -all")
+    with pytest.raises(ToolError):
+        go("spf-check", data="not spf")
+
+
+def test_dmarc_check():
+    assert "only monitors" in go("dmarc-check", data="v=DMARC1; p=none; rua=mailto:x@y")
+    assert "Enforcing" in go("dmarc-check", data="v=DMARC1; p=reject; rua=mailto:x@y")
+    with pytest.raises(ToolError):
+        go("dmarc-check", data="v=spf1")
+
+
+def test_dkim_parse():
+    assert "too weak" in go("dkim-parse", data="v=DKIM1; k=rsa; p=MEgCQQ==")
+    assert "revoked" in go("dkim-parse", data="v=DKIM1; k=rsa; p=")
+    with pytest.raises(ToolError):
+        go("dkim-parse", data="v=DKIM1; k=rsa")
+
+
+def test_favicon_hash():
+    from ego.tools.domain import _murmur3_32
+    assert _murmur3_32(b"hello") == 613153351
+    assert _murmur3_32(b"foo") == -156908512
+    out = go("favicon-hash", data="aGVsbG8=")
+    assert "http.favicon.hash:" in out
+    with pytest.raises(ToolError):
+        go("favicon-hash", data="!!!!")
+
+
+def test_domain_network_tools_validate():
+    for tid in ("cert-transparency", "well-known", "dns-bruteforce"):
+        with pytest.raises(ToolError):
+            go(tid, domain="not a domain!!")
