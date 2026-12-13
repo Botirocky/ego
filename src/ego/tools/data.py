@@ -948,3 +948,113 @@ def _barcode(s: str) -> str:
              " · no ISBN-10 form (979 prefix)" if kind == "ISBN-13" else f" · as EAN-13: 0{s}" if len(s) == 12 else "")
     return f"✓ {kind}{extra}"
 
+
+
+def _flatten(obj, prefix=""):
+    out = {}
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            out.update(_flatten(v, f"{prefix}.{k}" if prefix else str(k)))
+    elif isinstance(obj, list):
+        for i, v in enumerate(obj):
+            out.update(_flatten(v, f"{prefix}.{i}" if prefix else str(i)))
+    else:
+        out[prefix] = obj
+    return out
+
+
+@tool("json-flatten", "sift", "Flatten JSON", "data",
+      "Turn nested JSON into flat dotted keys (a.b.0.c = value) so you can grep it, diff it or load it into a spreadsheet",
+      text("data", "JSON"))
+def json_flatten(data):
+    flat = _flatten(_json(required(data, "JSON")))
+    if not flat:
+        return "(empty)"
+    rows = [(k, json.dumps(v, ensure_ascii=False) if not isinstance(v, str) else v) for k, v in flat.items()]
+    return table(rows, ("key", "value"))
+
+
+@tool("query-string", "ampersand", "URL query string", "data",
+      "Break a URL or query string into its parameters, decoded, and flag repeated keys and array-style names — for picking apart web requests",
+      text("data", "URL or query string"))
+def query_string(data):
+    import urllib.parse
+    s = required(data, "query").strip()
+    q = urllib.parse.urlsplit(s).query if "://" in s or s.startswith("?") else s
+    q = q.lstrip("?")
+    if not q:
+        raise ToolError("No query parameters found")
+    pairs = urllib.parse.parse_qsl(q, keep_blank_values=True)
+    from collections import Counter
+    counts = Counter(k for k, _ in pairs)
+    rows = [(k, v[:60]) for k, v in pairs]
+    out = table(rows, ("parameter", "value"))
+    dups = [k for k, n in counts.items() if n > 1]
+    if dups:
+        out += "\n\n! repeated parameters (servers disagree which one wins — HTTP parameter pollution): " + ", ".join(dups)
+    arrays = [k for k in counts if "[" in k or k.endswith("[]")]
+    if arrays:
+        out += "\n\narray-style parameters: " + ", ".join(arrays)
+    return out
+
+
+def _deep_merge(a, b):
+    if isinstance(a, dict) and isinstance(b, dict):
+        out = dict(a)
+        for k, v in b.items():
+            out[k] = _deep_merge(a[k], v) if k in a else v
+        return out
+    return b
+
+
+@tool("json-merge", "braid", "Merge JSON", "data",
+      "Deep-merge two JSON objects: the second overrides the first, nested objects are combined key by key",
+      text("data", "First JSON"), text("other", "Second JSON (wins on conflicts)"))
+def json_merge(data, other):
+    a, b = _json(required(data, "first JSON")), _json(required(other, "second JSON"))
+    return json.dumps(_deep_merge(a, b), indent=2, ensure_ascii=False)
+
+
+@tool("csv-select", "cull", "Pick CSV columns", "data",
+      "Keep only the columns you name from a CSV, in the order you give, by header name or by number — trim a wide export down fast",
+      text("data", "CSV"), line("columns", "Columns: names or 1-based numbers, comma-separated", "1,2"))
+def csv_select(data, columns):
+    import csv as _c
+    import io
+    rows = list(_c.reader(io.StringIO(required(data, "CSV"))))
+    if not rows:
+        raise ToolError("Empty CSV")
+    header = rows[0]
+    wanted = [c.strip() for c in required(columns, "columns").split(",") if c.strip()]
+    idx = []
+    for w in wanted:
+        if w.isdigit():
+            i = int(w) - 1
+            if not 0 <= i < len(header):
+                raise ToolError(f"Column {w} is out of range (1-{len(header)})")
+            idx.append(i)
+        elif w in header:
+            idx.append(header.index(w))
+        else:
+            raise ToolError(f"No column named '{w}'. Columns: {', '.join(header)}")
+    import csv as _c
+    import io
+    buf = io.StringIO()
+    writer = _c.writer(buf)
+    for r in rows:
+        writer.writerow([r[i] if i < len(r) else "" for i in idx])
+    return buf.getvalue().rstrip("\n")
+
+
+@tool("json-escape", "quotemark", "JSON string escape", "data",
+      "Escape a chunk of text so it can sit inside a JSON string (quotes, newlines, control characters), or unescape one back to plain text",
+      text("data", "Text"), choice("mode", "Direction", "escape", "unescape"))
+def json_escape(data, mode):
+    s = required(data, "text")
+    if mode == "escape":
+        return json.dumps(s, ensure_ascii=False)
+    try:
+        v = json.loads(s if s.lstrip().startswith('"') else f'"{s}"')
+    except json.JSONDecodeError as e:
+        raise ToolError(f"Not a valid JSON string: {e}") from None
+    return str(v)

@@ -478,3 +478,67 @@ def _split_rows(data: str, sep: str) -> list[list[str]]:
             return [ln.split() for ln in lines]
     return [[c.strip() for c in r] for r in csv.reader(lines, delimiter="\t" if sep == "tab" else sep)]
 
+
+
+@tool("wordlist", "sifter", "Build a wordlist", "text",
+      "Pull a clean, de-duplicated word list out of pasted text (a page, a doc, a profile) for fuzzing or password guessing on targets you are authorized to test",
+      text("data", "Source text"), line("minlen", "Shortest word to keep", "4"), choice("case", "Case", "keep", "lowercase"))
+def wordlist(data, minlen, case):
+    try:
+        mn = int(minlen)
+    except ValueError:
+        raise ToolError("Shortest word must be a whole number") from None
+    words = re.findall(r"[A-Za-z0-9_\-]{%d,}" % max(mn, 1), required(data, "text"))
+    if case == "lowercase":
+        words = [w.lower() for w in words]
+    from collections import Counter
+    counts = Counter(words)
+    ordered = [w for w, _ in counts.most_common()]
+    return f"{len(ordered)} unique words from {len(words)} total\n\n" + "\n".join(ordered[:1000]) + (
+        f"\n… and {len(ordered) - 1000} more" if len(ordered) > 1000 else "")
+
+
+ENGLISH_FREQ = "etaoinshrdlcumwfgypbvkjxqz"
+
+
+@tool("frequency-analysis", "abacus", "Letter frequency", "text",
+      "Count how often each letter appears and compare it to English — the first step in breaking a substitution or Caesar cipher",
+      text("data", "Ciphertext or text"))
+def frequency_analysis(data):
+    s = [c.lower() for c in required(data, "text") if c.isalpha()]
+    if not s:
+        raise ToolError("No letters to analyse")
+    from collections import Counter
+    counts = Counter(s)
+    total = len(s)
+    rows = [(c.upper(), n, f"{n / total * 100:.1f}%", "█" * round(n / total * 100)) for c, n in counts.most_common(10)]
+    most = counts.most_common(1)[0][0]
+    guess = (ord(most) - ord("e")) % 26
+    note = (f"If this is a Caesar cipher, the commonest letter '{most.upper()}' likely maps to 'E', "
+            f"a shift of {guess}. Try: rot shift={guess} (or 26-{guess}={(26 - guess) % 26}).")
+    return table(rows, ("letter", "count", "share", "")) + "\n\n" + note
+
+
+@tool("usernames", "aliases", "Username candidates", "text",
+      "Turn full names into the usual username and email formats (jdoe, john.doe, doej, j.doe) for testing logins you are authorized to test",
+      text("data", "Full names, one per line"), line("domain", "Email domain (optional)", ""))
+def usernames(data, domain):
+    out = []
+    for raw in required(data, "names").splitlines():
+        parts = [p for p in re.split(r"\s+", raw.strip()) if p]
+        if not parts:
+            continue
+        first = re.sub(r"[^a-z]", "", parts[0].lower())
+        last = re.sub(r"[^a-z]", "", parts[-1].lower()) if len(parts) > 1 else ""
+        cand = {first}
+        if last:
+            cand |= {first + last, first + "." + last, first[0] + last, first[0] + "." + last, last + first,
+                     last + first[0], first + "_" + last, last + "." + first, first[0] + last[0], last}
+        names = sorted(c for c in cand if c)
+        if domain.strip():
+            d = domain.strip().lstrip("@")
+            names = [f"{n}@{d}" for n in names]
+        out.append(f"{raw.strip()}:\n  " + "\n  ".join(names))
+    if not out:
+        raise ToolError("No names given")
+    return "\n\n".join(out)

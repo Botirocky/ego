@@ -1338,3 +1338,54 @@ def test_secret_split():
     assert "topsecret" in combined
     with pytest.raises(ToolError):
         go("secret-split", data="x", shares="1", mode="split")
+
+
+def test_json_flatten():
+    out = go("json-flatten", data='{"a":{"b":[1,2]},"c":"x"}')
+    assert "a.b.0" in out and "1" in out and "c" in out
+
+
+def test_query_string():
+    out = go("query-string", data="https://x.com/p?a=1&b=2&a=3&items[]=5")
+    assert "parameter" in out and "pollution" in out and "items[]" in out
+    with pytest.raises(ToolError):
+        go("query-string", data="https://x.com/")
+
+
+def test_json_merge():
+    out = go("json-merge", data='{"a":1,"b":{"x":1}}', other='{"b":{"y":2},"c":3}')
+    obj = json.loads(out)
+    assert obj == {"a": 1, "b": {"x": 1, "y": 2}, "c": 3}
+
+
+def test_csv_select():
+    out = go("csv-select", data="name,age,city\nbob,30,NY\namy,25,LA", columns="name,city")
+    assert out.splitlines() == ["name,city", "bob,NY", "amy,LA"]
+    assert go("csv-select", data="a,b,c\n1,2,3", columns="3,1").splitlines()[0] == "c,a"
+    with pytest.raises(ToolError):
+        go("csv-select", data="a,b\n1,2", columns="nope")
+
+
+def test_json_escape():
+    assert go("json-escape", data='say "hi"', mode="escape") == '"say \\"hi\\""'
+    assert go("json-escape", data='"line\\nbreak"', mode="unescape") == "line\nbreak"
+
+
+def test_wordlist():
+    out = go("wordlist", data="the quick brown fox the lazy dog quick", minlen="3", case="lowercase")
+    assert "6 unique words" in out and "the" in out and "quick" in out
+
+
+def test_frequency_analysis():
+    out = go("frequency-analysis", data="WKLV LV D WHVW")
+    assert "letter" in out and "shift of 18" in out
+    with pytest.raises(ToolError):
+        go("frequency-analysis", data="1234 !!!")
+
+
+def test_usernames():
+    out = go("usernames", data="John Doe", domain="corp.com")
+    assert "jdoe@corp.com" in out and "john.doe@corp.com" in out
+    assert "jdoe" in go("usernames", data="John Doe", domain="")
+    with pytest.raises(ToolError):
+        go("usernames", data="", domain="")
