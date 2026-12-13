@@ -1264,3 +1264,77 @@ def test_symlinks(tmp_path):
     (tmp_path / "bad.lnk").symlink_to("/etc/passwd")
     out = go("symlinks", path=str(tmp_path))
     assert "bad.lnk" in out and "sensitive path" in out
+
+
+def test_user_groups():
+    out = go("user-groups")
+    assert "groups" in out
+
+
+def test_ld_preload():
+    out = go("ld-preload")
+    assert "LD_PRELOAD" in out and "ld.so.preload" in out
+
+
+def test_nfs_exports(tmp_path):
+    e = tmp_path / "exports"
+    e.write_text("/srv/share *(rw,no_root_squash)\n/data 10.0.0.0/24(ro)\n")
+    out = go("nfs-exports", path=str(e))
+    assert "exported to everyone" in out and "no_root_squash" in out
+
+
+def test_login_defs():
+    out = go("login-defs")
+    assert "login.defs" in out or "setting" in out
+
+
+def test_env_audit():
+    out = go("env-audit")
+    assert "variables" in out
+
+
+def test_htpasswd():
+    from ego.tools.generate import _apr1
+    assert _apr1(b"myPassword", b"abcdefgh") == "$apr1$abcdefgh$EfExgQSMBXioDhIVk8IOb1"
+    out = go("htpasswd-make", user="bob", password="pw", algo="SHA-1")
+    assert out.startswith("bob:{SHA}")
+    assert go("htpasswd-make", user="bob", password="pw", algo="apr1 (MD5)").startswith("bob:$apr1$")
+    with pytest.raises(ToolError):
+        go("htpasswd-make", user="a:b", password="x", algo="SHA-1")
+
+
+def test_jwt_sign():
+    out = go("jwt-sign", claims='{"sub":"x"}', secret="k", alg="HS256")
+    token = out.split("\n")[0]
+    assert token.count(".") == 2
+    assert "x" in go("jwt", token=token)
+    with pytest.raises(ToolError):
+        go("jwt-sign", claims="not json", secret="k", alg="HS256")
+
+
+def test_basic_auth():
+    out = go("basic-auth", data="admin:s3cr3t", mode="encode")
+    assert "YWRtaW46czNjcjN0" in out
+    dec = go("basic-auth", data="YWRtaW46czNjcjN0", mode="decode")
+    assert "admin" in dec and "s3cr3t" in dec
+    with pytest.raises(ToolError):
+        go("basic-auth", data="noseparator", mode="encode")
+
+
+def test_reverse_shell():
+    out = go("reverse-shell", host="10.0.0.1", port="4444", shell="bash", allowed="yes")
+    assert "/dev/tcp/10.0.0.1/4444" in out
+    with pytest.raises(ToolError):
+        go("reverse-shell", host="10.0.0.1", port="4444", shell="bash", allowed="no")
+    with pytest.raises(ToolError):
+        go("reverse-shell", host="10.0.0.1", port="99999", shell="bash", allowed="yes")
+
+
+def test_secret_split():
+    out = go("secret-split", data="topsecret", shares="3", mode="split")
+    shares = [ln for ln in out.splitlines() if re.fullmatch(r"[0-9a-f]+", ln)]
+    assert len(shares) == 3
+    combined = go("secret-split", data="\n".join(shares), shares="3", mode="combine")
+    assert "topsecret" in combined
+    with pytest.raises(ToolError):
+        go("secret-split", data="x", shares="1", mode="split")

@@ -8,7 +8,8 @@ import time
 from collections import Counter
 from pathlib import Path
 
-from ..tool import ToolError, choice, directory, file, folder, path, size, table, tool
+from ..external import call
+from ..tool import ToolError, choice, directory, file, folder, line, path, size, table, text, tool
 
 SECRETS = [
     (re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY"), "private key"),
@@ -1062,3 +1063,195 @@ def fstab(path):
     if not rows:
         raise ToolError("No mount lines in this file")
     return table(rows, header=("mount point", "type", "device", "options")) + "\n\n" + ("\n".join(issues) or "✓ Nothing to fix")
+
+
+@tool("env-audit", "undercover", "Environment secrets", "machine",
+      "Scan this process's environment variables for API keys, tokens and passwords, and for risky loader variables like LD_PRELOAD")
+def env_audit():
+    rows, issues = [], []
+    for k, v in sorted(os.environ.items()):
+        for rx, label in SECRETS:
+            if rx.search(v) or (re.search(r"(?i)secret|token|passwd|password|credential|api[_-]?key|access[_-]?key", k) and "PUBLIC" not in k.upper() and len(v) >= 12):
+                issues.append((k, label if rx.search(v) else "name looks sensitive", v[:6] + "…"))
+                break
+    for danger in ("LD_PRELOAD", "LD_LIBRARY_PATH", "PYTHONPATH", "PERL5LIB", "NODE_OPTIONS"):
+        if os.environ.get(danger):
+            issues.append((danger, "code-loading variable: check it is not hijacked", os.environ[danger][:40]))
+    rows = [(k, kind, val) for k, kind, val in issues]
+    if not rows:
+        return f"Scanned {len(os.environ)} variables: nothing secret-looking or risky."
+    return f"Scanned {len(os.environ)} variables\n\n" + table(rows, ("variable", "why", "value"))
+
+
+HISTORY_DANGER = [
+    (re.compile(r"curl[^\n|]*\|\s*(ba)?sh"), "pipes a download straight into a shell"),
+    (re.compile(r"wget[^\n|]*\|\s*(ba)?sh"), "pipes a download straight into a shell"),
+    (re.compile(r"chmod\s+777"), "chmod 777 (world-writable)"),
+    (re.compile(r"rm\s+-rf\s+/(?:\s|$)"), "rm -rf /"),
+    (re.compile(r"base64\s+-d|base64\s+--decode"), "decodes base64 (often obfuscation)"),
+    (re.compile(r"nc\s+-[a-z]*e|ncat.*-e|/dev/tcp/"), "reverse shell"),
+    (re.compile(r"-----BEGIN"), "a private key was pasted"),
+]
+
+
+@tool("history-scan", "footprints", "Shell history scan", "machine",
+      "Read your shell history files for passwords and tokens typed on the command line, and for risky commands (curl | sh, chmod 777, reverse shells)",
+      choice("user", "Whose history", "me", "all users (needs sudo)"))
+def history_scan(user):
+    files = []
+    homes = [Path.home()] if user == "me" else [Path(p) for p in ("/root", *Path("/home").glob("*"))]
+    for h in homes:
+        files += [h / n for n in (".bash_history", ".zsh_history", ".sh_history", ".histfile", ".python_history")]
+    secrets, dangers, read = [], [], 0
+    for f in files:
+        if not f.is_file():
+            continue
+        try:
+            lines = f.read_text(errors="replace").splitlines()
+        except PermissionError:
+            dangers.append((f.name, "no permission (try sudo)"))
+            continue
+        read += 1
+        for no, ln in enumerate(lines, 1):
+            for rx, label in SECRETS:
+                if rx.search(ln):
+                    secrets.append((f.name, label, ln.strip()[:50]))
+            for rx, label in HISTORY_DANGER:
+                if rx.search(ln):
+                    dangers.append((f.name, f"{label}: {ln.strip()[:46]}"))
+    if not read and not dangers:
+        return "No shell history files found."
+    out = [f"Read {read} history files"]
+    if secrets:
+        out.append("✗ Secrets typed on the command line (they sit in plaintext in your history)\n" + table(secrets[:40], ("file", "kind", "line")))
+    if dangers:
+        out.append("Risky commands\n" + table(dangers[:40], ("file", "what")))
+    if len(out) == 1:
+        out.append("Nothing secret or risky found.")
+    return "\n\n".join(out)
+
+
+RISKY_GROUPS = {"docker": "can mount the host root and become root (docker run -v /:/mnt)",
+                "lxd": "can mount the host root through a container and become root",
+                "disk": "raw access to every disk: can read /etc/shadow and any file",
+                "sudo": "can run commands as root (with the user's password)", "wheel": "usually the sudo group",
+                "adm": "can read most system logs", "shadow": "can read the password hashes",
+                "video": "access to the framebuffer and camera", "kvm": "can run virtual machines",
+                "wireshark": "can capture all network traffic", "root": "root group membership"}
+
+
+@tool("user-groups", "cohort", "My groups", "machine",
+      "The groups your account belongs to and which of them hand out dangerous power (docker, disk, sudo, shadow)")
+def user_groups():
+    import grp
+    import pwd
+    me = pwd.getpwuid(os.getuid()).pw_name
+    gids = os.getgroups()
+    names = []
+    for g in gids:
+        try:
+            names.append(grp.getgrgid(g).gr_name)
+        except KeyError:
+            names.append(str(g))
+    rows = [(n, RISKY_GROUPS.get(n, "")) for n in sorted(names)]
+    risky = [n for n in names if n in RISKY_GROUPS]
+    out = f"{me} is in {len(names)} groups\n\n" + table(rows, ("group", "what it grants"))
+    if risky:
+        out += "\n\n! Powerful groups: " + ", ".join(risky) + "\nMembership in any of these is close to root."
+    return out
+
+
+@tool("ld-preload", "understudy", "Library injection check", "machine",
+      "Check the three ways a shared library can be force-loaded into programs: the LD_PRELOAD and LD_LIBRARY_PATH variables and the /etc/ld.so.preload file")
+def ld_preload():
+    rows, issues = [], []
+    for var in ("LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT"):
+        val = os.environ.get(var, "")
+        rows.append((var, val or "(unset)"))
+        if val:
+            issues.append(f"! {var} is set to {val}: every program you run loads code from there")
+    f = Path("/etc/ld.so.preload")
+    if f.is_file():
+        try:
+            content = f.read_text(errors="replace").strip()
+            rows.append(("/etc/ld.so.preload", content or "(empty)"))
+            if content:
+                issues.append(f"✗ /etc/ld.so.preload lists {content}: this loads into every process system-wide — a classic rootkit trick")
+        except PermissionError:
+            rows.append(("/etc/ld.so.preload", "exists, no permission"))
+    else:
+        rows.append(("/etc/ld.so.preload", "absent (good)"))
+    return table(rows, ("mechanism", "value")) + "\n\n" + ("\n".join(issues) if issues else "✓ Nothing is force-loaded into your programs")
+
+
+@tool("nfs-exports", "almshouse", "NFS exports audit", "machine",
+      "Read /etc/exports and flag network shares that are open to everyone or let remote root stay root (no_root_squash)",
+      path("path", "exports file", "/etc/exports"))
+def nfs_exports(path):
+    p = file(path, 1_000_000)
+    rows, issues = [], []
+    for no, raw in enumerate(p.read_text(errors="replace").splitlines(), 1):
+        ln = raw.strip()
+        if not ln or ln.startswith("#"):
+            continue
+        parts = ln.split()
+        share = parts[0]
+        for client in parts[1:]:
+            m = re.match(r"([^(]+)\(([^)]*)\)", client)
+            host, opts = (m[1], m[2]) if m else (client, "")
+            rows.append((share, host, opts[:40]))
+            if host in ("*", ""):
+                issues.append(f"✗ line {no}: {share} is exported to everyone (*)")
+            if "no_root_squash" in opts:
+                issues.append(f"✗ line {no}: {share} has no_root_squash — a remote root stays root on your files")
+            if "insecure" in opts:
+                issues.append(f"! line {no}: {share} allows connections from high ports (insecure)")
+            if "rw" in opts.split(",") and host in ("*", ""):
+                issues.append(f"✗ line {no}: {share} is world-writable over the network")
+    if not rows:
+        return "No exports defined."
+    return table(rows, ("share", "client", "options")) + "\n\n" + ("\n".join(dict.fromkeys(issues)) if issues else "✓ No obviously open or root-trusting exports")
+
+
+@tool("capabilities", "endowment", "File capabilities", "machine",
+      "List programs that carry Linux file capabilities (getcap): a quieter route to extra power than SUID, and a privilege-escalation path worth checking", network=True)
+def capabilities():
+    out = call("getcap", ["-r", "/usr/bin", "/usr/sbin", "/bin", "/sbin"], timeout=60, ok_codes=(0, 1))
+    rows, issues = [], []
+    for ln in out.splitlines():
+        m = re.match(r"(\S+)\s+(?:=|cap)(.*)", ln)
+        if not m:
+            continue
+        pathname, caps = m[1], ln.split(None, 1)[1] if " " in ln else ""
+        rows.append((pathname, caps[:50]))
+        if "cap_setuid" in caps or "cap_sys_admin" in caps or "cap_dac_override" in caps or "+ep" in caps and "cap_net" not in caps:
+            issues.append(f"! {pathname}: {caps.strip()} — can be abused to raise privileges (check GTFOBins)")
+    if not rows:
+        return "No files with capabilities found in the usual program directories."
+    return table(rows, ("program", "capabilities")) + "\n\n" + ("\n".join(issues) if issues else "Only ordinary network capabilities seen.")
+
+
+@tool("login-defs", "ordinance", "Login & password policy", "machine",
+      "The machine's password-ageing and login rules from /etc/login.defs: maximum age, minimum length, hashing rounds, and whether they meet common baselines")
+def login_defs():
+    p = Path("/etc/login.defs")
+    if not p.is_file():
+        return "/etc/login.defs not found (not a typical Linux system)."
+    vals = {}
+    for ln in p.read_text(errors="replace").splitlines():
+        ln = ln.strip()
+        if ln and not ln.startswith("#"):
+            parts = ln.split(None, 1)
+            if len(parts) == 2:
+                vals[parts[0]] = parts[1].strip()
+    checks = [("PASS_MAX_DAYS", vals.get("PASS_MAX_DAYS", "?"), lambda v: v.isdigit() and int(v) <= 365, "should be 365 or less"),
+              ("PASS_MIN_DAYS", vals.get("PASS_MIN_DAYS", "?"), lambda v: v.isdigit() and int(v) >= 1, "should be at least 1"),
+              ("UID_MIN", vals.get("UID_MIN", "?"), lambda v: True, ""),
+              ("ENCRYPT_METHOD", vals.get("ENCRYPT_METHOD", "?"), lambda v: v in ("SHA512", "YESCRYPT"), "should be SHA512 or YESCRYPT")]
+    rows, issues = [], []
+    for name, val, ok, why in checks:
+        good = ok(val)
+        rows.append((name, val, "ok" if good else "weak"))
+        if not good and why:
+            issues.append(f"! {name}={val}: {why}")
+    return table(rows, ("setting", "value", "verdict")) + "\n\n" + ("\n".join(issues) if issues else "✓ Meets the common baselines")
