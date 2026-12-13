@@ -1812,3 +1812,43 @@ def test_sample():
     assert len(out.splitlines()) == 2
     with pytest.raises(ToolError):
         go("sample", data="", count="2")
+
+
+def test_case_convert():
+    assert go("case-convert", data="helloWorldFoo", style="snake_case") == "hello_world_foo"
+    assert go("case-convert", data="hello world foo", style="PascalCase") == "HelloWorldFoo"
+    assert go("case-convert", data="myVar", style="CONSTANT_CASE") == "MY_VAR"
+    with pytest.raises(ToolError):
+        go("case-convert", data="", style="snake_case")
+
+
+def test_whitespace():
+    out = go("whitespace", data="a  \n\n\n\tb", tabs="tabs to spaces", width=4)
+    assert "a\n\n    b" == out
+
+
+def test_strip_ansi():
+    assert go("strip-ansi", data="\x1b[31mred\x1b[0m") == "red"
+
+
+def test_reverse():
+    assert go("reverse", data="abc", by="characters") == "cba"
+    assert go("reverse", data="abc def", by="words") == "def abc"
+    assert go("reverse", data="a\nb", by="lines") == "b\na"
+
+
+def test_extract_numbers():
+    out = go("extract-numbers", data="3 apples, 4.5 kg, -2 deg")
+    assert "3 numbers" in out and "4.5" in out and "-2" in out
+    with pytest.raises(ToolError):
+        go("extract-numbers", data="no digits")
+
+
+def test_wrap():
+    out = go("wrap", data="one two three four five", width=10)
+    assert all(len(ln) <= 10 for ln in out.splitlines())
+
+
+def test_sort_natural():
+    assert go("sort-natural", data="item10\nitem2\nitem1", order="ascending") == "item1\nitem2\nitem10"
+    assert go("sort-natural", data="item1\nitem2", order="descending") == "item2\nitem1"

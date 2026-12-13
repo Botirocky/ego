@@ -542,3 +542,124 @@ def usernames(data, domain):
     if not out:
         raise ToolError("No names given")
     return "\n\n".join(out)
+
+
+def _words(s):
+    s = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", s)
+    return [w for w in re.split(r"[^A-Za-z0-9]+", s) if w]
+
+
+@tool("case-convert", "chameleon", "Change case style", "text",
+      "Convert an identifier or phrase between the naming styles — snake_case, camelCase, PascalCase, kebab-case, CONSTANT_CASE and Title Case",
+      text("data", "Text or identifier"), choice("style", "Target style", "snake_case", "camelCase", "PascalCase", "kebab-case", "CONSTANT_CASE", "Title Case"))
+def case_convert(data, style):
+    w = _words(required(data, "text"))
+    if not w:
+        raise ToolError("Nothing to convert")
+    lo = [x.lower() for x in w]
+    if style == "snake_case":
+        return "_".join(lo)
+    if style == "kebab-case":
+        return "-".join(lo)
+    if style == "CONSTANT_CASE":
+        return "_".join(x.upper() for x in w)
+    if style == "camelCase":
+        return lo[0] + "".join(x.capitalize() for x in lo[1:])
+    if style == "PascalCase":
+        return "".join(x.capitalize() for x in lo)
+    return " ".join(x.capitalize() for x in lo)
+
+
+@tool("whitespace", "tidy", "Clean up whitespace", "text",
+      "Tidy whitespace: strip trailing spaces, collapse repeated blank lines, and convert tabs to spaces (or back)",
+      text("data", "Text"), choice("tabs", "Tabs", "leave", "tabs to spaces", "spaces to tabs"),
+      line("width", "Spaces per tab", "4"))
+def whitespace(data, tabs, width):
+    try:
+        w = int(width)
+    except ValueError:
+        raise ToolError("Width must be a whole number") from None
+    lines = [ln.rstrip() for ln in required(data, "text").replace("﻿", "").splitlines()]
+    out, blank = [], 0
+    for ln in lines:
+        if not ln:
+            blank += 1
+            if blank > 1:
+                continue
+        else:
+            blank = 0
+        if tabs == "tabs to spaces":
+            ln = ln.expandtabs(w)
+        elif tabs == "spaces to tabs":
+            ln = re.sub(r"^( {%d})+" % w, lambda m: "\t" * (len(m[0]) // w), ln)
+        out.append(ln)
+    return "\n".join(out).strip("\n")
+
+
+@tool("strip-ansi", "launder", "Remove ANSI codes", "text",
+      "Strip the ANSI escape codes (colours, cursor moves) out of captured terminal output so it is plain, readable text",
+      text("data", "Text with escape codes"))
+def strip_ansi(data):
+    s = required(data, "text")
+    cleaned = re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]", "", s)
+    cleaned = re.sub(r"\x1b[\]P].*?(?:\x07|\x1b\\)", "", cleaned)
+    cleaned = re.sub(r"\x1b[@-Z\\-_]", "", cleaned)
+    return cleaned
+
+
+@tool("reverse", "flip", "Reverse text", "text",
+      "Reverse text by characters, by words or by lines",
+      text("data", "Text"), choice("by", "Reverse by", "characters", "words", "lines"))
+def reverse(data, by):
+    s = required(data, "text")
+    if by == "characters":
+        return s[::-1]
+    if by == "words":
+        return " ".join(reversed(s.split()))
+    return "\n".join(reversed(s.splitlines()))
+
+
+@tool("extract-numbers", "gleaner", "Pull out numbers", "text",
+      "Extract every number from a block of text — list them and show the count and total",
+      text("data", "Text"))
+def extract_numbers(data):
+    nums = re.findall(r"-?\d[\d,]*\.?\d*", required(data, "text"))
+    vals = []
+    for n in nums:
+        clean = n.replace(",", "")
+        try:
+            vals.append(float(clean) if "." in clean else int(clean))
+        except ValueError:
+            pass
+    if not vals:
+        raise ToolError("No numbers found")
+    total = sum(vals)
+    return f"{len(vals)} numbers (total {total:g})\n\n" + "\n".join(str(v) for v in vals)
+
+
+@tool("wrap", "fold", "Wrap text", "text",
+      "Reflow text to a fixed line width — for commit messages, comments or emails that need hard wrapping",
+      text("data", "Text"), line("width", "Line width", "72"))
+def wrap(data, width):
+    try:
+        w = int(width)
+    except ValueError:
+        raise ToolError("Width must be a whole number") from None
+    if not 1 <= w <= 500:
+        raise ToolError("Width must be 1 to 500")
+    out = []
+    for para in required(data, "text").split("\n\n"):
+        out.append(textwrap.fill(" ".join(para.split()), width=w))
+    return "\n\n".join(out)
+
+
+@tool("sort-natural", "rungs", "Natural sort", "text",
+      "Sort lines the way a human expects — item2 before item10 — by reading the numbers inside them as numbers",
+      text("data", "Lines"), choice("order", "Order", "ascending", "descending"))
+def sort_natural(data, order):
+    lines = required(data, "text").splitlines()
+
+    def key(s):
+        return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", s)]
+    out = sorted((ln for ln in lines if ln.strip()), key=key, reverse=(order == "descending"))
+    return "\n".join(out)
