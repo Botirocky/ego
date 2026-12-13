@@ -1657,3 +1657,67 @@ def test_port_exposure():
 def test_security_headers():
     out = go("security-headers", data="Content-Type: text/html\nX-Frame-Options: DENY\nServer: nginx/1.2")
     assert "Grade:" in out and "content-security-policy" in out and "MISSING" in out
+
+
+def test_docker_socket():
+    out = go("docker-socket")
+    assert "docker.sock" in out.lower() or "Docker" in out
+
+
+def test_tmp_sticky():
+    out = go("tmp-sticky")
+    assert "/tmp" in out and "sticky" in out
+
+
+def test_sshd_audit(tmp_path):
+    cfg = tmp_path / "sshd_config"
+    cfg.write_text("PermitRootLogin yes\nPasswordAuthentication yes\nX11Forwarding yes\n")
+    out = go("sshd-audit", path=str(cfg))
+    assert "permitrootlogin = yes" in out and "review" in out
+    with pytest.raises(ToolError):
+        go("sshd-audit", path=str(tmp_path / "nope"))
+
+
+def test_shell_rc_audit():
+    assert "startup files" in go("shell-rc-audit", who="me")
+
+
+def test_mac_format():
+    out = go("mac-format", mac="aabb.ccdd.eeff")
+    assert "aa:bb:cc:dd:ee:ff" in out and "AA:BB:CC" in out and "locally administered" in out
+    with pytest.raises(ToolError):
+        go("mac-format", mac="xyz")
+
+
+def test_cidr_contains():
+    assert "YES" in go("cidr-contains", ip="10.1.2.3", cidr="10.0.0.0/8")
+    assert "NO" in go("cidr-contains", ip="11.1.2.3", cidr="10.0.0.0/8")
+    with pytest.raises(ToolError):
+        go("cidr-contains", ip="bad", cidr="10.0.0.0/8")
+
+
+def test_ip_range_to_cidr():
+    out = go("ip-range-to-cidr", start="192.168.1.10", end="192.168.1.40")
+    assert "192.168.1.10/31" in out and "192.168.1.40/32" in out
+    with pytest.raises(ToolError):
+        go("ip-range-to-cidr", start="192.168.1.40", end="192.168.1.10")
+
+
+def test_hostname_check():
+    assert "Valid hostname" in go("hostname-check", host="my-host.example.com")
+    assert "hyphen" in go("hostname-check", host="-bad.example.com") or "other than" in go("hostname-check", host="-bad.example.com")
+
+
+def test_port_expand():
+    out = go("port-expand", spec="22,80,8000-8002")
+    assert "SSH remote shell" in out and "8002" in out
+    assert len(go("port-expand", spec="top20").splitlines()) > 10
+    with pytest.raises(ToolError):
+        go("port-expand", spec="abc")
+
+
+def test_ttl_os():
+    assert "Linux" in go("ttl-os", ttl="54") and "10" in go("ttl-os", ttl="54")
+    assert "Windows" in go("ttl-os", ttl="120")
+    with pytest.raises(ToolError):
+        go("ttl-os", ttl="999")

@@ -1679,3 +1679,129 @@ def url_parse(url):
     if u.scheme and u.scheme not in ("http", "https"):
         issues.append(f"! non-web scheme '{u.scheme}'")
     return table(rows) + ("\n\n" + "\n".join(issues) if issues else "")
+
+
+@tool("mac-format", "colon", "Reformat a MAC address", "network",
+      "Rewrite a MAC address in every common notation — colons, dashes, Cisco dots and bare — and show its vendor prefix (OUI) and whether it is locally administered",
+      line("mac", "MAC address", "aa:bb:cc:dd:ee:ff"))
+def mac_format(mac):
+    h = re.sub(r"[^0-9a-fA-F]", "", required(mac, "MAC")).lower()
+    if len(h) != 12:
+        raise ToolError("A MAC address has 12 hex digits")
+    b = [h[i:i + 2] for i in range(0, 12, 2)]
+    first = int(b[0], 16)
+    rows = [("colon", ":".join(b)), ("dash", "-".join(b)), ("cisco", f"{h[0:4]}.{h[4:8]}.{h[8:12]}"),
+            ("bare", h), ("OUI", ":".join(b[:3]).upper()),
+            ("type", "multicast" if first & 1 else "unicast"),
+            ("admin", "locally administered (often randomised)" if first & 2 else "globally unique (real vendor)")]
+    return table(rows)
+
+
+@tool("cidr-contains", "fence", "Is an IP in a subnet?", "network",
+      "Check whether an IP address falls inside a CIDR block — works for IPv4 and IPv6",
+      line("ip", "IP address", "10.1.2.3"), line("cidr", "CIDR block", "10.0.0.0/8"))
+def cidr_contains(ip, cidr):
+    try:
+        a = ipaddress.ip_address(required(ip, "IP").strip())
+    except ValueError:
+        raise ToolError("Not a valid IP address") from None
+    try:
+        net = ipaddress.ip_network(required(cidr, "CIDR").strip(), strict=False)
+    except ValueError:
+        raise ToolError("Not a valid CIDR block") from None
+    if a.version != net.version:
+        return f"{a} is IPv{a.version} but {net} is IPv{net.version} — different families, not contained."
+    inside = a in net
+    return (f"{'✓ YES' if inside else '✗ NO'} — {a} is {'inside' if inside else 'not inside'} {net}\n\n"
+            f"range: {net.network_address} – {net.broadcast_address}, {net.num_addresses} addresses")
+
+
+@tool("ip-range-to-cidr", "stitch", "IP range to CIDR", "network",
+      "Turn a start–end IP range into the smallest set of CIDR blocks that covers it exactly — for firewall and allow-list rules",
+      line("start", "First IP", "192.168.1.10"), line("end", "Last IP", "192.168.1.40"))
+def ip_range_to_cidr(start, end):
+    try:
+        a = ipaddress.ip_address(required(start, "start").strip())
+        b = ipaddress.ip_address(required(end, "end").strip())
+    except ValueError:
+        raise ToolError("Give two valid IP addresses") from None
+    if a.version != b.version:
+        raise ToolError("Both addresses must be the same family")
+    if int(a) > int(b):
+        raise ToolError("The start address must not be after the end address")
+    blocks = list(ipaddress.summarize_address_range(a, b))
+    total = sum(n.num_addresses for n in blocks)
+    return f"{a} – {b}  ({total} addresses)\n\n" + "\n".join(str(n) for n in blocks)
+
+
+@tool("hostname-check", "lexicon4", "Validate a hostname", "network",
+      "Check that a hostname follows the rules — label length, allowed characters, total length — and show its Punycode if it uses non-ASCII",
+      line("host", "Hostname", "my-host.example.com"))
+def hostname_check(host):
+    h = required(host, "hostname").strip().rstrip(".")
+    issues = []
+    if len(h) > 253:
+        issues.append("✗ over 253 characters total")
+    labels = h.split(".")
+    for lb in labels:
+        if not lb:
+            issues.append("✗ empty label (two dots in a row, or a leading dot)")
+        elif len(lb) > 63:
+            issues.append(f"✗ label '{lb[:20]}…' is over 63 characters")
+        elif not re.fullmatch(r"[A-Za-z0-9-]+", lb) and lb.isascii():
+            issues.append(f"✗ label '{lb}' has characters other than letters, digits and hyphen")
+        elif lb.startswith("-") or lb.endswith("-"):
+            issues.append(f"✗ label '{lb}' starts or ends with a hyphen")
+    try:
+        puny = h.encode("idna").decode()
+    except (UnicodeError, ValueError):
+        puny = None
+    out = f"hostname: {h}"
+    if puny and puny != h:
+        out += f"\npunycode: {puny}"
+    return out + "\n\n" + ("\n".join(issues) if issues else "✓ Valid hostname")
+
+
+TOP_PORTS = [21, 22, 23, 25, 53, 80, 110, 111, 135, 139, 143, 443, 445, 993, 995, 1723, 3306, 3389, 5900, 8080]
+
+
+@tool("port-expand", "gamut", "Expand a port list", "network",
+      "Turn a port specification — ranges, commas, or 'top20' — into a plain list of port numbers, with the well-known service names",
+      line("spec", "Ports: e.g. 22,80,8000-8010 or top20", "22,80,443,8000-8010"))
+def port_expand(spec):
+    s = required(spec, "ports").strip().lower()
+    ports = []
+    if s in ("top20", "top"):
+        ports = list(TOP_PORTS)
+    else:
+        for part in s.split(","):
+            part = part.strip()
+            if "-" in part:
+                lo, hi = part.split("-", 1)
+                if not lo.strip().isdigit() or not hi.strip().isdigit():
+                    raise ToolError(f"Bad range: {part}")
+                ports += list(range(int(lo), int(hi) + 1))
+            elif part.isdigit():
+                ports.append(int(part))
+            elif part:
+                raise ToolError(f"Not a port or range: {part}")
+    ports = sorted(set(p for p in ports if 0 < p <= 65535))
+    if not ports:
+        raise ToolError("No valid ports")
+    if len(ports) > 500:
+        return f"{len(ports)} ports\n\n" + ",".join(str(p) for p in ports)
+    rows = [(str(p), PORTS[p][1] if p in PORTS else "") for p in ports]
+    return f"{len(ports)} ports\n\n" + table(rows, ("port", "service"))
+
+
+@tool("ttl-os", "sounding", "Guess OS from TTL", "network",
+      "Guess a host's operating system and the number of network hops from the TTL of a received packet — Linux starts at 64, Windows at 128",
+      line("ttl", "Observed TTL", "54"))
+def ttl_os(ttl):
+    t = required(ttl, "TTL").strip()
+    if not t.isdigit() or not 1 <= int(t) <= 255:
+        raise ToolError("TTL is a number from 1 to 255")
+    n = int(t)
+    initial = next((i for i in (64, 128, 255) if n <= i), 255)
+    guess = {64: "Linux, macOS, Android or other Unix", 128: "Windows", 255: "a network device (Cisco, Solaris, *BSD)"}[initial]
+    return f"TTL {n}\n\nLikely initial TTL: {initial}\nProbable OS: {guess}\nApproximate hops away: {initial - n}"

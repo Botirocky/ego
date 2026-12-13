@@ -1,6 +1,7 @@
 import base64
 import json
 import os
+import stat
 import platform
 import re
 import socket
@@ -1255,3 +1256,111 @@ def login_defs():
         if not good and why:
             issues.append(f"! {name}={val}: {why}")
     return table(rows, ("setting", "value", "verdict")) + "\n\n" + ("\n".join(issues) if issues else "✓ Meets the common baselines")
+
+
+@tool("docker-socket", "hatch", "Docker socket exposure", "machine",
+      "Check whether the Docker socket is present and whether your account can use it — access to it is effectively root on the host")
+def docker_socket():
+    sock = Path("/var/run/docker.sock")
+    if not sock.exists():
+        return "No /var/run/docker.sock — the Docker daemon socket is not present here."
+    st = sock.stat()
+    writable = os.access(sock, os.W_OK)
+    rows = [("socket", str(sock)), ("your access", "read+write" if writable else "no write access"),
+            ("mode", oct(st.st_mode & 0o777))]
+    out = table(rows)
+    if writable:
+        out += ("\n\n✗ Your account can talk to the Docker daemon. That is root-equivalent:\n"
+                "  docker run -v /:/host --rm -it alpine chroot /host sh\n"
+                "Remove yourself from the docker group if you do not need it.")
+    else:
+        out += "\n\nYou cannot write to the socket directly (good). Anyone who can is root-equivalent."
+    return out
+
+
+@tool("tmp-sticky", "flypaper", "World-writable directories", "machine",
+      "Check that shared writable directories (/tmp, /var/tmp, /dev/shm) have the sticky bit so users cannot delete each other's files, and flag any that do not")
+def tmp_sticky():
+    rows, issues = [], []
+    for d in ("/tmp", "/var/tmp", "/dev/shm", "/run/lock"):
+        p = Path(d)
+        if not p.exists():
+            continue
+        mode = p.stat().st_mode
+        ww = bool(mode & stat.S_IWOTH)
+        sticky = bool(mode & stat.S_ISVTX)
+        rows.append((d, oct(mode & 0o7777), "sticky" if sticky else "NO sticky bit"))
+        if ww and not sticky:
+            issues.append(f"✗ {d} is world-writable without the sticky bit — any user can delete others' files")
+    return table(rows, ("directory", "mode", "sticky bit")) + ("\n\n" + "\n".join(issues) if issues else "\n\n✓ All have the sticky bit")
+
+
+@tool("sshd-audit", "doorman", "SSH server config audit", "machine",
+      "Read the SSH daemon's config and flag the weak settings — root login, password login, empty passwords, agent and X11 forwarding",
+      path("path", "sshd_config", "/etc/ssh/sshd_config"))
+def sshd_audit(path):
+    p = Path(path)
+    if not p.is_file():
+        raise ToolError(f"{path} not found")
+    cfg = {}
+    try:
+        text_data = p.read_text(errors="replace")
+    except PermissionError:
+        raise ToolError(f"No permission to read {path} (try sudo)") from None
+    for ln in text_data.splitlines():
+        ln = ln.strip()
+        if ln and not ln.startswith("#"):
+            parts = ln.split(None, 1)
+            if len(parts) == 2:
+                cfg[parts[0].lower()] = parts[1].strip()
+    checks = [("permitrootlogin", "no", "root should not log in over SSH directly"),
+              ("passwordauthentication", "no", "prefer keys; passwords invite brute force"),
+              ("permitemptypasswords", "no", "empty passwords must never be allowed"),
+              ("x11forwarding", "no", "X11 forwarding widens the attack surface"),
+              ("allowtcpforwarding", "no", "disable unless you need tunnels")]
+    rows, issues = [], []
+    for key, want, why in checks:
+        val = cfg.get(key, "(default)")
+        ok = val.lower() == want or (val == "(default)" and key in ("permitemptypasswords", "passwordauthentication"))
+        rows.append((key, val, "ok" if ok else "review"))
+        if not ok and val != "(default)":
+            issues.append(f"! {key} = {val}: {why}")
+    return table(rows, ("setting", "value", "verdict")) + ("\n\n" + "\n".join(issues) if issues else "\n\n✓ No weak settings found")
+
+
+RC_DANGER = [
+    (re.compile(r"curl[^\n|]*\|\s*(ba)?sh"), "runs a downloaded script"),
+    (re.compile(r"\bPATH=\s*\.(:|\s|$)"), "puts the current directory first in PATH (hijackable)"),
+    (re.compile(r"\bPATH=[^\n]*:\.(:|\s|$)"), "puts the current directory in PATH"),
+    (re.compile(r"alias\s+(sudo|ls|cd|ssh)="), "aliases a common command (could be a trap)"),
+    (re.compile(r"\beval\b.*\$\("), "evaluates command output"),
+    (re.compile(r"LD_PRELOAD="), "forces a library into every program"),
+]
+
+
+@tool("shell-rc-audit", "incantation", "Shell startup file audit", "machine",
+      "Scan your shell startup files (.bashrc, .zshrc, .profile) for the tricks malware and pranksters leave behind — PATH hijacks, command aliases, piped downloads",
+      choice("who", "Whose files", "me", "all users (needs sudo)"))
+def shell_rc_audit(who):
+    homes = [Path.home()] if who == "me" else [Path("/root")] + sorted(Path("/home").glob("*"))
+    names = (".bashrc", ".bash_profile", ".zshrc", ".zprofile", ".profile", ".bash_aliases", ".zshenv")
+    findings, read = [], 0
+    for h in homes:
+        for n in names:
+            f = h / n
+            if not f.is_file():
+                continue
+            try:
+                lines = f.read_text(errors="replace").splitlines()
+            except PermissionError:
+                continue
+            read += 1
+            for ln in lines:
+                for rx, label in RC_DANGER:
+                    if rx.search(ln):
+                        findings.append((f"{h.name}/{n}", f"{label}: {ln.strip()[:46]}"))
+    if not read:
+        return "No shell startup files found."
+    if not findings:
+        return f"Read {read} startup files: nothing suspicious."
+    return f"Read {read} startup files\n\n" + table(findings[:40], ("file", "finding"))
