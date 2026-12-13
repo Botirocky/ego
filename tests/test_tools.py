@@ -1443,3 +1443,49 @@ def test_dorks_and_headers():
     assert "X-Forwarded-For" in go("auth-bypass-headers", allowed="yes")
     with pytest.raises(ToolError):
         go("dorks", domain="example.com", allowed="no")
+
+
+def test_ip_facts():
+    out = go("ip-facts", ip="100.64.0.1")
+    assert "carrier-grade NAT" in out and "in-addr.arpa" in out
+    assert "private" in go("ip-facts", ip="192.168.1.5")
+    assert "public" in go("ip-facts", ip="8.8.8.8")
+    with pytest.raises(ToolError):
+        go("ip-facts", ip="nope")
+
+
+def test_ip_int():
+    out = go("ip-int", data="127.0.0.1")
+    assert "2130706433" in out and "0x7f000001" in out
+    assert "127.0.0.1" in go("ip-int", data="2130706433")
+    with pytest.raises(ToolError):
+        go("ip-int", data="not-an-ip")
+
+
+def test_subnet_hosts():
+    out = go("subnet-hosts", cidr="192.168.1.0/29")
+    assert "192.168.1.1" in out and "192.168.1.6" in out and "6 usable hosts" in out
+    with pytest.raises(ToolError):
+        go("subnet-hosts", cidr="10.0.0.0/8")
+
+
+def test_bpf_filter():
+    out = go("bpf-filter", host="10.0.0.0/8", port="443", proto="tcp", dir="to host")
+    assert "tcp and dst net 10.0.0.0/8 and port 443" in out
+    assert "portrange 80-90" in go("bpf-filter", host="", port="80-90", proto="udp", dir="both")
+    with pytest.raises(ToolError):
+        go("bpf-filter", host="", port="", proto="any", dir="both")
+
+
+def test_url_parse():
+    out = go("url-parse", url="https://user:pass@1.2.3.4:8443/a?x=1#f")
+    assert "credentials are embedded" in out and "raw IP address" in out and "non-standard port 8443" in out
+    with pytest.raises(ToolError):
+        go("url-parse", url="just text")
+
+
+def test_raw_http():
+    out = go("raw-http", method="POST", url="https://example.com/api", headers="X-Test: 1", body='{"a":1}')
+    assert "POST /api HTTP/1.1" in out and "Host: example.com" in out and "Content-Length: 7" in out
+    with pytest.raises(ToolError):
+        go("raw-http", method="GET", url="/no-host", headers="", body="")

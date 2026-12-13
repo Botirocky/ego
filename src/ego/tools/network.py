@@ -1530,3 +1530,152 @@ def reverse_sweep(range, allowed):
     if not rows:
         return f"No PTR names answered in {net}"
     return f"{len(rows)} names in {net}\n\n" + table(rows, ("address", "name"))
+
+
+@tool("raw-http", "dispatch", "Build a raw HTTP request", "network",
+      "Assemble a raw HTTP/1.1 request you can paste into netcat, Burp or openssl s_client — handy for testing odd methods, headers and smuggling",
+      choice("method", "Method", "GET", "POST", "PUT", "DELETE", "OPTIONS", "HEAD", "PATCH"),
+      line("url", "URL", "https://example.com/path"), text("headers", "Extra headers, one per line (optional)"),
+      text("body", "Body (optional)"))
+def raw_http(method, url, headers, body):
+    import urllib.parse
+    u = urllib.parse.urlsplit(required(url, "url"))
+    if not u.hostname:
+        raise ToolError("Give a full URL including the host")
+    path = u.path or "/"
+    if u.query:
+        path += "?" + u.query
+    lines = [f"{method} {path} HTTP/1.1", f"Host: {u.hostname}", "User-Agent: ego", "Accept: */*", "Connection: close"]
+    for h in headers.splitlines():
+        if h.strip():
+            lines.append(h.strip())
+    if body.strip():
+        lines.append(f"Content-Length: {len(body.encode())}")
+    req = "\r\n".join(lines) + "\r\n\r\n" + (body if body.strip() else "")
+    port = u.port or (443 if u.scheme == "https" else 80)
+    send = (f"openssl s_client -quiet -connect {u.hostname}:{port}" if u.scheme == "https"
+            else f"nc {u.hostname} {port}")
+    return req + f"\n\n---\nSend with:\n  printf '{chr(37)}s' \"$REQ\" | {send}"
+
+
+@tool("ip-facts", "ordnance", "Classify an IPv4 address", "network",
+      "Say what an IPv4 address is — public, private, loopback, link-local, carrier-grade NAT, multicast or reserved — plus its reverse-DNS name and its /24",
+      line("ip", "IPv4 address", "100.64.0.1"))
+def ip_facts(ip):
+    try:
+        a = ipaddress.ip_address(required(ip, "IP").strip())
+    except ValueError:
+        raise ToolError("Not a valid IP address") from None
+    if a.version != 4:
+        raise ToolError("This tool is for IPv4; use ipv6-inspect for IPv6")
+    kinds = []
+    if a.is_loopback:
+        kinds.append("loopback (this machine)")
+    if a.is_private and not a.is_loopback and not a.is_link_local:
+        kinds.append("private (RFC 1918, not routable on the internet)")
+    if a.is_link_local:
+        kinds.append("link-local (169.254/16)")
+    if ipaddress.ip_network("100.64.0.0/10").supernet_of(ipaddress.ip_network(f"{a}/32")):
+        kinds.append("carrier-grade NAT (RFC 6598)")
+    if a.is_multicast:
+        kinds.append("multicast")
+    if a.is_reserved:
+        kinds.append("reserved")
+    if a.is_global:
+        kinds.append("public (globally routable)")
+    rows = [("address", str(a)), ("type", ", ".join(kinds) or "unknown"),
+            ("reverse DNS name", ".".join(reversed(str(a).split("."))) + ".in-addr.arpa"),
+            ("/24 network", str(ipaddress.ip_network(f"{a}/24", strict=False))),
+            ("integer", str(int(a)))]
+    return table(rows)
+
+
+@tool("ip-int", "mantle", "IP address number forms", "network",
+      "Convert an IPv4 address to its decimal, hexadecimal, octal and dotless forms — the alternate notations used to slip past weak SSRF and allow-list filters",
+      line("data", "An IPv4 address or an integer", "127.0.0.1"))
+def ip_int(data):
+    s = required(data, "value").strip()
+    try:
+        a = ipaddress.ip_address(int(s)) if s.isdigit() else ipaddress.ip_address(s)
+    except (ValueError, ipaddress.AddressValueError):
+        raise ToolError("Give an IPv4 address or an integer") from None
+    if a.version != 4:
+        raise ToolError("IPv4 only")
+    n = int(a)
+    rows = [("dotted", str(a)), ("integer", str(n)), ("hex", hex(n)), ("hex (dotted)", ".".join(hex(b) for b in a.packed)),
+            ("octal (dotted)", ".".join(f"0{b:o}" if b else "0" for b in a.packed)), ("dotless octal", "0" + oct(n)[2:])]
+    return table(rows) + "\n\nFirewalls and SSRF filters often match only the dotted form. Try the others against targets you are authorized to test."
+
+
+@tool("subnet-hosts", "muster", "List hosts in a subnet", "network",
+      "Enumerate every usable host address in a CIDR block — a ready target list for a sweep you are authorized to run",
+      line("cidr", "Network in CIDR, e.g. 192.168.1.0/28", "192.168.1.0/28"))
+def subnet_hosts(cidr):
+    try:
+        net = ipaddress.ip_network(required(cidr, "CIDR").strip(), strict=False)
+    except ValueError as e:
+        raise ToolError(f"Not a valid network: {e}") from None
+    if net.num_addresses > 4096:
+        raise ToolError(f"{net.num_addresses} addresses is too many to list; use a /20 or smaller")
+    hosts = list(net.hosts())
+    body = "\n".join(str(h) for h in hosts)
+    return f"{net} — {len(hosts)} usable hosts (network {net.network_address}, broadcast {net.broadcast_address})\n\n{body}"
+
+
+@tool("bpf-filter", "sentry2", "Build a capture filter", "network",
+      "Turn plain criteria into a tcpdump/Wireshark capture filter (BPF) — pick host, port and protocol instead of remembering the syntax",
+      line("host", "Host or network (optional)", ""), line("port", "Port or range (optional)", ""),
+      choice("proto", "Protocol", "any", "tcp", "udp", "icmp"), choice("dir", "Direction", "both", "to host", "from host"))
+def bpf_filter(host, port, proto, dir):
+    parts = []
+    if proto != "any":
+        parts.append(proto)
+    h = host.strip()
+    if h:
+        kw = "net" if "/" in h else "host"
+        if dir == "to host":
+            parts.append(f"dst {kw} {h}")
+        elif dir == "from host":
+            parts.append(f"src {kw} {h}")
+        else:
+            parts.append(f"{kw} {h}")
+    p = port.strip()
+    if p:
+        if "-" in p:
+            lo, hi = p.split("-", 1)
+            parts.append(f"portrange {lo.strip()}-{hi.strip()}")
+        else:
+            if not p.isdigit():
+                raise ToolError("Port must be a number or lo-hi range")
+            parts.append(f"port {p}")
+    if not parts:
+        raise ToolError("Give at least a host, a port or a protocol")
+    expr = " and ".join(parts)
+    return f"{expr}\n\ntcpdump:   tcpdump -ni any '{expr}'\nWireshark: use the display-filter syntax (e.g. tcp.port == {p or 'N'})"
+
+
+@tool("url-parse", "dissect", "Break down a URL", "network",
+      "Split a URL into scheme, host, port, path, query and fragment, and flag the parts that matter for security — embedded credentials, odd ports, an IP host",
+      line("url", "URL", "https://user:pass@example.com:8443/a/b?x=1#frag"))
+def url_parse(url):
+    import urllib.parse
+    u = urllib.parse.urlsplit(required(url, "url").strip())
+    if not u.scheme and not u.netloc:
+        raise ToolError("That does not look like a URL")
+    rows = [("scheme", u.scheme or "(none)"), ("username", u.username or ""), ("password", "***" if u.password else ""),
+            ("host", u.hostname or ""), ("port", str(u.port) if u.port else f"(default for {u.scheme})"),
+            ("path", u.path or "/"), ("query", u.query or ""), ("fragment", u.fragment or "")]
+    issues = []
+    if u.username or u.password:
+        issues.append("! credentials are embedded in the URL — they leak through logs and Referer headers")
+    if u.hostname:
+        try:
+            ipaddress.ip_address(u.hostname)
+            issues.append("! the host is a raw IP address")
+        except ValueError:
+            pass
+    if u.port and u.port not in (80, 443):
+        issues.append(f"! non-standard port {u.port}")
+    if u.scheme and u.scheme not in ("http", "https"):
+        issues.append(f"! non-web scheme '{u.scheme}'")
+    return table(rows) + ("\n\n" + "\n".join(issues) if issues else "")
