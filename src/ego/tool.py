@@ -40,6 +40,7 @@ CATEGORIES = [
     ("file", "file"),
     ("domain", "domain"),
     ("network", "network"),
+    ("wifi", "wifi"),
     ("encoding", "encoding"),
     ("generate", "generate"),
     ("machine", "machine"),
@@ -135,7 +136,7 @@ def table(rows: list[tuple], header: tuple | None = None) -> str:
 
 def load() -> dict[str, Tool]:
     if not TOOLS:
-        for m in ("data", "text", "files", "media", "domain", "network", "encoding", "generate", "machine", "flipper", "security"):
+        for m in ("data", "text", "files", "media", "domain", "network", "wifi", "encoding", "generate", "machine", "flipper", "security"):
             importlib.import_module(f"ego.tools.{m}")
         load_plugins()
     return TOOLS

@@ -12,7 +12,6 @@ from urllib.parse import quote, unquote
 from ..state import OUTPUT
 from ..tool import ToolError, choice, line, required, table, text, tool
 
-
 @tool("base64", "mask", "Base64", "encoding", "Encode and decode, URL-safe variant too",
       text("data", "Text"), choice("mode", "Mode", "encode", "decode"), choice("variant", "Variant", "standard", "url-safe"))
 def base64_(data, mode, variant):
@@ -30,11 +29,9 @@ def base64_(data, mode, variant):
     except UnicodeDecodeError:
         return f"Binary data, {len(b)} bytes:\n{b.hex(' ', 1)[:3000]}"
 
-
 @tool("url-encode", "percent", "URL encoding", "encoding", "Percent-encode and decode", text("data", "Text"), choice("mode", "Mode", "encode", "decode"))
 def url_encode(data, mode):
     return quote(data, safe="") if mode == "encode" else unquote(data)
-
 
 @tool("hex", "hex", "Hex", "encoding", "Text to hex and back", text("data", "Text"), choice("mode", "Mode", "encode", "decode"))
 def hex_(data, mode):
@@ -45,16 +42,13 @@ def hex_(data, mode):
     except ValueError:
         raise ToolError("Not valid hex") from None
 
-
 @tool("text-hash", "fingerprint", "Text hash", "encoding", "MD5, SHA-1, SHA-2, SHA-3 and BLAKE2 at once", text("data", "Text"))
 def text_hash(data):
     b = data.encode()
     return table([(a, hashlib.new(a, b).hexdigest()) for a in ("md5", "sha1", "sha256", "sha512", "sha3_256", "blake2b")])
 
-
 def _b64json(s: str):
     return json.loads(base64.urlsafe_b64decode(s + "=" * (-len(s) % 4)))
-
 
 @tool("jwt", "stamp", "JWT decoder", "encoding", "Header and claims without verifying the signature, with expiry", text("token", "JWT"))
 def jwt(token):
@@ -75,10 +69,8 @@ def jwt(token):
         out += "\n\nWarning: alg=none, this token is not signed"
     return out + "\n\nThe signature was not checked: the claims can be forged if the receiver does not check it either"
 
-
 HIDDEN = {0x200B: "zero width space", 0x200C: "ZWNJ", 0x200D: "ZWJ", 0x2060: "word joiner", 0xFEFF: "BOM",
           0x202E: "right-to-left override (RLO)", 0x202D: "LRO", 0x2066: "LRI", 0x2067: "RLI", 0x2068: "FSI", 0x202A: "LRE", 0x202B: "RLE"}
-
 
 @tool("unicode", "glyphs", "Unicode inspector", "encoding", "Hidden and deceptive characters: invisible, direction overrides, look-alikes",
       text("data", "Text"))
@@ -104,15 +96,12 @@ def unicode_(data):
         out += "\n\nWarning: Latin mixed with Cyrillic or Greek letters, a common phishing trick (like аpple.com)"
     return out
 
-
 @tool("html-entities", "entities", "HTML entities", "encoding", "< > & \" and back", text("data", "Text"), choice("mode", "Mode", "encode", "decode"))
 def html_entities(data, mode):
     return html.escape(data) if mode == "encode" else html.unescape(data)
 
-
 HASH_SHAPES = [(32, "MD5, or NTLM / MD4"), (40, "SHA-1 or RIPEMD-160"), (56, "SHA-224 or SHA3-224"), (64, "SHA-256, SHA3-256 or BLAKE2s"),
                (96, "SHA-384 or SHA3-384"), (128, "SHA-512, SHA3-512 or BLAKE2b"), (8, "CRC32 or Adler-32")]
-
 
 @tool("hash-id", "lineup", "Hash identifier", "encoding", "Guess which algorithm made a hash from its length and format", line("value", "Hash"))
 def hash_id(value):
@@ -132,7 +121,6 @@ def hash_id(value):
         return f"Looks like Base64 ({len(h)} characters, about {len(h) * 3 // 4} bytes). Decode it with mask first"
     return "Unknown format"
 
-
 @tool("hmac", "signet", "HMAC", "encoding", "Sign a message with a secret key, as webhooks and APIs do",
       text("message", "Message"), line("key", "Secret key"), choice("algo", "Algorithm", "sha256", "sha1", "sha512", "md5"))
 def hmac_(message, key, algo):
@@ -140,7 +128,6 @@ def hmac_(message, key, algo):
 
     mac = hmac.new(required(key, "key").encode(), message.encode(), algo)
     return table([("hex", mac.hexdigest()), ("base64", base64.b64encode(mac.digest()).decode())])
-
 
 @tool("base32", "spectrum", "Base32, Base85, Ascii85", "encoding", "Encode or decode the other base encodings",
       text("data", "Text"), choice("mode", "Mode", "encode", "decode"), choice("variant", "Variant", "base32", "base85", "ascii85", "base16"))
@@ -157,7 +144,6 @@ def base32(data, mode, variant):
         return raw.decode()
     except UnicodeDecodeError:
         return f"Binary result ({len(raw)} bytes), hex:\n{raw.hex(' ')}"
-
 
 @tool("quoted-printable", "quoted", "Quoted-printable", "encoding", "Quoted-printable and MIME encoded words (=?UTF-8?B?…?=) from e-mails, both ways",
       text("data", "Text"), choice("mode", "Mode", "decode", "encode"))
@@ -183,7 +169,6 @@ def quoted_printable(data, mode):
             continue
     return raw.decode("latin-1")
 
-
 def _vigenere(s: str, key: str, sign: int) -> str:
     k = [ord(c) - 97 for c in key.lower() if c.isalpha()]
     if not k:
@@ -198,7 +183,6 @@ def _vigenere(s: str, key: str, sign: int) -> str:
             out.append(ch)
     return "".join(out)
 
-
 def _xor_input(s: str) -> bytes:
     t = s.strip()
     if re.fullmatch(r"(?:[0-9a-fA-F]{2}\s*)+", t):
@@ -209,7 +193,6 @@ def _xor_input(s: str) -> bytes:
     except binascii.Error:
         pass
     return s.encode()
-
 
 @tool("classic-cipher", "codex", "Classic ciphers", "encoding", "Atbash, ROT47, Vigenère and XOR both ways, plus single-byte XOR solving for puzzles and CTFs",
       text("data", "Text (XOR also takes hex or Base64)"),
@@ -241,7 +224,6 @@ def classic_cipher(data, cipher, key):
             for sc, k, out in scored[:8]]
     return "Best guesses, most readable first\n\n" + table(rows, ("key", "score", "result"))
 
-
 def _printable(b: bytes) -> str | None:
     for enc in ("utf-8", "utf-16-le"):
         try:
@@ -251,7 +233,6 @@ def _printable(b: bytes) -> str | None:
         if t and sum(c.isprintable() or c in "\r\n\t" for c in t) / len(t) > 0.9:
             return t
     return None
-
 
 def _layers(s: str) -> list[tuple[str, str]]:
     import gzip
@@ -295,7 +276,6 @@ def _layers(s: str) -> list[tuple[str, str]]:
         found.append(("URL encoding", _unq(s)))
     return found
 
-
 @tool("deobfuscate", "unravel", "Script unraveller", "encoding",
       "Peels Base64, gzip, hex, char codes and PowerShell -EncodedCommand off a suspicious script, layer by layer, and lists the URLs and IPs inside",
       text("data", "Script or command line"))
@@ -328,9 +308,7 @@ def deobfuscate(data):
         parts.append("Risky calls: " + ", ".join(risky))
     return "\n\n".join(parts)
 
-
 B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
-
 
 def b58encode(raw: bytes) -> str:
     n = int.from_bytes(raw, "big")
@@ -340,7 +318,6 @@ def b58encode(raw: bytes) -> str:
         out = B58[r] + out
     return "1" * (len(raw) - len(raw.lstrip(b"\0"))) + out
 
-
 def b58decode(s: str) -> bytes:
     n = 0
     for ch in s:
@@ -349,7 +326,6 @@ def b58decode(s: str) -> bytes:
         n = n * 58 + B58.index(ch)
     body = n.to_bytes((n.bit_length() + 7) // 8, "big")
     return b"\0" * (len(s) - len(s.lstrip("1"))) + body
-
 
 @tool("base58", "cairn", "Base58", "encoding", "Base58 and Base58Check as used by Bitcoin addresses, IPFS hashes and Solana keys, with the checksum verified",
       text("data", "Text or Base58"), choice("mode", "Mode", "decode", "encode", "encode with checksum"))
@@ -381,7 +357,6 @@ def base58(data, mode):
         pass
     return table(rows)
 
-
 def _varint(buf: bytes, i: int) -> tuple[int, int]:
     n = shift = 0
     while True:
@@ -393,7 +368,6 @@ def _varint(buf: bytes, i: int) -> tuple[int, int]:
         shift += 7
         if not b & 0x80:
             return n, i
-
 
 def _protobuf(buf: bytes, depth: int = 0) -> list[str]:
     out, i, pad = [], 0, "  " * depth
@@ -446,7 +420,6 @@ def _protobuf(buf: bytes, depth: int = 0) -> list[str]:
             raise ValueError(f"unknown wire type {wire}")
     return out
 
-
 @tool("protobuf", "loom", "Protobuf decoder", "encoding", "Read a Protocol Buffers message without its .proto schema: field numbers, numbers, text and nested messages",
       text("data", "Message as hex or Base64"))
 def protobuf(data):
@@ -460,7 +433,6 @@ def protobuf(data):
     except (ValueError, IndexError) as e:
         raise ToolError(f"Not a valid protobuf message ({e})") from None
     return f"{len(buf)} bytes\n\n" + "\n".join(lines)
-
 
 def _crc(buf: bytes, width: int, poly: int, init: int, refin: bool, xorout: int) -> int:
     top, mask = 1 << (width - 1), (1 << width) - 1
@@ -479,12 +451,10 @@ def _crc(buf: bytes, width: int, poly: int, init: int, refin: bool, xorout: int)
                 c = ((c << 1) ^ poly) & mask if c & top else (c << 1) & mask
     return c ^ xorout
 
-
 CRCS = [("CRC-8", 8, 0x07, 0, False, 0), ("CRC-8/MAXIM (1-Wire)", 8, 0x31, 0, True, 0),
         ("CRC-16/CCITT-FALSE", 16, 0x1021, 0xFFFF, False, 0), ("CRC-16/XMODEM", 16, 0x1021, 0, False, 0),
         ("CRC-16/MODBUS", 16, 0x8005, 0xFFFF, True, 0), ("CRC-16/ARC", 16, 0x8005, 0, True, 0),
         ("CRC-32C (Castagnoli)", 32, 0x1EDC6F41, 0xFFFFFFFF, True, 0xFFFFFFFF)]
-
 
 @tool("checksum", "ripple", "Checksums", "encoding", "CRC-8, CRC-16 (Modbus, XMODEM, CCITT), CRC-32, CRC-32C, Adler-32, Fletcher and XOR of text or hex bytes, for firmware and serial protocols",
       text("data", "Data"), choice("mode", "Read as", "text", "hex"))
@@ -513,7 +483,6 @@ def checksum(data, mode):
     rows += [("Adler-32", f"0x{(b << 16) | a:08X}"), ("Fletcher-16", f"0x{(f2 << 8) | f1:04X}"),
              ("XOR (LRC)", f"0x{xor:02X}"), ("sum mod 256", f"0x{sum(buf) & 0xFF:02X}"), ("two's complement", f"0x{-sum(buf) & 0xFF:02X}")]
     return f"{len(buf)} bytes\n\n" + table(rows, ("algorithm", "value"))
-
 
 def _cbor(buf: bytes, i: int, depth: int = 0) -> tuple[object, int]:
     if depth > 64:
@@ -588,7 +557,6 @@ def _cbor(buf: bytes, i: int, depth: int = 0) -> tuple[object, int]:
         return {f"tag {val}" + (f" ({names[val]})" if val in names else ""): v}, i
     return {20: False, 21: True, 22: None}.get(val, f"simple({val})"), i
 
-
 def _cbor_json(v):
     if isinstance(v, bytes):
         return "h'" + v.hex() + "'"
@@ -597,7 +565,6 @@ def _cbor_json(v):
     if isinstance(v, list):
         return [_cbor_json(x) for x in v]
     return v
-
 
 @tool("cbor", "rune", "CBOR decoder", "encoding", "Read a CBOR item (IoT, WebAuthn, COSE) from hex or Base64 as JSON, with tags and byte strings shown",
       text("data", "CBOR (hex or Base64)"))
@@ -612,11 +579,9 @@ def cbor(data):
     out = json.dumps(_cbor_json(val), indent=2, ensure_ascii=False, default=str)
     return out + (f"\n\n! {len(buf) - end} extra bytes after the first item" if end < len(buf) else f"\n\n{len(buf)} bytes, one item")
 
-
 SGR = {0: "reset", 1: "bold", 2: "dim", 3: "italic", 4: "underline", 5: "blink", 7: "reverse", 8: "hidden", 9: "strike", 22: "normal weight",
        23: "no italic", 24: "no underline", 27: "no reverse", 39: "default color", 49: "default background"}
 COLORS = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"]
-
 
 def _sgr(params: str) -> str:
     p = [int(x) if x.isdigit() else 0 for x in (params or "0").split(";")]
@@ -641,7 +606,6 @@ def _sgr(params: str) -> str:
             out.append(SGR.get(c, f"code {c}"))
         i += 1
     return ", ".join(out)
-
 
 @tool("ansi", "prism", "ANSI escape codes", "encoding", "Explain or strip the color and cursor codes in terminal output, logs and prompts (\\x1b[31m, \\e[0m, ^[[1m)",
       text("data", "Text with escape codes"), choice("mode", "Mode", "explain", "strip"))
@@ -674,7 +638,6 @@ def ansi(data, mode):
     if not rows:
         return "No escape codes found"
     return f"{len(rows)} escape codes\n\n" + table(rows, ("at", "code", "meaning")) + "\n\nPlain text:\n" + rx.sub("", s)
-
 
 @tool("data-uri", "capsule", "Data URI", "encoding", "Decode a data: URI (type, size, what is inside) or turn a small file into one for HTML or CSS",
       text("data", "data: URI, or a file path to turn into one"))
@@ -720,7 +683,6 @@ def data_uri(data):
     note = f"{len(raw):,} bytes become {len(uri):,} characters (+{len(uri) * 100 // max(len(raw), 1) - 100}%)"
     return f"{note}\n\n{uri}"
 
-
 @tool("decompress", "bellows", "Decompress blob", "encoding", "Unpack a gzip, zlib, raw deflate, bzip2 or xz blob pasted as base64 or hex (SAML requests, logs, cookies)",
       text("data", "base64 or hex text"))
 def decompress(data):
@@ -761,7 +723,6 @@ def decompress(data):
             body = "binary content, first bytes: " + out[:64].hex(" ")
         return f"{head}\n\n{body[:50_000]}" + ("\n… (cut at 50 000 characters)" if len(body) > 50_000 else "")
     raise ToolError("Not gzip, zlib, deflate, bzip2 or xz data")
-
 
 def _msgpack(buf: bytes, i: int, depth: int = 0):
     if depth > 64:
@@ -823,7 +784,6 @@ def _msgpack(buf: bytes, i: int, depth: int = 0):
         return _msgpack_ext(t, buf[i + 1:i + 1 + n], n), i + 1 + n
     raise ToolError(f"Byte 0x{b:02x} at offset {i - 1} is not used by MessagePack")
 
-
 def _msgpack_ext(t, data, n):
     if len(data) < n:
         raise ToolError("Cut short: the data ends inside an item")
@@ -839,7 +799,6 @@ def _msgpack_ext(t, data, n):
             return {"ext -1": data}
         return {"timestamp": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(sec)) + (f".{ns:09d}" if ns else "") + "Z"}
     return {f"ext {t}": data}
-
 
 @tool("msgpack", "pellet", "MessagePack decoder", "encoding", "Read MessagePack (Redis, Fluentd, game saves, RPC) from hex or Base64 as JSON, with binary, ext types and timestamps shown",
       text("data", "MessagePack (hex or Base64)"))
@@ -859,7 +818,6 @@ def msgpack(data):
         items.append(v)
     out = json.dumps(_cbor_json(items), indent=2, ensure_ascii=False, default=str) + f"\n\n{len(buf)} bytes, a stream of {len(items)} items"
     return out + (f"\n! stopped after 1000 items, {len(buf) - end} bytes left" if end < len(buf) else "")
-
 
 @tool("float", "mantissa", "Floating point bits", "encoding", "How a number is stored as a 32- and 64-bit float: sign, exponent, mantissa, hex, and the rounding error",
       line("number", "Number (1.1, -0.5, 1e-7, inf, nan) or 0x hex bits"))
@@ -897,7 +855,6 @@ def float_bits(number):
         rows.append((name, f"{bits[0]} {bits[1:1 + ebits]} {bits[1 + ebits:]}", raw.hex(), e, f"{stored!r} ({err})"))
     return table(rows, ("type", "sign exponent mantissa", "hex", "scale", "stored value"))
 
-
 @tool("uuencode", "relic", "uuencode", "encoding", "The old Unix-to-Unix encoding of mail and Usenet attachments, with its begin/end lines",
       text("data", "Text, or a uuencoded block"), choice("mode", "Mode", "encode", "decode"), line("name", "File name in the begin line", "file.txt"))
 def uuencode(data, mode, name):
@@ -925,9 +882,7 @@ def uuencode(data, mode, name):
         body = out.hex(" ")
     return (f"{header}\n\n" if header else "") + body
 
-
 B45 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:"
-
 
 @tool("base45", "quill", "Base45", "encoding", "RFC 9285 Base45, the encoding inside EU health certificate and other QR payloads",
       text("data", "Text"), choice("mode", "Mode", "encode", "decode"))
@@ -958,7 +913,6 @@ def base45(data, mode):
     except UnicodeDecodeError:
         return f"{len(out)} bytes, not text" + (" (zlib, an EU health certificate starts like this)" if out[:1] == b"\x78" else "") + "\n\n" + out.hex(" ")
 
-
 def _bdecode(b, i=0):
     c = b[i:i + 1]
     if c == b"i":
@@ -985,7 +939,6 @@ def _bdecode(b, i=0):
         return b[colon + 1:colon + 1 + n], colon + 1 + n
     raise ValueError(f"unexpected byte {c!r} at {i}")
 
-
 def _bshow(v):
     if isinstance(v, bytes):
         try:
@@ -999,7 +952,6 @@ def _bshow(v):
         return {k: _bshow(x) for k, x in v.items()}
     return v
 
-
 @tool("bencode", "seedbed", "Bencode", "encoding", "BitTorrent's bencoding (also in DHT and tracker replies) decoded into readable JSON, binary strings shown by length",
       text("data", "Bencoded text or hex"), choice("input", "Input is", "text", "hex"))
 def bencode(data, input):
@@ -1012,10 +964,8 @@ def bencode(data, input):
     note = f"\n\n{len(raw) - end} bytes after the end were ignored" if end < len(raw) else ""
     return json.dumps(_bshow(val), indent=2, ensure_ascii=False) + note
 
-
 BECH32 = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
 BECH_CONST = {"bech32": 1, "bech32m": 0x2BC830A3}
-
 
 def _polymod(values: list[int]) -> int:
     chk = 1
@@ -1026,10 +976,8 @@ def _polymod(values: list[int]) -> int:
             chk ^= g if (top >> i) & 1 else 0
     return chk
 
-
 def _hrp_expand(hrp: str) -> list[int]:
     return [ord(c) >> 5 for c in hrp] + [0] + [ord(c) & 31 for c in hrp]
-
 
 def _regroup(data: list[int], frm: int, to: int, pad: bool) -> list[int] | None:
     acc = bits = 0
@@ -1045,7 +993,6 @@ def _regroup(data: list[int], frm: int, to: int, pad: bool) -> list[int] | None:
     elif not pad and (bits >= frm or (acc << (to - bits)) & ((1 << to) - 1)):
         return None
     return out
-
 
 @tool("bech32", "helix", "Bech32", "encoding", "Decodes and encodes Bech32 and Bech32m strings: Bitcoin SegWit and Taproot addresses, Nostr npub/note keys, Cosmos and Lightning prefixes",
       text("data", "Bech32 string, or hex to encode"), choice("mode", "Mode", "decode", "encode bech32", "encode bech32m"), line("hrp", "Prefix to encode with (e.g. npub, bc)"))
@@ -1091,3 +1038,57 @@ def bech32(data, mode, hrp):
                "nprofile": "Nostr profile (TLV)", "nevent": "Nostr event (TLV)", "lnbc": "Lightning invoice (mainnet)"}
     rows += [("meaning", meaning.get(prefix, "unknown prefix")), ("bytes", len(raw)), ("hex", bytes(raw).hex())]
     return table(rows)
+
+def _uleb(n: int) -> bytes:
+    out = bytearray()
+    while True:
+        b, n = n & 0x7F, n >> 7
+        if not n:
+            out.append(b)
+            return bytes(out)
+        out.append(b | 0x80)
+
+def _sleb(n: int) -> bytes:
+    out = bytearray()
+    while True:
+        b, n = n & 0x7F, n >> 7
+        if (n == 0 and not b & 0x40) or (n == -1 and b & 0x40):
+            out.append(b)
+            return bytes(out)
+        out.append(b | 0x80)
+
+@tool("leb128", "spool", "LEB128 varints", "encoding", "Encodes and decodes LEB128 and protobuf varints: unsigned, signed (WebAssembly, DWARF) and zigzag",
+      text("data", "Hex bytes or numbers"), choice("mode", "Direction", "decode hex", "encode numbers"))
+def leb128(data, mode):
+    s = required(data, "input")
+    if mode == "encode numbers":
+        rows = []
+        for tok in s.replace(",", " ").split():
+            try:
+                n = int(tok, 0)
+            except ValueError:
+                raise ToolError(f"Not a whole number: {tok}") from None
+            if not -(1 << 63) <= n < 1 << 64:
+                raise ToolError(f"{tok}: outside the 64-bit range")
+            zig = n << 1 if n >= 0 else (-n << 1) - 1
+            rows.append((tok, _uleb(n).hex(" ") if n >= 0 else "—", _sleb(n).hex(" ") if n < 1 << 63 else "—", _uleb(zig).hex(" ") if n < 1 << 63 else "—"))
+        return table(rows, header=("number", "unsigned", "signed", "zigzag"))
+    try:
+        buf = bytes.fromhex(re.sub(r"\s|,", "", s.replace("0x", "")))
+    except ValueError:
+        raise ToolError("Give the bytes as hex, e.g. e5 8e 26") from None
+    rows, i = [], 0
+    while i < len(buf):
+        start, n, shift = i, 0, 0
+        while True:
+            if i >= len(buf):
+                raise ToolError(f"Truncated: the value starting at byte {start} never ends (its last byte has the high bit set)")
+            if shift > 63:
+                raise ToolError(f"The value starting at byte {start} is longer than 10 bytes")
+            b = buf[i]
+            n |= (b & 0x7F) << shift
+            i, shift = i + 1, shift + 7
+            if not b & 0x80:
+                break
+        rows.append((buf[start:i].hex(" "), n, n - (1 << shift) if b & 0x40 else n, (n >> 1) ^ -(n & 1)))
+    return f"{len(rows)} value{'s' * (len(rows) != 1)}\n\n" + table(rows, header=("bytes", "unsigned", "signed", "zigzag"))

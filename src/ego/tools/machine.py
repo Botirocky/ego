@@ -8,7 +8,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
-from ..tool import ToolError, choice, directory, folder, size, table, tool
+from ..tool import ToolError, choice, directory, file, folder, path, size, table, tool
 
 SECRETS = [
     (re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY"), "private key"),
@@ -23,7 +23,6 @@ SECRETS = [
     (re.compile(r"(?i)(?:password|passwd|secret|api_?key|token)\s*[:=]\s*['\"][^'\"\s]{8,}['\"]"), "hardcoded password/secret"),
 ]
 SKIP = {".git", "node_modules", ".venv", "venv", "__pycache__", "target", "build", "dist", ".cache"}
-
 
 @tool("listening", "ears", "My listening ports", "machine", "What listens on your machine, which program, and whether the network can reach it")
 def listening():
@@ -50,7 +49,6 @@ def listening():
     rows = sorted(rows, key=lambda x: (x[4] != "NETWORK", x[1], x[0]))
     exposed = sum(1 for x in rows if x[4] == "NETWORK")
     return f"{len(rows)} listening ports, {exposed} reachable from the network\n\n" + table(rows, ("proto", "port", "address", "program", "reach"))
-
 
 @tool("system", "self", "System overview", "machine", "Host, OS, uptime, load, memory, disks")
 def system():
@@ -88,7 +86,6 @@ def system():
     rows.append(("python", platform.python_version()))
     return table(rows)
 
-
 @tool("secret-audit", "hideout", "Leaked secrets", "machine", "Keys, tokens and hardcoded passwords in your own code",
       folder("folder", "Folder", "~"))
 def secret_audit(folder):
@@ -121,7 +118,6 @@ def secret_audit(folder):
         return f"{count} files checked, no suspicious secrets"
     return f"{count} files, {len(hits)} hits (values masked)\n\n" + table(hits[:300], header)
 
-
 @tool("processes", "crowd", "Top processes", "machine", "What uses your CPU and memory right now", choice("sort", "Sort by", "cpu", "memory"))
 def processes(sort):
     import psutil
@@ -144,7 +140,6 @@ def processes(sort):
     vm = psutil.virtual_memory()
     out = f"{len(procs)} processes, CPU {psutil.cpu_percent(None):.0f}%, memory {vm.percent:.0f}%\n\n"
     return out + table([(f"{c:.1f}%", size(m), pid, n[:30], u[:16]) for c, m, pid, n, u in rows[:25]], ("cpu", "memory", "pid", "name", "user"))
-
 
 def _autostart() -> list[tuple[str, str, str]]:
     import platform
@@ -204,12 +199,10 @@ def _autostart() -> list[tuple[str, str, str]]:
                     found.append((f"shell rc {rc}", "suspicious line", ln.strip()[:90]))
     return found
 
-
 @tool("autostart", "habits", "Autostart audit", "machine", "Everything that starts by itself: autostart, services, timers, cron, Run keys")
 def autostart():
     rows = _autostart()
     return f"{len(rows)} entries. Anything you do not recognise is worth a look\n\n" + table(rows, ("where", "name", "command")) if rows else "Nothing starts automatically"
-
 
 @tool("battery", "charge", "Battery", "machine", "Charge, whether it is plugged in, and time left")
 def battery():
@@ -231,7 +224,6 @@ def battery():
         rows.append(("health", f"{100 * int(full) / int(design):.0f}% of design capacity"))
     return table(rows)
 
-
 @tool("temperatures", "fever", "Temperatures", "machine", "CPU, GPU, disk and other sensor temperatures and fans")
 def temperatures():
     import psutil
@@ -244,7 +236,6 @@ def temperatures():
         return "No sensors readable on this system (Windows hides them from normal programs)"
     hot = [r for r in rows if r[2].endswith("°C") and float(r[2].split()[0]) >= 85]
     return table(rows, ("chip", "sensor", "now", "high")) + ("\n\nRunning hot: " + ", ".join(f"{r[1]} {r[2]}" for r in hot) if hot else "")
-
 
 @tool("traffic", "flow", "Network traffic", "machine", "Live upload and download per network interface over two seconds")
 def traffic():
@@ -260,7 +251,6 @@ def traffic():
             rows.append((nic, f"{size(down)}/s", f"{size(up)}/s", size(x.bytes_recv), size(x.bytes_sent)))
     rows.sort(key=lambda r: r[3], reverse=True)
     return table(rows, ("interface", "down now", "up now", "down total", "up total"))
-
 
 @tool("path-audit", "climate", "PATH audit", "machine", "Missing, duplicate and writable folders in PATH, a common way to hijack commands")
 def path_audit():
@@ -287,7 +277,6 @@ def path_audit():
         rows.append((i, e, ", ".join(issues) or "ok"))
     bad = sum(1 for r in rows if r[2] != "ok")
     return f"{len(rows)} entries, {bad} with issues\n\n" + table(rows, ("#", "folder", "status"))
-
 
 @tool("ssh-keys", "keyring", "SSH key audit", "machine", "Your SSH keys: type, strength, passphrase, file permissions and authorized_keys",
       folder("folder", "SSH folder", "~/.ssh"))
@@ -339,7 +328,6 @@ def ssh_keys(folder):
         warn.append(f"{d}: folder is open to others, run chmod 700")
     return table(rows, ("file", "kind", "algorithm", "passphrase", "mode / comment")) + ("\n\n" + "\n".join(warn) if warn else "\n\nNo problems found")
 
-
 @tool("disks", "terrain", "Disks", "machine", "Every mounted disk: size, used, free and a warning when one is nearly full")
 def disks():
     import psutil
@@ -363,12 +351,10 @@ def disks():
     out = table(rows, ("mount", "device", "type", "size", "used", "free", "use"))
     return out + ("\n\n" + "\n".join("! " + w for w in warn) if warn else "")
 
-
 def _programs():
     from ..external import PROGRAMS
 
     return PROGRAMS
-
 
 @tool("armory", "armory", "Outside programs", "machine",
       "Which outside programs the security and media tools use (nmap, trivy, exiftool...), and installs the missing ones",
@@ -392,7 +378,6 @@ def armory(program, action):
     if still:
         result += f"\nStill missing: {', '.join(still)} (a password prompt needs a polkit agent; otherwise run `ego install {' '.join(still)}` in a terminal)"
     return f"{result}\n\n{log}"
-
 
 @tool("wifi", "airwaves", "Wi-Fi around you", "machine", "Nearby Wi-Fi networks with signal, channel and security; open and outdated ones flagged")
 def wifi_scan():
@@ -447,7 +432,6 @@ def wifi_scan():
         out += "\n\n" + "\n".join("! " + f for f in flagged[:10])
     return out
 
-
 @tool("usb", "tether", "USB devices", "machine", "Everything plugged in over USB: maker, product, speed and the driver it uses")
 def usb_devices():
     base = Path("/sys/bus/usb/devices")
@@ -486,10 +470,8 @@ def usb_devices():
         out += f"\n\n{len(hid)} keyboards/mice/HID devices: an unexpected one can be a BadUSB stick"
     return out
 
-
 def _unit(name: str) -> str:
     return re.sub(r"\\x([0-9a-fA-F]{2})", lambda m: chr(int(m.group(1), 16)), name)
-
 
 @tool("failed-services", "casualties", "Failed services", "machine", "systemd services that crashed or failed to start, and this boot's error messages")
 def failed_services():
@@ -521,7 +503,6 @@ def failed_services():
         out += "\n\nErrors logged since boot\n" + table(errs, ("from", "times", "message"))
     return out
 
-
 @tool("boot-time", "dawn", "Boot time", "machine", "How long the last boot took (firmware, loader, kernel, userspace) and the slowest services, with systemd-analyze")
 def boot_time():
     import shutil
@@ -548,7 +529,6 @@ def boot_time():
         out += "\n\nCritical chain (what the desktop waited for)\n" + "\n".join(crit)
     return out
 
-
 RISKY_JOB = [
     (re.compile(r"(curl|wget)[^|;]*\|\s*(ba|z|da)?sh\b"), "downloads and runs code"),
     (re.compile(r"(^|\s)/(tmp|var/tmp|dev/shm)/"), "runs from a temp folder"),
@@ -557,7 +537,6 @@ RISKY_JOB = [
     (re.compile(r"chmod\s+[0-7]*[2367]{1}[0-7]{0,2}\s+/|chmod\s+\+s"), "loosens permissions"),
 ]
 CRON_TIME = re.compile(r"^(@\w+|(\S+\s+){4}\S+)\s+")
-
 
 def _cron_jobs(raw: str, source: str, system: bool) -> list[tuple[str, str, str, str, str]]:
     rows = []
@@ -575,7 +554,6 @@ def _cron_jobs(raw: str, source: str, system: bool) -> list[tuple[str, str, str,
         notes = ", ".join(why for rx, why in RISKY_JOB if rx.search(rest))
         rows.append((m.group(1).strip(), user, rest.strip()[:70], source, notes))
     return rows
-
 
 @tool("scheduled-jobs", "almanac", "Scheduled jobs", "machine",
       "Everything that runs on a timer: cron tables and systemd timers, with jobs that download, hide or run from temp folders flagged")
@@ -620,12 +598,10 @@ def scheduled_jobs():
         out.append("systemd timers\n" + table(timers, ("scope", "timer", "runs", "next")))
     return "\n\n".join(out)
 
-
 VIRTUAL_FS = {"proc", "sysfs", "devtmpfs", "devpts", "securityfs", "cgroup", "cgroup2", "pstore", "bpf", "debugfs", "tracefs", "configfs", "fusectl",
               "mqueue", "hugetlbfs", "autofs", "efivarfs", "binfmt_misc", "nsfs", "ramfs", "rpc_pipefs", "selinuxfs", "fuse.portal", "fuse.gvfsd-fuse", "squashfs", "overlay", "nsfs", "fuse.snapfuse"}
 
 NETWORK_FS = {"cifs", "smb3", "nfs", "nfs4", "sshfs", "fuse.sshfs", "fuse.rclone", "davfs"}
-
 
 @tool("mounts", "anchor", "Mounted file systems", "machine", "Every mounted disk, network share and tmpfs with read-only, noexec and nosuid flags, how full it is, and failed mounts")
 def mounts(root="/"):
@@ -673,7 +649,6 @@ def mounts(root="/"):
     out = f"{len(rows)} mounted file systems\n\n" + table(rows, ("mount point", "type", "device", "flags", "used"))
     return out + ("\n\n" + "\n".join(f"! {n}" for n in notes) if notes else "\n\nNothing unusual")
 
-
 def _journal_summary(lines) -> str:
     units, prio, total = {}, Counter(), 0
     for ln in lines:
@@ -698,7 +673,6 @@ def _journal_summary(lines) -> str:
     head = f"{total} error messages from {len(units)} sources (" + ", ".join(f"{prio[k]} {names[k]}" for k in sorted(prio) if k in names) + ")\n\n"
     return head + table(rows[:40], ("source", "count", "worst", "last message"))
 
-
 @tool("journal-errors", "grievances", "Error log summary", "machine", "Errors in the systemd journal grouped by service: how many, how bad, and the last message (this boot, the previous one or 24 hours)",
       choice("period", "Period", "this boot", "previous boot", "last 24 hours"))
 def journal_errors(period):
@@ -720,9 +694,7 @@ def journal_errors(period):
         out += "\n\n! Only your own and world-readable messages: add yourself to the systemd-journal group for all of them"
     return out
 
-
 GPU_VENDORS = {"0x10de": "NVIDIA", "0x1002": "AMD", "0x8086": "Intel", "0x14e4": "Broadcom", "0x1af4": "virtio", "0x15ad": "VMware"}
-
 
 def _nvidia_rows(gpus: str, apps: str) -> str:
     def val(x, unit=""):
@@ -745,7 +717,6 @@ def _nvidia_rows(gpus: str, apps: str) -> str:
                          ("pid", "program", "GPU memory")))
     return "\n\n".join(out)
 
-
 def _drm_cards() -> list[tuple[str, ...]]:
     rows = []
     for card in sorted(Path("/sys/class/drm").glob("card[0-9]*")):
@@ -765,7 +736,6 @@ def _drm_cards() -> list[tuple[str, ...]]:
         screens = [c.name.split("-", 1)[1] for c in Path("/sys/class/drm").glob(card.name + "-*") if (c / "status").exists() and (c / "status").read_text().strip() == "connected"]
         rows.append((card.name, GPU_VENDORS.get(vendor, vendor), (dev / "device").read_text().strip(), drv, busy, mem, temp, ", ".join(screens) or "-"))
     return rows
-
 
 @tool("gpu", "furnace", "Graphics cards", "machine", "Every GPU with its driver, load, memory, temperature, power and connected screens, plus which programs use NVIDIA memory")
 def gpu():
@@ -792,7 +762,6 @@ def gpu():
     if not parts:
         raise ToolError("No GPU information here (no nvidia-smi and no /sys/class/drm)")
     return "\n\n".join(parts)
-
 
 @tool("swap", "ballast", "Swap and zram", "machine", "Swap devices and files, zram compression, swappiness, and which programs have memory pushed out to swap")
 def swap():
@@ -838,7 +807,6 @@ def swap():
         parts.append("Most swapped out\n" + table([(n, p, size(b)) for b, p, n in procs[:10]], ("program", "pid", "in swap")))
     return "\n\n".join([table(rows)] + parts)
 
-
 @tool("deleted-open", "phantoms", "Deleted but open files", "machine", "Files that were deleted but a running program still holds open: their disk space only comes back when that program closes them")
 def deleted_open(root="/"):
     if os.name == "nt":
@@ -879,8 +847,6 @@ def deleted_open(root="/"):
         out += f"\n\n{denied} processes were not readable: run as root to see every program."
     return out
 
-
-
 @tool("logins", "visitors", "Login history", "machine", "Who logged in to this machine, from where and when, reboots and crashes, from the login records (Linux)",
       choice("count", "Entries", "200", "50", "1000"))
 def logins(count):
@@ -919,7 +885,6 @@ def logins(count):
         out += "\n\nRemote addresses\n" + table(remote.most_common(20), ("address", "logins"))
     return out + "\n\nRecent\n" + table(sessions[:40], ("start", "user", "terminal", "from", "length"))
 
-
 @tool("package-history", "newcomers", "Package history", "machine", "What was installed, upgraded and removed lately, from the pacman or dpkg log (Linux)",
       choice("days", "Days back", "7", "1", "30", "365"), choice("show", "Show", "installed and removed", "everything"))
 def package_history(days, show):
@@ -950,7 +915,6 @@ def package_history(days, show):
         return f"Since {since}: {head}"
     return f"Since {since}: {head}\n\n" + table(rows[::-1][:400], ("when", "what", "package", "version"))
 
-
 @tool("kernel-modules", "cogs", "Kernel modules", "machine", "Loaded Linux kernel modules: memory, who uses them, out-of-tree and unsigned ones, unused ones",
       choice("sort", "Sort by", "size", "name", "users"))
 def kernel_modules(sort):
@@ -978,7 +942,6 @@ def kernel_modules(sort):
     if odd:
         out += "\n\nOut-of-tree (O) or unsigned (E): " + ", ".join(m[0] for m in odd)
     return out + "\n\nTaint letters: O = built outside the kernel tree, E = unsigned, P = proprietary licence."
-
 
 @tool("open-files", "keyholes", "Open files", "machine", "Which processes hold the most open files and sockets, against their own limit and the system-wide one",
       choice("show", "Show", "top 30", "near the limit"))
@@ -1016,7 +979,6 @@ def open_files(show):
     return out + "\n\n" + table([(name, pid, n, s, lim, f"{pct}%") for n, name, pid, s, lim, pct in rows[:30]],
                                 ("process", "pid", "open", "sockets", "limit", "used"))
 
-
 @tool("stuck-processes", "limbo", "Stuck processes", "machine", "Zombie processes nobody collected and processes stuck waiting on disk or network (state D), with their parents",
       choice("show", "Show", "zombies and stuck", "zombies only"))
 def stuck_processes(show):
@@ -1049,3 +1011,54 @@ def stuck_processes(show):
     if any(s == "D" for s, *_ in found):
         out += "\n\nState D for long usually means a slow or lost disk or network mount (CIFS, NFS, USB)."
     return out
+
+NETFS = {"cifs", "smb3", "nfs", "nfs4", "sshfs", "fuse.sshfs", "glusterfs", "davfs", "ceph", "9p"}
+
+def _fstab_dev(dev: str) -> str:
+    for pre in ("UUID=", "PARTUUID=", "LABEL=", "PARTLABEL="):
+        if dev.startswith(pre):
+            return pre[:-1]
+    return "network" if dev.startswith("//") or re.match(r"[\w.-]+:/", dev) else dev
+
+@tool("fstab", "bedrock", "fstab audit", "machine", "Checks /etc/fstab before the next boot: device names that can change, network shares that can hang the boot, passwords in the file, duplicate mount points",
+      path("path", "fstab file", "/etc/fstab"))
+def fstab(path):
+    p = file(path, 1_000_000)
+    rows, issues, seen = [], [], {}
+    for no, raw in enumerate(p.read_text(errors="replace").splitlines(), 1):
+        f = raw.split()
+        if not f or f[0].startswith("#"):
+            continue
+        if len(f) < 4:
+            issues.append(f"✗ line {no}: {len(f)} fields, a mount needs device, mount point, type and options")
+            continue
+        dev, mnt, typ, opts = f[0], f[1].replace("\\040", " "), f[2], f[3].split(",")
+        o, kv = set(opts), dict(x.split("=", 1) for x in opts if "=" in x)
+        shown = ",".join(f"{x.split('=')[0]}=***" if x.split("=")[0] in ("password", "pass") else x for x in opts)
+        rows.append((mnt, typ, _fstab_dev(dev), shown if len(shown) <= 48 else shown[:47] + "…"))
+        where = f"line {no} ({mnt})"
+        if re.fullmatch(r"/dev/(sd[a-z]+|hd[a-z]+|vd[a-z]+|nvme\d+n\d+|mmcblk\d+)(p?\d+)?", dev):
+            issues.append(f"! {where}: {dev} can change name when a disk or USB stick is added: use UUID= (blkid shows it)")
+        if typ != "swap" and mnt in seen:
+            issues.append(f"✗ {where}: this mount point is already on line {seen[mnt]}")
+        seen.setdefault(mnt, no)
+        if typ in NETFS:
+            if not o & {"nofail", "noauto"}:
+                issues.append(f"✗ {where}: network share without nofail: if the server is down, the boot waits or ends in emergency mode")
+            if "_netdev" not in o and typ not in ("cifs", "smb3", "nfs", "nfs4"):
+                issues.append(f"! {where}: add _netdev so it waits for the network")
+            if kv.keys() & {"password", "pass"}:
+                issues.append(f"✗ {where}: password written into fstab, which every user can read: move it to a credentials= file with mode 600")
+            if cred := kv.get("credentials") or kv.get("cred"):
+                try:
+                    mode = Path(cred).stat().st_mode
+                except OSError:
+                    issues.append(f"! {where}: credentials file {cred} is missing")
+                else:
+                    if mode & 0o077:
+                        issues.append(f"✗ {where}: credentials file {cred} is open to others ({oct(mode & 0o777)}): chmod 600")
+        if mnt in ("/tmp", "/var/tmp", "/dev/shm") and not {"nosuid", "nodev"} <= o:
+            issues.append(f"! {where}: add nosuid,nodev so files dropped there cannot gain rights")
+    if not rows:
+        raise ToolError("No mount lines in this file")
+    return table(rows, header=("mount point", "type", "device", "options")) + "\n\n" + ("\n".join(issues) or "✓ Nothing to fix")

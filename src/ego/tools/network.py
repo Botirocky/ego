@@ -34,13 +34,11 @@ COMMON = {21: "ftp", 22: "ssh", 23: "telnet", 25: "smtp", 53: "dns", 80: "http",
           8888: "http-alt", 9000: "http-alt", 9090: "prometheus", 11434: "ollama", 20002: "tplink", 27017: "mongodb"}
 RISKY = {21, 23, 445, 1900, 3389, 5900, 6379, 27017}
 
-
 def _network(s: str):
     try:
         return ipaddress.ip_network(required(s, "network").strip(), strict=False)
     except ValueError:
         raise ToolError(f"Invalid network: {s} (for example 192.168.1.0/24)") from None
-
 
 @tool("subnet", "district", "Subnet calculator", "network", "Network, broadcast, mask, address range, host count",
       line("network", "CIDR", "192.168.1.0/24"))
@@ -59,7 +57,6 @@ def subnet(network):
         rows.append(("mask in bits", ".".join(f"{int(x):08b}" for x in str(n.netmask).split("."))))
     return table(rows)
 
-
 @tool("cidr-overlap", "overlap", "CIDR overlap", "network", "Which networks overlap (one per line)",
       text("networks", "Networks", "192.168.0.0/16\n192.168.1.0/24\n10.0.0.0/8"))
 def cidr_overlap(networks):
@@ -69,7 +66,6 @@ def cidr_overlap(networks):
     rows = [(str(a), str(b), "B inside A" if b.subnet_of(a) else "A inside B" if a.subnet_of(b) else "partial")
             for a, b in combinations(nets, 2) if a.version == b.version and a.overlaps(b)]
     return table(rows, ("A", "B", "relation")) if rows else "No overlap"
-
 
 @tool("reverse-dns", "echo", "Reverse DNS", "network", "Host name from an IP address (PTR)", line("ip", "IP address"), network=True)
 def reverse_dns(ip):
@@ -83,7 +79,6 @@ def reverse_dns(ip):
         return "No PTR record"
     return table([("name", name)] + [("alias", a) for a in aliases])
 
-
 def _connect(host: str, port: int, timeout: float = 1.0) -> float | None:
     t0 = time.perf_counter()
     try:
@@ -92,13 +87,11 @@ def _connect(host: str, port: int, timeout: float = 1.0) -> float | None:
     except OSError:
         return None
 
-
 def _resolve(host: str) -> str:
     try:
         return socket.gethostbyname(host)
     except socket.gaierror:
         raise ToolError(f"Cannot resolve: {host}") from None
-
 
 @tool("pulse", "pulse", "TCP ping", "network", "Latency over a TCP connection, no root needed",
       line("host", "Host"), line("port", "Port", "443"), line("count", "Tries", "5"), network=True)
@@ -112,7 +105,6 @@ def pulse(host, port, count):
     if ok:
         out += f"\n\nmin {min(ok):.1f}  avg {statistics.fmean(ok):.1f}  max {max(ok):.1f} ms, loss {100 * (n - len(ok)) // n}%"
     return out
-
 
 def _ports(s: str) -> list[int]:
     s = s.strip().lower()
@@ -134,7 +126,6 @@ def _ports(s: str) -> list[int]:
         raise ToolError("At most 4096 ports at once")
     return sorted(out)
 
-
 @tool("gates", "gates", "Port check", "network", "Open TCP ports on your own devices (use only on devices you own)",
       line("host", "Host", "192.168.1.1"), line("ports", "Ports", "common"), network=True)
 def gates(host, ports):
@@ -153,7 +144,6 @@ def gates(host, ports):
     if review:
         out += "\n\nWorth reviewing: " + ", ".join(f"{p} ({COMMON[p]})" for p in review)
     return out
-
 
 @tool("my-ip", "face", "My addresses", "network", "Local addresses and the IP the internet sees, with a VPN check", network=True)
 def my_ip():
@@ -174,7 +164,6 @@ def my_ip():
         out += f"\n\nPublic: lookup failed ({e})"
     return out
 
-
 def _neighbor_table() -> list[tuple[str, str, str]]:
     try:
         data = json.loads(subprocess.run(["ip", "-j", "neigh"], capture_output=True, text=True, timeout=5).stdout)
@@ -192,7 +181,6 @@ def _neighbor_table() -> list[tuple[str, str, str]]:
             rows.append((ip, mac.replace("-", ":").lower(), state.lower()))
     return rows
 
-
 @tool("neighbors", "neighbors", "Local devices", "network", "Devices your machine sees on the LAN: IP, MAC, name, state", network=True)
 def neighbors():
     items = _neighbor_table()
@@ -208,7 +196,6 @@ def neighbors():
     rows = sorted(((ip, mac, n, st) for (ip, mac, st), n in zip(items, names)), key=lambda r: tuple(int(p) for p in r[0].split(".")))
     return f"{len(rows)} devices\n\n" + table(rows, ("IP", "MAC", "name", "state"))
 
-
 @tool("wake", "wake", "Wake-on-LAN", "network", "Wake a sleeping machine on your network with a magic packet",
       line("mac", "MAC address"), line("broadcast", "Broadcast address", "255.255.255.255"), network=True)
 def wake(mac, broadcast):
@@ -222,7 +209,6 @@ def wake(mac, broadcast):
             s.sendto(packet, (broadcast.strip() or "255.255.255.255", port))
     pretty = ":".join(m[i:i + 2] for i in range(0, 12, 2)).lower()
     return f"Magic packet sent to {pretty} via {broadcast} (ports 9 and 7)\n\nWake-on-LAN must be enabled in the target's BIOS and network driver"
-
 
 @tool("traceroute", "path", "Traceroute", "network", "The routers between you and a host, hop by hop", line("host", "Host"), network=True)
 def traceroute(host):
@@ -245,7 +231,6 @@ def traceroute(host):
     except subprocess.TimeoutExpired as e:
         return (e.stdout or b"").decode(errors="replace") + "\n\nStopped after 90 s"
 
-
 @tool("speed", "current", "Download speed", "network", "How fast your connection downloads, measured against Cloudflare",
       choice("size", "Test size", "25 MB", "10 MB", "100 MB"), network=True)
 def speed(size):
@@ -265,7 +250,6 @@ def speed(size):
     secs = time.perf_counter() - (first or t0)
     return table([("downloaded", f"{got / 1e6:.1f} MB"), ("time", f"{secs:.2f} s"), ("speed", f"{got * 8 / secs / 1e6:.1f} Mbit/s"),
                   ("first byte", f"{((first or t0) - t0) * 1000:.0f} ms")])
-
 
 @tool("ip-owner", "origin", "IP address owner", "network", "Which network, organisation and country an IP address is registered to (RDAP)",
       line("ip", "IP address"), network=True)
@@ -291,7 +275,6 @@ def ip_owner(ip):
     rows += [(e.get("eventAction", ""), e.get("eventDate", "")[:10]) for e in j.get("events", [])]
     return table(rows)
 
-
 @tool("mac-vendor", "maker", "MAC vendor", "network", "Which company made a network card, from its MAC address", line("mac", "MAC address"), network=True)
 def mac_vendor(mac):
     m = re.sub(r"[^0-9a-fA-F]", "", required(mac, "MAC address"))
@@ -305,7 +288,6 @@ def mac_vendor(mac):
     vendor = data.decode(errors="replace").strip() if code == 200 else "unknown"
     return table([("prefix", ":".join(m[i:i + 2] for i in range(0, 6, 2)).lower()), ("vendor", vendor),
                   ("multicast", "yes" if first & 1 else "no")]) + note
-
 
 @tool("ip-geo", "atlas", "IP location", "network", "Approximate country, city, time zone and network of an IP address (empty: your own)",
       line("ip", "IP address (empty: mine)"), network=True)
@@ -344,7 +326,6 @@ def ip_geo(ip):
                 ("time zone", j.get("timezone") or "–"), ("network", j.get("org") or "–"), ("hostname", j.get("hostname") or "–"),
                 ("source", "ipinfo.io")]
     return table(rows) + "\n\nIP locations are estimates at city level at best; for mobile and VPN addresses often only the country is right"
-
 
 @tool("http-timing", "stopwatch", "HTTP timing", "network", "Where the time goes: DNS, connect, TLS, first byte and download",
       line("url", "URL"), network=True)
@@ -393,7 +374,6 @@ def http_timing(url):
     return (f"{status} · {info[0][4][0]} · {total / 1024:.1f} KB\n\n" + table(rows) +
             f"\n\ntotal {whole * 1000:.1f} ms (one request, no redirects followed)")
 
-
 @tool("pcap", "sediment", "Packet capture summary", "network", "Protocols, top conversations, DNS lookups, web hosts and TLS names in a .pcap file, with tshark",
       path("path", "Capture (.pcap, .pcapng)"))
 def pcap_summary(path):
@@ -434,11 +414,9 @@ def pcap_summary(path):
         out += "\n\n! readable by anyone on the path: " + ", ".join((["plain HTTP"] if http else []) + clear)
     return out
 
-
 DNSBLS = [("zen.spamhaus.org", "Spamhaus ZEN"), ("bl.spamcop.net", "SpamCop"), ("b.barracudacentral.org", "Barracuda"),
           ("psbl.surriel.com", "PSBL"), ("dnsbl-1.uceprotect.net", "UCEPROTECT 1"), ("ix.dnsbl.manitu.net", "NiX Spam"),
           ("dnsbl.dronebl.org", "DroneBL"), ("all.s5h.net", "s5h"), ("bl.mailspike.net", "Mailspike")]
-
 
 @tool("blocklists", "pillory", "IP blocklists", "network",
       "Whether an IP (your mail server, your home IP) is on spam blocklists (DNSBL), is a Tor exit or in Spamhaus DROP",
@@ -498,7 +476,6 @@ def blocklists(target):
     listed = [r for r in rows if r[1].startswith(("LISTED", "YES"))]
     return f"{ip}: " + (f"on {len(listed)} list{'s' if len(listed) > 1 else ''}" if listed else "clean") + "\n\n" + table(rows, ("list", "result"))
 
-
 @tool("ipv6", "hexad", "IPv6 inspector", "network", "Full and short form, type and scope, reverse DNS name, and the MAC or IPv4 address hidden inside",
       line("address", "IPv6 address"))
 def ipv6_inspect(address):
@@ -531,9 +508,7 @@ def ipv6_inspect(address):
     rows.append(("network /64", str(ipaddress.IPv6Network(f"{ip}/64", strict=False))))
     return table(rows)
 
-
 ARP_LINE = re.compile(r"(\d{1,3}(?:\.\d{1,3}){3})\D.*?([0-9a-fA-F]{2}(?:[:-][0-9a-fA-F]{2}){5})")
-
 
 def _gateway() -> str:
     try:
@@ -544,7 +519,6 @@ def _gateway() -> str:
     except (OSError, ValueError):
         pass
     return ""
-
 
 @tool("arp-check", "doublet", "ARP conflict check", "network",
       "One hardware address answering for several IPs, above all the router's: the sign of ARP spoofing (a man in the middle) or an IP conflict",
@@ -585,11 +559,9 @@ def arp_check(data):
         out += "\n\nSomeone may be reading your traffic. Unplug unknown devices, compare with the router's own MAC on its label, use a VPN meanwhile."
     return out
 
-
 DNS_NAMES = {"1.1.1.1": "Cloudflare", "1.0.0.1": "Cloudflare", "8.8.8.8": "Google", "8.8.4.4": "Google", "9.9.9.9": "Quad9",
              "149.112.112.112": "Quad9", "208.67.222.222": "OpenDNS", "208.67.220.220": "OpenDNS", "100.100.100.100": "Tailscale MagicDNS",
              "94.140.14.14": "AdGuard", "94.140.15.15": "AdGuard", "127.0.0.53": "systemd-resolved (local stub)"}
-
 
 def _dns_owner(ip: str) -> str:
     if ip in DNS_NAMES:
@@ -610,10 +582,8 @@ def _dns_owner(ip: str) -> str:
         return "Tailscale device (or carrier-grade NAT)"
     return "your network (router, Pi-hole...)" if a.is_private else "internet provider or other"
 
-
 def _dot_on(resolvectl: str) -> bool:
     return "+DNSOverTLS" in resolvectl or bool(re.search(r"DNSOverTLS setting:\s*(yes|opportunistic)", resolvectl))
-
 
 def _resolver_rows(resolv: str, resolvectl: str) -> tuple[list, list]:
     servers = re.findall(r"^\s*nameserver\s+(\S+)", resolv, re.MULTILINE)
@@ -628,7 +598,6 @@ def _resolver_rows(resolv: str, resolvectl: str) -> tuple[list, list]:
         raise ToolError("No DNS servers found")
     srv = [(s.split("#")[0], _dns_owner(s.split("#")[0]), s.split("#")[1] if "#" in s else "") for s in servers]
     return srv, rows
-
 
 @tool("dns-setup", "switchboard", "DNS setup", "network", "Which DNS servers this machine really asks, who runs them, and whether the lookups are encrypted")
 def dns_setup():
@@ -655,7 +624,6 @@ def dns_setup():
         out += "\n\nLookups travel in plain text. To encrypt: set DNSOverTLS=yes and a DNS=1.1.1.1#cloudflare-dns.com in /etc/systemd/resolved.conf"
     return out
 
-
 PORTS = {20: ("ftp-data", "FTP data"), 21: ("ftp", "FTP, plain text logins"), 22: ("ssh", "SSH remote shell"), 23: ("telnet", "Telnet, plain text, never expose"),
          25: ("smtp", "mail between servers"), 53: ("dns", "DNS"), 67: ("dhcp", "DHCP server"), 68: ("dhcp", "DHCP client"), 69: ("tftp", "TFTP, no auth"),
          80: ("http", "web"), 110: ("pop3", "mail download, plain"), 123: ("ntp", "time sync"), 135: ("msrpc", "Windows RPC, keep internal"),
@@ -674,7 +642,6 @@ PORTS = {20: ("ftp-data", "FTP data"), 21: ("ftp", "FTP, plain text logins"), 22
          9000: ("dev", "Portainer, PHP-FPM, MinIO"), 9090: ("prometheus", "Prometheus, Cockpit"), 9100: ("jetdirect", "printer raw / node exporter"),
          9200: ("elasticsearch", "Elasticsearch, often left open"), 11211: ("memcached", "Memcached, abused for DDoS"), 25565: ("minecraft", "Minecraft server"),
          27017: ("mongodb", "MongoDB, often left open"), 41641: ("tailscale", "Tailscale WireGuard"), 51820: ("wireguard", "WireGuard VPN")}
-
 
 @tool("port-lookup", "berth", "Port lookup", "network", "What runs on a port number, or which port a service uses, and whether it is risky to expose, offline",
       line("data", "Port, range or service (445, 8000-8100, redis)"))
@@ -704,7 +671,6 @@ def port_lookup(data):
     risky = ("never expose", "keep internal", "no auth", "plain", "weak", "left open", "abused", "brute")
     rows = [(p, PORTS[p][0], PORTS[p][1], "!" if any(r in PORTS[p][1] for r in risky) else "") for p in hits]
     return table(rows, ("port", "service", "what", "risk")) if rows else "No common service in that range"
-
 
 @tool("wireguard", "conduit", "WireGuard config check", "network", "Peers, allowed IPs, full or split tunnel, overlapping routes, keepalive and DNS of a wg0.conf, keys never shown",
       path("path", "WireGuard .conf file"))
@@ -756,7 +722,6 @@ def wireguard(path):
                   ("MTU", iface.get("mtu", "auto")), ("peers", len(peers))])
     out = head + "\n\n" + (table(rows, ("peer", "endpoint", "allowed IPs", "tunnel", "keepalive", "preshared")) if rows else "No peers")
     return out + "\n\n" + ("\n".join(f"! {n}" for n in notes) if notes else "Looks fine")
-
 
 @tool("compose-audit", "quarry", "Docker Compose audit", "network", "Risky settings in a docker-compose.yml: privileged, docker.sock, ports open on every interface, host network, :latest, passwords in plain text",
       path("path", "docker-compose.yml"))
@@ -812,7 +777,6 @@ def compose_audit(path):
     rows.sort(key=lambda r: (order[r[2]], int(r[0])))
     head = f"{services} services, {len(rows)} findings\n\n"
     return head + (table(rows, ("line", "service", "risk", "what")) if rows else "Nothing risky found")
-
 
 @tool("dockerfile-audit", "hull", "Dockerfile audit", "network", "Risky lines in a Dockerfile: root user, unpinned base images, curl | sh, secrets in ENV/ARG, ADD from a URL, COPY . without .dockerignore",
       path("path", "Dockerfile"))
@@ -888,13 +852,11 @@ def dockerfile_audit(path):
     rows.sort(key=lambda r: (order[r[1]], int(r[0])))
     return f"{len(lines)} instructions, {len(rows)} finding{'s' * (len(rows) != 1)}\n\n" + table(rows, ("line", "level", "finding"))
 
-
 def _ip(s):
     try:
         return ipaddress.ip_address(s.strip())
     except ValueError:
         raise ToolError(f"Invalid IP address: {s.strip()}") from None
-
 
 @tool("ip-range", "tiler", "IP range to CIDR", "network", "Turn ranges like 10.0.0.5-10.0.0.20 into the fewest CIDR blocks, and merge a list of networks",
       text("data", "Ranges, networks or addresses, one per line", "10.0.0.5-10.0.0.20\n192.168.1.0/25\n192.168.1.128/25"))
@@ -925,9 +887,7 @@ def ip_range(data):
                 [(str(n), str(n[0]), str(n[-1]), f"{n.num_addresses:,}") for n in merged], ("CIDR", "first", "last", "addresses")))
     return "\n\n".join(out)
 
-
 NGINX_WEAK = re.compile(r"\b(RC4|DES|3DES|MD5|NULL|EXPORT|aNULL|eNULL)\b")
-
 
 @tool("nginx-audit", "rampart", "nginx audit", "network", "Risky settings in an nginx config: old TLS, directory listing, the alias off-by-slash, missing security headers, version banner",
       text("data", "nginx config text (empty = read /etc/nginx)"))
@@ -983,7 +943,6 @@ def nginx_audit(data):
     rows.sort(key=lambda r: order[r[1]])
     return f"{len(files)} file{'s' * (len(files) != 1)} read\n\n" + table(rows, ("where", "level", "finding"))
 
-
 def _curl_parse(cmd):
     import shlex
 
@@ -1038,7 +997,6 @@ def _curl_parse(cmd):
         r["method"] = "POST" if (r["data"] or r["form"] or r["json"] is not None) and not r["get"] else "GET"
     return r
 
-
 @tool("curl-convert", "interpreter", "curl to code", "network", "Turn a curl command (copied from the browser's network tab) into Python requests and JavaScript fetch code",
       text("data", "curl command"))
 def curl_convert(data):
@@ -1087,11 +1045,9 @@ def curl_convert(data):
         notes.append("-k turned off certificate checks (verify=False); fetch cannot do that")
     return out + ("\n\n" + "\n".join(f"! {n}" for n in notes) if notes else "")
 
-
 ACCESS_LINE = re.compile(r'(\S+) \S+ \S+ \[([^\]]+)\] "(\S+) (\S+)[^"]*" (\d{3}) (\d+|-)(?: "([^"]*)" "([^"]*)")?')
 PROBES = re.compile(r"wp-login|wp-admin|xmlrpc|/\.env|/\.git|phpmyadmin|/cgi-bin|\.php\b|/admin|/actuator|/server-status|/\.aws|/boaform|/HNAP1|/shell|/vendor/phpunit|\.\./", re.I)
 BOTS = re.compile(r"bot|crawl|spider|curl|wget|python|go-http|zgrab|masscan|nmap|scan|httpx|nuclei", re.I)
-
 
 @tool("access-log", "footfall", "Web server access log", "network", "An nginx, Apache or Caddy access log in combined format: top visitors, pages, status codes, busiest hours, bots and scanners probing for weak spots",
       path("path", "Access log file"))
@@ -1139,8 +1095,6 @@ def access_log(path):
         out += "No requests for typical attack paths."
     return out.rstrip()
 
-
-
 @tool("ntp", "drift", "Clock drift", "network", "How far this machine's clock is from a time server (NTP), with delay and stratum",
       line("server", "Time server", "pool.ntp.org"), network=True)
 def ntp(server):
@@ -1179,8 +1133,6 @@ def ntp(server):
     sign = "ahead" if offset < 0 else "behind"
     return table([("server", f"{host} ({ip})"), ("offset", f"{abs(offset) * 1000:.1f} ms {sign}"), ("verdict", verdict),
                   ("round trip", f"{delay * 1000:.1f} ms"), ("stratum", stratum), ("reference", ref_id or "?")])
-
-
 
 @tool("dns-race", "racetrack", "DNS resolver race", "network", "Which DNS resolver answers fastest from here: your own, Cloudflare, Google, Quad9 and others",
       line("domain", "Name to look up", "example.com"), line("extra", "Another resolver IP to include (optional)"), network=True)
@@ -1228,11 +1180,9 @@ def dns_race(domain, extra):
     head = f"Fastest: {ok[0][0]} ({ok[0][1]})\n\n" if ok else ""
     return head + table(rows, ("resolver", "address", "cached", "uncached", "answer")) + "\n\ncached = best of two lookups of the name, uncached = a random name the resolver cannot have stored"
 
-
 LAYERS = {"pppoe": (8, "PPPoE (DSL, many fibre lines)"), "6in4": (20, "IPv6-in-IPv4 tunnel"), "gre": (24, "GRE over IPv4"),
           "vxlan": (50, "VXLAN over IPv4"), "wireguard": (60, "WireGuard over IPv4"), "wireguard6": (80, "WireGuard over IPv6"),
           "ipsec": (73, "IPsec ESP tunnel, AES-GCM (about)"), "openvpn": (69, "OpenVPN UDP, AES-GCM (about)"), "ipip": (20, "IP-in-IP")}
-
 
 @tool("mtu", "girth", "MTU calculator", "network", "What fits through stacked tunnels and links: inner MTU and TCP MSS after PPPoE, WireGuard, IPsec, VXLAN and others",
       line("mtu", "Outer MTU", "1500"), line("layers", "Layers from outside in, comma separated (pppoe, wireguard, wireguard6, ipsec, openvpn, vxlan, gre, 6in4, ipip)", "pppoe, wireguard"))
@@ -1253,7 +1203,6 @@ def mtu(mtu, layers):
     if cur < 1280:
         out += "\n\nBelow 1280: IPv6 will not work inside this tunnel."
     return out
-
 
 @tool("bdp", "reservoir", "Bandwidth-delay", "network", "How big a TCP window a link needs, what one connection can reach at this latency, and what packet loss costs",
       line("bandwidth", "Bandwidth (Mbit/s)", "1000"), line("rtt", "Round trip (ms)", "30"), line("loss", "Packet loss (%)", "0"))
@@ -1276,3 +1225,308 @@ def bdp(bandwidth, rtt, loss):
         mathis = 1460 * 8 / (ms / 1000) * 1.22 / (lost / 100) ** 0.5 / 1e6
         rows.append(("one connection with this loss (Mathis)", f"{min(mbit, mathis):.1f} Mbit/s"))
     return table(rows)
+
+
+NET_PERMISSION = ("allowed", "I own this target or have written permission to test it", "no", "yes")
+
+
+def _net_ok(v: str):
+    if v != "yes":
+        raise ToolError("Only probe systems you own or have written permission to test. Set the permission field to yes.")
+
+
+FLAG_BITS = [("URG", 0x20, "urgent"), ("ACK", 0x10, "acknowledges data"), ("PSH", 0x08, "push to the app"),
+             ("RST", 0x04, "reset: connection refused or torn down"), ("SYN", 0x02, "start a connection"), ("FIN", 0x01, "no more data")]
+FLAG_ALIAS = {"U": "URG", "A": "ACK", "P": "PSH", "R": "RST", "S": "SYN", "F": "FIN"}
+
+
+@tool("tcp-flags", "semaphore", "TCP flags", "network",
+      "Read a set of TCP flags (SYN ACK …, a letters string like SA, or a number) and say what the packet means and which nmap scan sends it",
+      line("flags", "Flags, e.g. SYN ACK, SA, or 0x12", "SYN ACK"))
+def tcp_flags(flags):
+    s = required(flags, "flags").strip()
+    val = 0
+    if re.fullmatch(r"(0x)?[0-9a-fA-F]+", s) and not re.fullmatch(r"[sSaApPrRfFuU]+", s):
+        val = int(s, 16) if s.lower().startswith("0x") else int(s, 16 if re.search(r"[a-fA-F]", s) else 10)
+    else:
+        words = re.split(r"[\s,|+]+", s.upper())
+        for w in words:
+            w = FLAG_ALIAS.get(w, w)
+            bit = next((b for n, b, _ in FLAG_BITS if n == w), None)
+            if bit is None and len(w) > 1 and all(c in FLAG_ALIAS for c in w):
+                for c in w:
+                    val |= next(b for n, b, _ in FLAG_BITS if n == FLAG_ALIAS[c])
+            elif bit is None:
+                raise ToolError(f"Unknown flag: {w}. Use SYN ACK FIN RST PSH URG, letters like SA, or a number")
+            else:
+                val |= bit
+    on = [(n, d) for n, b, d in FLAG_BITS if val & b]
+    rows = [(n, "set", d) for n, d in on] or [("—", "none", "no flags set")]
+    setnames = {n for n, _ in on}
+    verdict = ("NULL scan: no flags, slips past simple filters" if not setnames else
+               "XMAS scan: FIN+PSH+URG" if setnames == {"FIN", "PSH", "URG"} else
+               "FIN scan" if setnames == {"FIN"} else
+               "SYN: a connection request, or an nmap SYN (-sS) scan" if setnames == {"SYN"} else
+               "SYN-ACK: the server accepts (port open)" if setnames == {"SYN", "ACK"} else
+               "RST-ACK: the port is closed" if setnames == {"RST", "ACK"} else
+               "connection teardown (FIN-ACK)" if setnames == {"FIN", "ACK"} else
+               "normal data/ACK packet" if setnames == {"ACK"} or setnames == {"PSH", "ACK"} else
+               "unusual combination")
+    return f"0x{val:02x} = {'+'.join(setnames) or 'none'}\n\n" + table(rows, ("flag", "state", "meaning")) + "\n\n" + verdict
+
+
+SEC_HEADERS = {
+    "strict-transport-security": ("HSTS", "forces https; include a long max-age"),
+    "content-security-policy": ("CSP", "limits where scripts and content may load from"),
+    "x-content-type-options": ("nosniff", "stops the browser guessing a file's type"),
+    "x-frame-options": ("clickjacking", "or use CSP frame-ancestors"),
+    "referrer-policy": ("referrer leak", "controls what URL is sent to other sites"),
+    "permissions-policy": ("feature policy", "turns off camera, mic, geolocation and so on"),
+    "cross-origin-opener-policy": ("COOP", "isolates the page from other windows"),
+}
+
+
+@tool("header-audit", "frisk", "HTTP header audit", "network",
+      "Grade a set of HTTP response headers you paste in (for example from curl -I): missing security headers, version leaks and loose CORS, all offline",
+      text("data", "Pasted response headers"))
+def header_audit(data):
+    headers = {}
+    for ln in required(data, "headers").splitlines():
+        if ":" in ln and not ln.startswith(("HTTP/", "GET ", "HEAD ")):
+            k, v = ln.split(":", 1)
+            headers[k.strip().lower()] = v.strip()
+    if not headers:
+        raise ToolError("No 'Key: value' headers found. Paste the response headers, e.g. from curl -I")
+    good, issues = [], []
+    for h, (label, why) in SEC_HEADERS.items():
+        if h in headers:
+            good.append(label)
+        else:
+            issues.append(f"missing {h}: {why}")
+    hsts = headers.get("strict-transport-security", "")
+    if hsts:
+        m = re.search(r"max-age=(\d+)", hsts)
+        if not m or int(m[1]) < 15552000:
+            issues.append("HSTS max-age is short: use at least 15552000 (6 months)")
+    for leak in ("server", "x-powered-by", "x-aspnet-version", "x-generator"):
+        if leak in headers and re.search(r"\d", headers[leak]):
+            issues.append(f"{leak} leaks a version: {headers[leak]}")
+    if headers.get("access-control-allow-origin") == "*" and headers.get("access-control-allow-credentials", "").lower() == "true":
+        issues.append("CORS allows any origin with credentials: any site could read logged-in data")
+    for sc in [v for k, v in headers.items() if k == "set-cookie"]:
+        low = sc.lower()
+        miss = [f for f in ("secure", "httponly") if f not in low] + (["samesite"] if "samesite" not in low else [])
+        if miss:
+            issues.append(f"cookie missing {', '.join(miss)}: {sc.split(';')[0]}")
+    score = max(0, len(good) - len([i for i in issues if i.startswith('missing')]))
+    out = [f"Protected: {', '.join(good) if good else 'none of the usual headers'}"]
+    out.append(("Fix:\n" + "\n".join(f"  ✗ {i}" for i in issues)) if issues else "✓ Nothing obvious to fix")
+    return "\n\n".join(out)
+
+
+@tool("subnet-split", "partition", "Split a network", "network",
+      "Divide a network into equal subnets: give a smaller prefix (e.g. /26) or how many pieces you need",
+      line("network", "Network, e.g. 10.0.0.0/24"), line("into", "New prefix (/26) or a count (4)", "/26"))
+def subnet_split(network, into):
+    try:
+        net = ipaddress.ip_network(required(network, "network").strip(), strict=False)
+    except ValueError as e:
+        raise ToolError(f"Not a network: {e}") from None
+    t = required(into, "target").strip().lstrip("/")
+    if t.isdigit() and "/" not in into and int(t) <= net.max_prefixlen and not (1 <= int(t) <= 24 and int(t) < net.prefixlen):
+        newpre = int(t)
+    elif into.strip().startswith("/") or (t.isdigit() and int(t) >= net.prefixlen):
+        newpre = int(t)
+    else:
+        count = int(t) if t.isdigit() else 0
+        if count < 1:
+            raise ToolError("Give a new prefix like /26 or a piece count like 4")
+        bits = (count - 1).bit_length()
+        newpre = net.prefixlen + max(bits, 1 if count > 1 else 0)
+    if newpre < net.prefixlen:
+        raise ToolError("The new prefix must be longer (smaller network) than the original")
+    if newpre - net.prefixlen > 16:
+        raise ToolError("That would make more than 65536 subnets: choose a larger prefix")
+    subs = list(net.subnets(new_prefix=newpre))
+    rows = [(str(s), str(s.network_address), str(s.broadcast_address), f"{s.num_addresses}") for s in subs[:256]]
+    tail = f"\n… and {len(subs) - 256} more" if len(subs) > 256 else ""
+    return f"{net} → {len(subs)} subnets of /{newpre}\n\n" + table(rows, ("subnet", "first", "last", "addresses")) + tail
+
+
+@tool("cidr-merge", "coalesce", "Merge CIDRs", "network",
+      "Collapse a messy list of IP addresses and ranges into the fewest CIDR blocks that cover them",
+      text("data", "IPs and CIDRs, one per line"))
+def cidr_merge(data):
+    nets = []
+    bad = []
+    for raw in required(data, "addresses").splitlines():
+        s = raw.strip()
+        if not s:
+            continue
+        try:
+            if "-" in s and "/" not in s:
+                a, b = (x.strip() for x in s.split("-", 1))
+                nets += list(ipaddress.summarize_address_range(ipaddress.ip_address(a), ipaddress.ip_address(b)))
+            else:
+                nets.append(ipaddress.ip_network(s, strict=False))
+        except ValueError:
+            bad.append(s)
+    if not nets:
+        raise ToolError("No valid addresses found")
+    v4 = ipaddress.collapse_addresses([n for n in nets if n.version == 4])
+    v6 = ipaddress.collapse_addresses([n for n in nets if n.version == 6])
+    merged = list(v4) + list(v6)
+    total = sum(n.num_addresses for n in merged)
+    out = [f"{len(nets)} inputs → {len(merged)} blocks covering {total} addresses", "\n".join(str(n) for n in merged)]
+    if bad:
+        out.append("Skipped: " + ", ".join(bad[:10]))
+    return "\n\n".join(out)
+
+
+def _nmap_open(xml_text: str) -> dict:
+    from xml.etree import ElementTree
+    try:
+        root = ElementTree.fromstring(xml_text)
+    except ElementTree.ParseError:
+        raise ToolError("Not readable nmap XML (run nmap with -oX)") from None
+    hosts = {}
+    for h in root.iter("host"):
+        a = h.find("address")
+        addr = a.get("addr") if a is not None else "?"
+        ports = {}
+        for p in h.iter("port"):
+            st = p.find("state")
+            if st is not None and st.get("state") == "open":
+                svc = p.find("service")
+                name = svc.get("name", "") if svc is not None else ""
+                ver = " ".join(x for x in (svc.get("product"), svc.get("version")) if x) if svc is not None else ""
+                ports[f"{p.get('portid')}/{p.get('protocol')}"] = (name, ver)
+        hosts[addr] = ports
+    return hosts
+
+
+@tool("nmap-grep", "dragnet", "Read an nmap scan", "network",
+      "Turn an nmap XML file (nmap -oX) into a clean table of hosts, open ports, services and versions",
+      line("path", "nmap XML file"))
+def nmap_grep(path):
+    p = file(path, 50_000_000)
+    hosts = _nmap_open(p.read_text(errors="replace"))
+    rows = []
+    for addr, ports in sorted(hosts.items()):
+        for n, (port, (svc, ver)) in enumerate(sorted(ports.items(), key=lambda x: int(x[0].split("/")[0]))):
+            rows.append((addr if n == 0 else "", port, svc, ver[:50]))
+    if not rows:
+        return "No open ports in that scan"
+    return f"{len(rows)} open ports on {sum(1 for p in hosts.values() if p)} hosts\n\n" + table(rows, ("host", "port", "service", "version"))
+
+
+@tool("nmap-diff", "stakeout", "Compare two nmap scans", "network",
+      "Compare an old and a new nmap XML scan: which ports and hosts opened, which closed — for watching a target over time",
+      line("old", "Older nmap XML file"), line("new", "Newer nmap XML file"))
+def nmap_diff(old, new):
+    a = _nmap_open(file(old, 50_000_000).read_text(errors="replace"))
+    b = _nmap_open(file(new, 50_000_000).read_text(errors="replace"))
+    lines = []
+    for host in sorted(set(a) | set(b)):
+        ap, bp = set(a.get(host, {})), set(b.get(host, {}))
+        opened, closed = bp - ap, ap - bp
+        if host not in a and bp:
+            lines.append(f"+ new host {host}: {', '.join(sorted(bp))}")
+        elif host not in b and ap:
+            lines.append(f"- host gone {host}")
+        else:
+            for p in sorted(opened):
+                svc = b[host][p][0]
+                lines.append(f"+ {host} {p} opened ({svc})" if p else f"+ {host} {p} opened")
+            for p in sorted(closed):
+                lines.append(f"- {host} {p} closed")
+    if not lines:
+        return "No change: the same hosts and open ports in both scans"
+    return f"{sum(l[0] == '+' for l in lines)} opened, {sum(l[0] == '-' for l in lines)} closed\n\n" + "\n".join(lines)
+
+
+@tool("banner-grab", "eavesdrop", "Grab a service banner", "network",
+      "Connect to a host and port and read the banner the service sends, optionally after a line you send (e.g. HEAD / HTTP/1.0)",
+      line("target", "host:port", "example.com:22"), line("send", "Line to send first (optional)"),
+      choice(*NET_PERMISSION), network=True)
+def banner_grab(target, send, allowed):
+    _net_ok(allowed)
+    s = required(target, "target").strip()
+    m = re.fullmatch(r"\[?([^\]]+?)\]?:(\d{1,5})", s)
+    if not m:
+        raise ToolError("Give host:port, e.g. example.com:22")
+    host, port = m[1], int(m[2])
+    if not 1 <= port <= 65535:
+        raise ToolError("Port must be between 1 and 65535")
+    try:
+        with socket.create_connection((host, port), timeout=6) as sock:
+            sock.settimeout(6)
+            if send.strip():
+                sock.sendall((send + "\r\n\r\n").encode(errors="ignore"))
+            elif port in (80, 8080, 8000):
+                sock.sendall(f"HEAD / HTTP/1.0\r\nHost: {host}\r\n\r\n".encode())
+            data = sock.recv(4096)
+    except OSError as e:
+        raise ToolError(f"Could not read a banner from {host}:{port} ({e})") from None
+    if not data:
+        return f"{host}:{port} connected but sent no banner"
+    text_ban = data.decode(errors="replace")
+    pretty = "\n".join(text_ban.splitlines()[:20])
+    return f"{host}:{port} — {len(data)} bytes\n\n{pretty}"
+
+
+@tool("zone-transfer", "scrivener", "DNS zone transfer", "network",
+      "Try a DNS zone transfer (AXFR) against a domain's name servers: a misconfigured server hands over every record at once",
+      line("domain", "Domain"), choice(*NET_PERMISSION), network=True)
+def zone_transfer(domain, allowed):
+    _net_ok(allowed)
+    import dns.query
+    import dns.resolver
+    import dns.zone
+    from .domain import _domain
+    d = _domain(domain)
+    try:
+        ns = [str(r.target).rstrip(".") for r in dns.resolver.resolve(d, "NS")]
+    except Exception as e:
+        raise ToolError(f"Could not find the name servers for {d} ({e})") from None
+    out = []
+    for server in ns:
+        try:
+            ip = str(dns.resolver.resolve(server, "A")[0])
+            z = dns.zone.from_xfr(dns.query.xfr(ip, d, timeout=8))
+            names = [z[n].to_text(n) for n in z.nodes.keys()]
+            out.append(f"✗ {server} ({ip}) ALLOWED the transfer — {len(names)} records exposed:\n" + "\n".join(names[:200]))
+        except Exception as e:
+            out.append(f"✓ {server}: refused ({type(e).__name__})")
+    return f"AXFR against {d}\n\n" + "\n\n".join(out)
+
+
+@tool("reverse-sweep", "rollcall", "Reverse DNS sweep", "network",
+      "Ask for the PTR name of every address in a small range (up to /24): a quick map of what lives on a subnet",
+      line("range", "CIDR up to /24, e.g. 192.168.1.0/24"), choice(*NET_PERMISSION), network=True)
+def reverse_sweep(range, allowed):
+    _net_ok(allowed)
+    import dns.resolver
+    import dns.reversename
+    try:
+        net = ipaddress.ip_network(required(range, "range").strip(), strict=False)
+    except ValueError as e:
+        raise ToolError(f"Not a network: {e}") from None
+    if net.num_addresses > 256:
+        raise ToolError("At most 256 addresses (/24 or smaller)")
+    res = dns.resolver.Resolver()
+    res.lifetime = res.timeout = 3
+
+    def ptr(ip):
+        try:
+            return str(ip), str(res.resolve(dns.reversename.from_address(str(ip)), "PTR")[0]).rstrip(".")
+        except Exception:
+            return str(ip), None
+    rows = []
+    with ThreadPoolExecutor(max_workers=32) as ex:
+        for ip, name in ex.map(ptr, net.hosts()):
+            if name:
+                rows.append((ip, name))
+    if not rows:
+        return f"No PTR names answered in {net}"
+    return f"{len(rows)} names in {net}\n\n" + table(rows, ("address", "name"))

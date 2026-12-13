@@ -5,12 +5,17 @@ import json
 import os
 import re
 import tempfile
+import urllib.error
+import urllib.parse
+import urllib.request
 from collections import Counter
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 from xml.etree import ElementTree
 
 from ..external import call
+from .domain import UA, _domain
+from .machine import SECRETS
 from ..tool import (
     ToolError,
     choice,
@@ -41,11 +46,9 @@ index.bak index.old xmlrpc.php user users account accounts register signup signi
 jenkins grafana kibana prometheus traefik portainer adminer elmah.axd trace.axd .vscode .idea id_rsa id_rsa.pub .ssh .bash_history
 .npmrc .pypirc .aws/credentials""".split()
 
-
 def _allowed(value: str):
     if value != "yes":
         raise ToolError("Only scan systems you own or have written permission to test. Set the permission field to yes to confirm.")
-
 
 def _host(value: str, allow_cidr: bool = False) -> str:
     v = required(value, "target").strip()
@@ -69,7 +72,6 @@ def _host(value: str, allow_cidr: bool = False) -> str:
         raise ToolError(f"Not a host name or IP address: {value.strip()}")
     return v.lower()
 
-
 def _host_port(value: str, default: int) -> tuple[str, int]:
     v = required(value, "target").strip()
     if "://" in v:
@@ -81,7 +83,6 @@ def _host_port(value: str, default: int) -> tuple[str, int]:
     if not 1 <= p <= 65535:
         raise ToolError("Port must be between 1 and 65535")
     return _host(host), p
-
 
 def _url(value: str) -> str:
     v = required(value, "URL").strip()
@@ -95,10 +96,8 @@ def _url(value: str) -> str:
     _host(u.hostname)
     return v
 
-
 def _sev(s: str) -> int:
     return SEVERITY_ORDER.get((s or "unknown").lower(), 6)
-
 
 @tool("nmap", "sonar", "Port and service scan", "security", "Open ports, services and versions with nmap, read from its XML output",
       line("target", "Host, IP or network (up to /24)"),
@@ -131,7 +130,6 @@ def nmap_scan(target, profile, allowed):
     if not rows:
         return f"No open ports found on {t}{took} (or the host filters everything)"
     return f"{len(rows)} open ports on {hosts} host{'s' if hosts != 1 else ''}{took}\n\n" + table(rows, ("host", "port", "service", "version"))
-
 
 @tool("testssl", "temper", "TLS audit", "security", "Protocols, ciphers, certificate and known TLS weaknesses of a server, graded with testssl.sh",
       line("target", "Host or host:port", ""), choice(*PERMISSION), network=True)
@@ -166,7 +164,6 @@ def tls_audit(target, allowed):
         out_text += "\n\nNo weaknesses reported"
     return out_text
 
-
 @tool("sslscan", "cipher", "TLS ciphers", "security", "Quick list of protocols and ciphers a server accepts, weak ones marked, with sslscan",
       line("target", "Host or host:port"), choice(*PERMISSION), network=True)
 def tls_ciphers(target, allowed):
@@ -189,7 +186,6 @@ def tls_ciphers(target, allowed):
                   ("heartbleed", "VULNERABLE on " + ", ".join(hb) if hb else "not vulnerable")])
     weak = sum(1 for r in rows if r[4])
     return head + f"\n\n{len(rows)} ciphers accepted, {weak} weak\n\n" + table(rows, ("protocol", "cipher", "bits", "strength", ""))
-
 
 @tool("ssh-audit", "handshake", "SSH audit", "security", "Key exchange, host keys, ciphers and MACs of an SSH server with what to remove, via ssh-audit",
       line("target", "Host or host:port"), choice(*PERMISSION), network=True)
@@ -216,7 +212,6 @@ def ssh_audit(target, allowed):
     if cves:
         out += "\n\nKnown vulnerabilities of this version\n" + table(cves, ("CVE", "CVSS", "description"))
     return out
-
 
 @tool("nuclei", "sweep", "Vulnerability templates", "security",
       "Known vulnerabilities, exposures and misconfigurations of a website with nuclei templates (no DoS, fuzzing or brute force)",
@@ -263,7 +258,6 @@ def nuclei_scan(url, severity, depth, allowed):
     return (", ".join(f"{n} {s}" for s, n in sorted(counts.items(), key=lambda kv: _sev(kv[0]))) + "\n\n"
             + table(rows, ("severity", "template", "name", "where")))
 
-
 @tool("nikto", "probe", "Web server check", "security", "Outdated server software, risky files and missing hardening on a web server, with nikto (DoS tests off)",
       line("url", "Website"), choice(*PERMISSION), network=True)
 def nikto_scan(url, allowed):
@@ -285,7 +279,6 @@ def nikto_scan(url, allowed):
             rows.append((v.get("method", ""), v.get("url", "")[:50], v.get("msg", "")[:100]))
     out_text = table(head, ("host", "ip", "port", "server"))
     return out_text + (f"\n\n{len(rows)} findings\n\n" + table(rows, ("method", "path", "finding")) if rows else "\n\nNo findings")
-
 
 @tool("ffuf", "tunnel", "Hidden paths", "security", "Forgotten files and folders on your website (backups, .git, admin panels) with ffuf",
       line("url", "Website"), choice("wordlist", "Word list", "built-in (150 common paths)", "SecLists common.txt", "SecLists raft-medium-directories"),
@@ -326,7 +319,6 @@ def ffuf_scan(url, wordlist, extensions, allowed):
         out_text += "\n\n! should not be public: " + ", ".join(risky)
     return out_text
 
-
 @tool("whatweb", "badge", "Web technologies", "security", "Server, framework, CMS, libraries and their versions behind a website, with whatweb",
       line("url", "Website"), choice(*PERMISSION), network=True)
 def whatweb_scan(url, allowed):
@@ -348,7 +340,6 @@ def whatweb_scan(url, allowed):
         raise ToolError("whatweb recognised nothing")
     return table(rows, ("status", "page", "technology", "details"))
 
-
 @tool("wafw00f", "shield", "Firewall detection", "security", "Whether a website sits behind a web application firewall or CDN, and which one",
       line("url", "Website"), choice(*PERMISSION), network=True)
 def waf_detect(url, allowed):
@@ -365,7 +356,6 @@ def waf_detect(url, allowed):
     if not rows:
         raise ToolError("wafw00f produced no result")
     return table(rows, ("site", "firewall", "product", "maker"))
-
 
 @tool("trivy", "triage", "Vulnerable dependencies", "security",
       "Known CVEs in a project's dependencies, plus leaked secrets and risky Dockerfile or Terraform settings, with trivy",
@@ -404,7 +394,6 @@ def trivy_scan(folder, scan):
         parts.append(f"{len(misconf)} misconfigurations\n\n" + table(sorted(misconf, key=lambda r: _sev(r[0])), ("severity", "file", "id", "problem")))
     return "\n\n".join(parts) if parts else f"Nothing found in {root} (no known vulnerable dependencies{'' if scanners == 'vuln' else ', secrets or misconfigurations'})"
 
-
 @tool("gitleaks", "informant", "Secrets in git history", "security",
       "Passwords, keys and tokens ever committed to a repository, even if deleted since, with gitleaks (values redacted)",
       folder("folder", "Repository or folder", "."), choice("mode", "Search", "whole git history", "current files only"))
@@ -427,7 +416,6 @@ def gitleaks_scan(folder, mode):
     kinds = Counter(r[0] for r in rows)
     return (f"{len(rows)} secrets: " + ", ".join(f"{n} {k}" for k, n in kinds.most_common()) + "\n\n" + table(rows, ("kind", "where", "commit", "date"))
             + "\n\nA secret in git history stays readable after deletion: revoke and replace it, then rewrite history if the repo is public.")
-
 
 @tool("lynis", "inspection", "Hardening audit", "security", "How well this Linux machine is hardened: warnings, suggestions and a score, with Lynis")
 def lynis_audit():
@@ -457,7 +445,6 @@ def lynis_audit():
         out += f"\n\n{len(suggestions)} suggestions\n" + table([(s[0], s[1][:100]) for s in suggestions[:60]])
     return out
 
-
 @tool("yara", "omen", "YARA scan", "security", "Match files against YARA rules, e.g. malware signatures you downloaded or wrote",
       path("rules", "Rules file (.yar)"), path("target", "File or folder to scan"))
 def yara_scan(rules, target):
@@ -472,7 +459,6 @@ def yara_scan(rules, target):
     by_rule = Counter(h[0] for h in hits)
     return (f"{len(hits)} matches\n\n" + table(by_rule.most_common(), ("rule", "files")) + "\n\n"
             + table([(h[0], h[1]) for h in hits[:300]], ("rule", "file")))
-
 
 @tool("checksec", "armor", "Binary hardening", "security", "Which exploit mitigations a program was built with: RELRO, canary, NX, PIE, FORTIFY, CFI",
       path("path", "Program or library"))
@@ -491,7 +477,6 @@ def checksec_file(path):
     rows = [(k.replace("_", " "), v.get("value", ""), mark.get(v.get("status", ""), v.get("status", ""))) for k, v in checks.items()]
     bad = [r[0] for r in rows if r[2] == "MISSING"]
     return table(rows, ("check", "value", "")) + (f"\n\nMissing: {', '.join(bad)}" if bad else "")
-
 
 SYSCTL = [
     ("kernel.kptr_restrict", ">=1", "hides kernel addresses from users"),
@@ -518,7 +503,6 @@ SYSCTL = [
     ("net.ipv4.conf.all.log_martians", "=1", "impossible packets are logged"),
 ]
 
-
 def _sysctl_ok(value: str, rule: str) -> bool:
     try:
         v = int(value.split()[0])
@@ -526,7 +510,6 @@ def _sysctl_ok(value: str, rule: str) -> bool:
         return False
     op, want = rule[:2] if rule.startswith(">=") else rule[:1], int(rule.lstrip(">="))
     return v >= want if op == ">=" else v == want
-
 
 @tool("sysctl", "bulwark", "Kernel hardening", "security", "Kernel and network settings (sysctl), lockdown and Secure Boot of this Linux machine, with the lines to fix them")
 def kernel_hardening():
@@ -563,7 +546,6 @@ def kernel_hardening():
         out += "\n".join(fixes)
     return out
 
-
 NORMAL_SUID = {"sudo", "su", "passwd", "chsh", "chfn", "newgrp", "gpasswd", "mount", "umount", "pkexec", "fusermount", "fusermount3", "ping",
                "unix_chkpwd", "polkit-agent-helper-1", "dbus-daemon-launch-helper", "ssh-keysign", "Xorg.wrap", "chage", "expiry", "crontab",
                "at", "sg", "newuidmap", "newgidmap", "mount.cifs", "mount.nfs", "ntfs-3g", "userhelper", "snap-confine", "chrome-sandbox",
@@ -576,7 +558,6 @@ GTFO = {"bash", "sh", "dash", "zsh", "fish", "ksh", "find", "vim", "vi", "nvim",
         "lua", "awk", "gawk", "nmap", "env", "cp", "mv", "tar", "zip", "docker", "node", "php", "tee", "dd", "chmod", "chown", "nice",
         "taskset", "strace", "gdb", "openssl", "wget", "curl", "rsync", "systemctl", "busybox", "ed", "sed", "socat", "nc", "ncat", "git",
         "make", "xargs", "timeout", "stdbuf", "ionice", "flock", "install", "base64", "xxd", "cat", "head", "tail", "rlwrap", "expect"}
-
 
 @tool("suid", "elevator", "SUID audit", "security", "Programs that run with root or group rights (SUID/SGID): unusual ones and known escape hatches flagged",
       folder("folder", "Where to look", "/usr"))
@@ -619,7 +600,6 @@ def suid_audit(folder):
     rows.sort(key=lambda r: (not r[3], r[2]))
     return f"{len(rows)} SUID/SGID programs, {flagged} worth a look\n\n" + table(rows, ("bits", "mode", "path", "note"))
 
-
 @tool("smb-shares", "cellar", "Shared folders", "security", "Windows and Samba shares a server offers to anyone without a password, and which ones can be read",
       line("target", "Server (NAS, PC, Pi)"), choice(*PERMISSION), network=True)
 def smb_shares(target, allowed):
@@ -646,7 +626,6 @@ def smb_shares(target, allowed):
         out += f"\n\n! anyone on the network can read: {', '.join(readable)}"
     return out
 
-
 @tool("snmp", "chatter", "SNMP exposure", "security", "Whether a router, printer or NAS answers SNMP with a community string, and what it tells",
       line("target", "Device"), line("community", "Community string", "public"), choice(*PERMISSION), network=True)
 def snmp_check(target, community, allowed):
@@ -668,13 +647,11 @@ def snmp_check(target, community, allowed):
     return (f"! {host} answers SNMP with “{c}”: anyone who guesses it can read the device's details\n\n" + table(rows)
             + "\n\nTurn SNMP off if nothing uses it, or switch to SNMPv3 with a password.")
 
-
 DANGEROUS_PERMS = {"READ_SMS", "SEND_SMS", "RECEIVE_SMS", "READ_CONTACTS", "WRITE_CONTACTS", "READ_CALL_LOG", "WRITE_CALL_LOG", "CALL_PHONE",
                    "RECORD_AUDIO", "CAMERA", "ACCESS_FINE_LOCATION", "ACCESS_BACKGROUND_LOCATION", "READ_PHONE_STATE", "READ_PHONE_NUMBERS",
                    "BIND_ACCESSIBILITY_SERVICE", "SYSTEM_ALERT_WINDOW", "REQUEST_INSTALL_PACKAGES", "BIND_DEVICE_ADMIN", "READ_EXTERNAL_STORAGE",
                    "WRITE_EXTERNAL_STORAGE", "MANAGE_EXTERNAL_STORAGE", "BODY_SENSORS", "PROCESS_OUTGOING_CALLS", "QUERY_ALL_PACKAGES",
                    "BIND_NOTIFICATION_LISTENER_SERVICE", "PACKAGE_USAGE_STATS", "READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO"}
-
 
 @tool("apk", "droid", "Android app inspector", "security",
       "Package, version, permissions, debuggable and backup flags, packers and obfuscators of an APK; deep mode also finds secrets and URLs",
@@ -729,7 +706,6 @@ def apk_inspect(path, depth):
         out += "\n\n" + (f"{len(lrows)} secrets and URLs inside\n\n" + table(lrows, ("kind", "value")) if lrows else "No secrets or URLs found")
     return out
 
-
 def _get_json(url: str, *, data: bytes | None = None, max_bytes: int = 5_000_000, headers: dict | None = None):
     import urllib.error
     import urllib.request
@@ -751,7 +727,6 @@ def _get_json(url: str, *, data: bytes | None = None, max_bytes: int = 5_000_000
         return json.loads(body)
     except json.JSONDecodeError:
         return body.decode(errors="replace")
-
 
 @tool("cve", "bulletin", "CVE details", "security", "What a CVE is, how severe, whether it is exploited in the wild (CISA KEV) and how likely (EPSS)",
       line("cve", "CVE ID, e.g. CVE-2024-3094"), network=True)
@@ -790,7 +765,6 @@ def cve_details(cve):
     refs = [r["url"] for r in c.get("references", [])][:6]
     return table(rows) + f"\n\n{desc}" + ("\n\nReferences\n" + "\n".join(refs) if refs else "")
 
-
 @tool("osv", "oracle", "Package vulnerabilities", "security", "Known vulnerabilities of one package version from OSV.dev (PyPI, npm, crates.io, Go, Maven and more)",
       line("name", "Package name"), line("version", "Version"),
       choice("ecosystem", "Ecosystem", "PyPI", "npm", "crates.io", "Go", "Maven", "RubyGems", "Packagist", "NuGet", "Pub", "Hex", "Debian", "Alpine"),
@@ -811,7 +785,6 @@ def osv_query(name, version, ecosystem):
     rows.sort(key=lambda r: _sev(r[2]))
     return f"{len(rows)} known vulnerabilities in {name} {version}\n\n" + table(rows, ("id", "CVE", "severity", "fixed in", "summary"))
 
-
 @tool("pwned-password", "breach", "Leaked password check", "security",
       "Whether a password appears in known data breaches (Have I Been Pwned); only 5 characters of its SHA-1 hash leave this computer",
       line("password", "Password"), network=True)
@@ -828,7 +801,6 @@ def pwned_password(password):
     if count:
         return f"FOUND in {count:,} breaches. Do not use this password anywhere; change it wherever you used it."
     return "Not found in any known breach. That alone does not make it strong: check it with the password strength tool too."
-
 
 @tool("clamav", "antidote", "Virus scan", "security", "Scans a file or folder for known malware with ClamAV; nothing is uploaded anywhere",
       path("target", "File or folder"))
@@ -849,7 +821,6 @@ def clamav_scan(target):
         return "Clean: no known malware\n\n" + head
     rows = [(h[0], h[1].removesuffix(" FOUND")) for h in hits]
     return f"! {len(rows)} infected files\n\n" + table(rows, ("file", "malware")) + "\n\n" + head
-
 
 @tool("wordpress", "pulpit", "WordPress check", "security", "WordPress version, theme, plugins, exposed backups and readme files of your site, with WPScan (passive, no user enumeration)",
       line("url", "WordPress site"), choice(*PERMISSION), network=True)
@@ -884,7 +855,6 @@ def wordpress_scan(url, allowed):
     if not any(p[3] for p in plugins) and not vulns:
         out += "\n\nVulnerability data needs a free WPScan API token (WPSCAN_API_TOKEN in the environment)."
     return out
-
 
 @tool("docker-audit", "harbor", "Container audit", "security",
       "Running containers that are privileged, run as root, use the host network, mount the Docker socket or publish ports to everyone",
@@ -937,7 +907,6 @@ def docker_audit(host):
     summary = ", ".join(f"{n} {k}" for k, n in issues.most_common()) or "nothing risky"
     return f"{len(rows)} running containers · {summary}\n\n" + table(rows, ("container", "image", "findings"))
 
-
 SSHD_RULES = [
     ("permitrootlogin", lambda v: v in ("no", "prohibit-password", "without-password"), "prohibit-password", "root can log in with a password"),
     ("passwordauthentication", lambda v: v == "no", "no", "passwords can be guessed: use keys"),
@@ -952,7 +921,6 @@ SSHD_RULES = [
 SSHD_DEFAULTS = {"permitrootlogin": "prohibit-password", "passwordauthentication": "yes", "kbdinteractiveauthentication": "yes",
                  "permitemptypasswords": "no", "x11forwarding": "no", "maxauthtries": "6", "pubkeyauthentication": "yes",
                  "allowagentforwarding": "yes", "logingracetime": "120", "port": "22"}
-
 
 @tool("sshd-config", "gatehouse", "SSH server settings", "security", "The SSH server settings of this machine (or a pasted sshd_config) against a hardened baseline",
       text("data", "sshd_config text (empty = read /etc/ssh/sshd_config)"))
@@ -991,7 +959,6 @@ def sshd_config(data):
     return (f"{len(SSHD_RULES) - weak} of {len(SSHD_RULES)} settings hardened\n\n" + table(rows, ("setting", "value", "", "why"))
             + "\n\n" + table(extra) + "\n\nFirst file wins in sshd_config.d; test changes with sudo sshd -t before reloading.")
 
-
 @tool("package-cves", "advisory", "Vulnerable packages", "security", "Installed system packages with known vulnerabilities and whether an update fixes them (arch-audit or debsecan)")
 def package_cves():
     from .. import external
@@ -1020,10 +987,8 @@ def package_cves():
     return (f"{len(rows)} vulnerable packages, {fixable} fixed by an update\n\n" + table(rows, ("risk", "package", "fixed in", "CVEs"))
             + ("\n\nUpdate the system to install the fixes." if fixable else ""))
 
-
 SYSTEM_SHELLS_OFF = ("nologin", "false", "sync", "shutdown", "halt", "git-shell")
 ADMIN_GROUPS = ("wheel", "sudo", "admin", "docker", "lxd", "libvirt", "disk")
-
 
 @tool("accounts", "roster", "Local accounts", "security",
       "Who can log in to this machine: root-equivalent users, accounts without a password, admin group members and odd home folders",
@@ -1075,7 +1040,6 @@ def accounts(data):
     rows.sort(key=lambda r: (not r[4], r[1]))
     return f"{logins} accounts can log in, {flagged} worth a look\n\n" + table(rows, ("user", "uid", "shell", "home", "note"))
 
-
 @tool("world-writable", "loose", "World-writable files", "security",
       "Files and folders any user can change: writable configs, scripts and folders without the sticky bit are how others plant code",
       folder("folder", "Folder", "/etc"))
@@ -1114,12 +1078,10 @@ def world_writable(folder):
     return (f"{len(rows)} world-writable entries under {root}\n\n" + table([r[1:] for r in rows], ("mode", "owner", "path", "note"))
             + "\n\nFix with chmod o-w <path> (folders shared on purpose need chmod +t instead).")
 
-
 WATCHED_DOMAINS = ("google.", "microsoft.", "windowsupdate.", "apple.", "github.", "paypal.", "facebook.", "amazon.", "bank",
                    "virustotal.", "kaspersky.", "eset.", "avast.", "malwarebytes.", "clamav.", "mozilla.", "archlinux.", "debian.",
                    "ubuntu.", "python.org", "pypi.org", "npmjs.", "anthropic.", "openai.")
 LOCAL_NAMES = ("localhost", "localhost.localdomain", "ip6-localhost", "ip6-loopback", "broadcasthost")
-
 
 @tool("hosts-file", "signpost", "Hosts file", "security",
       "Entries in the hosts file that send well-known sites (updates, banks, antivirus) somewhere else",
@@ -1160,7 +1122,6 @@ def hosts_file(data):
     head = f"{where}: {blocked} names blocked (sent to nowhere), {odd} worth a look"
     return head + ("\n\n" + table(rows, ("", "address", "names")) if rows else "")
 
-
 TAINT = {0: ("P", "proprietary module loaded"), 1: ("F", "module force-loaded"), 2: ("S", "kernel running on out-of-spec system"),
          3: ("R", "module force-unloaded"), 4: ("M", "machine check (hardware error)"), 5: ("B", "bad page found"),
          6: ("U", "user requested taint"), 7: ("D", "kernel died recently (OOPS/BUG)"), 8: ("A", "ACPI table overridden"),
@@ -1169,13 +1130,11 @@ TAINT = {0: ("P", "proprietary module loaded"), 1: ("F", "module force-loaded"),
          15: ("K", "kernel live-patched"), 16: ("X", "auxiliary taint"), 17: ("T", "built with struct randomization"),
          18: ("N", "in-kernel test loaded")}
 
-
 def _read(p: str) -> str:
     try:
         return Path(p).read_text(errors="replace").strip()
     except OSError:
         return ""
-
 
 @tool("kernel-trust", "bastion", "Boot and kernel trust", "security",
       "Secure Boot, kernel lockdown, module signature enforcement and why the kernel is tainted (unsigned or out-of-tree drivers)")
@@ -1216,10 +1175,8 @@ def kernel_trust(root="/"):
         out += "\n\nModules that taint the kernel\n" + table(mods, ("module", "flags", "meaning"))
     return out
 
-
 def _unit_scores(raw: str) -> list[tuple[str, float, str]]:
     return [(m.group(1), float(m.group(2)), m.group(3)) for m in re.finditer(r"^(\S+\.service)\s+([\d.]+)\s+(\w+)", raw, re.MULTILINE)]
-
 
 @tool("service-hardening", "fortress", "Service sandboxing", "security",
       "How exposed each systemd service is (0 = locked down, 10 = full access), from systemd-analyze security, worst first",
@@ -1242,9 +1199,7 @@ def service_hardening(scope):
     return out + ("\n\nSee one in detail: systemd-analyze security <service>. Most UNSAFE entries are system daemons shipped that way;"
                   " your own units can add ProtectSystem=strict, PrivateTmp=yes, NoNewPrivileges=yes.")
 
-
 WEAK_SSH = re.compile(r"cbc|arcfour|3des|blowfish|diffie-hellman-group1|diffie-hellman-group14-sha1|hmac-md5|hmac-sha1-96|\+ssh-rsa|\+ssh-dss", re.I)
-
 
 @tool("ssh-client", "passport", "SSH client settings", "security", "Your ~/.ssh/config: hosts, agent and X11 forwarding, disabled host key checks, weak ciphers and key file permissions",
       text("data", "ssh config text (empty = read ~/.ssh/config)"))
@@ -1301,7 +1256,6 @@ def ssh_client(data):
                      ("host", "hostname", "user", "port", "key")) + "\n\n"
     return out + (table(rows, ("line", "host", "level", "finding")) if rows else "Nothing risky found")
 
-
 def _ssh_blob_bits(blob: bytes) -> tuple[str, int]:
     import struct as st
 
@@ -1319,7 +1273,6 @@ def _ssh_blob_bits(blob: bytes) -> tuple[str, int]:
         p, _ = field(o)
         return kind, int.from_bytes(p, "big").bit_length()
     return kind, {"ssh-ed25519": 256, "ecdsa-sha2-nistp256": 256, "ecdsa-sha2-nistp384": 384, "ecdsa-sha2-nistp521": 521}.get(kind, 0)
-
 
 @tool("known-hosts", "guestbook", "Known SSH hosts", "security", "Your ~/.ssh/known_hosts: every server key with its fingerprint, weak or short keys, hosts with conflicting keys, unhashed names",
       text("data", "known_hosts text (empty = read ~/.ssh/known_hosts)"))
@@ -1372,7 +1325,6 @@ def known_hosts(data):
         notes.append("readable host names list every server you use to anyone who reads this file (HashKnownHosts yes, then ssh-keygen -H)")
     return out + ("\n\n" + "\n".join(f"! {x}" for x in notes) if notes else "")
 
-
 def _htpasswd_kind(h: str) -> tuple[str, str]:
     m = re.match(r"\$2[abxy]?\$(\d\d)\$", h)
     if m:
@@ -1392,7 +1344,6 @@ def _htpasswd_kind(h: str) -> tuple[str, str]:
     if re.fullmatch(r"[./0-9A-Za-z]{13}", h):
         return "DES crypt", "very weak: only the first 8 characters count"
     return "plain text?", "danger: the password itself seems to be stored"
-
 
 @tool("htpasswd", "turnstile", "htpasswd audit", "security", "Which hash each user in an .htpasswd file uses (bcrypt, apr1, SHA, DES, plain text) and which ones to redo",
       text("data", "htpasswd text, or the path of the file"))
@@ -1422,7 +1373,6 @@ def htpasswd_audit(data):
     bad = sum(1 for r in rows if not r[3].startswith("ok"))
     out = f"{len(rows)} users, {bad} to redo\n\n" + table(rows, ("line", "user", "hash", "verdict"))
     return out + ("\n\n" + "\n".join(f"! {x}" for x in notes) if notes else "")
-
 
 def _known_keys(src: str, host: str, port: int) -> dict[str, str]:
     import hashlib
@@ -1456,7 +1406,6 @@ def _known_keys(src: str, host: str, port: int) -> dict[str, str]:
                 continue
     return found
 
-
 def _fingerprint_hosts(src: str) -> dict[str, list[str]]:
     import hashlib
 
@@ -1471,7 +1420,6 @@ def _fingerprint_hosts(src: str) -> dict[str, list[str]]:
             continue
         out.setdefault(fp, []).extend(["(hashed name)"] if parts[0].startswith("|1|") else parts[0].split(","))
     return out
-
 
 @tool("ssh-hostkey", "doorbell", "SSH host key check", "security", "Fetch a server's SSH host keys with ssh-keyscan and compare them with your known_hosts: same, new or CHANGED",
       line("target", "Host or IP (host:port for another port)"), network=True)
@@ -1513,11 +1461,9 @@ def ssh_hostkey(target):
         res += "\n\nNot in known_hosts yet: compare the fingerprint with the server's console (ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub) before the first login."
     return res
 
-
 SHELL_ESCAPE = {"vi", "vim", "nvim", "nano", "less", "more", "man", "find", "awk", "gawk", "python", "python3", "perl", "ruby", "lua", "bash", "sh",
                 "zsh", "env", "tar", "zip", "git", "ftp", "ssh", "scp", "rsync", "nmap", "tee", "cp", "mv", "chmod", "chown", "dd", "systemctl",
                 "journalctl", "docker", "podman", "node", "php", "tcpdump", "apt", "apt-get", "pacman", "dnf", "pip", "make", "ed", "sed", "crontab"}
-
 
 @tool("sudoers", "warden", "sudo rules audit", "security", "Who may run what as root in sudoers: NOPASSWD, ALL, commands that open a shell, wildcards, LD_PRELOAD and other risky defaults",
       text("data", "sudoers text (empty = read /etc/sudoers and sudoers.d, needs root)"))
@@ -1580,7 +1526,6 @@ def sudoers(data):
     rows.sort(key=lambda r: order[r[2]])
     return f"{len(files)} file{'s' * (len(files) != 1)}\n\n" + table(rows, ("where", "who", "level", "finding"))
 
-
 SVG_RULES = [
     (re.compile(r"<script\b", re.I), "high", "<script> runs when the SVG is opened directly or inlined"),
     (re.compile(r"\son[a-z]+\s*=", re.I), "high", "event handler attribute (onload, onclick…) runs script"),
@@ -1596,7 +1541,6 @@ SVG_RULES = [
     (re.compile(r"<set\b|<animate\b[^>]*attributeName\s*=\s*[\"']?(?:href|xlink:href)", re.I), "medium", "animation that rewrites a link target"),
 ]
 
-
 def _svg_findings(src: str) -> list[tuple[str, str, str, str]]:
     found = []
     for n, ln in enumerate(src.splitlines(), 1):
@@ -1607,7 +1551,6 @@ def _svg_findings(src: str) -> list[tuple[str, str, str, str]]:
                 found.append((level, str(n), why, snip[:60]))
     order = {"high": 0, "medium": 1, "info": 2}
     return sorted(found, key=lambda r: (order[r[0]], int(r[1])))
-
 
 @tool("svg-audit", "veneer", "SVG audit", "security", "Find what makes an SVG unsafe to upload or inline: scripts, event handlers, javascript: links, XML entities, foreignObject and remote loads",
       text("data", "SVG text, or the path of the file"))
@@ -1627,7 +1570,6 @@ def svg_audit(data):
     high = sum(r[0] == "high" for r in rows)
     head = f"{len(rows)} findings, {high} high" + (": do not serve this file as image/svg+xml or inline it without sanitising" if high else "")
     return head + "\n\n" + table(rows, ("level", "line", "why", "text"))
-
 
 @tool("password-reuse", "echoes", "Password reuse in an export", "security",
       "Which passwords repeat across sites in a password manager CSV export (Bitwarden, Firefox, Chrome, KeePassXC). Nothing is saved",
@@ -1663,7 +1605,6 @@ def password_reuse(export):
         out += f"\n\nGroup {i}: same password on {len(sites)} accounts\n  " + "\n  ".join(sites[:30])
     return out + ("" if reused else "\n\nEvery password is unique.")
 
-
 @tool("cpu-vulnerabilities", "fissures", "CPU vulnerabilities", "security", "Spectre, Meltdown, MDS, Retbleed and the rest: what the kernel says about this processor, mitigations, SMT and microcode")
 def cpu_vulnerabilities():
     base = Path("/sys/devices/system/cpu/vulnerabilities")
@@ -1694,3 +1635,160 @@ def cpu_vulnerabilities():
     if "SMT vulnerable" in " ".join(r[2] for r in rows):
         out += "\nSome issues stay open while SMT is on; turning it off (nosmt) closes them at a speed cost."
     return out
+
+def _req(url: str, method: str = "GET", headers: dict | None = None, max_bytes: int = 2_000_000, timeout: int = 10):
+    req = urllib.request.Request(url, method=method, headers={"User-Agent": UA, **(headers or {})})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, r.headers, r.read(max_bytes)
+    except urllib.error.HTTPError as e:
+        return e.code, e.headers, e.read(max_bytes)
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        raise ToolError(f"Unreachable: {url} ({getattr(e, 'reason', e)})") from None
+
+@tool("cors", "crossing", "CORS check", "security", "Whether other websites can read your site's or API's responses: reflected and null origins, wildcards, loose prefix and suffix matching",
+      line("url", "Website or API URL"), choice(*PERMISSION), network=True)
+def cors(url, allowed):
+    _allowed(allowed)
+    u = _url(url)
+    host = urlsplit(u).hostname
+    probes = [("other site", "https://ego-cors-probe.example", "foreign"), ("null origin", "null", "foreign"),
+              ("suffix trick", f"https://{host}.ego-cors-probe.example", "foreign"), ("prefix trick", f"https://ego{host}", "foreign"),
+              ("subdomain", f"https://ego-probe.{host}", "sub"), ("plain http", f"http://{host}", "http")]
+    rows, issues = [], []
+    for name, origin, kind in probes:
+        st, h, _ = _req(u, headers={"Origin": origin}, max_bytes=0)
+        acao, creds = h.get("Access-Control-Allow-Origin", ""), h.get("Access-Control-Allow-Credentials", "").lower() == "true"
+        if acao == "*":
+            verdict = "wildcard: public data only, browsers drop cookies"
+        elif acao == origin:
+            verdict = {"foreign": "✗ reflected" if creds else "! reflected", "sub": "! trusts subdomains", "http": "! trusts plain http"}[kind]
+            if kind == "foreign":
+                issues.append(f"{verdict} {name} ({origin})" + (": with credentials, any website can read a logged-in user's data" if creds else
+                                                                ": any website can read these responses"))
+            elif creds:
+                issues.append(f"{verdict} with credentials: " + ("an XSS on any subdomain can read logged-in data" if kind == "sub" else
+                                                                "an attacker on the network can inject an http page that reads logged-in data"))
+            if "origin" not in h.get("Vary", "").lower():
+                issues.append(f"! {name}: the origin is echoed without Vary: Origin, so a cache can serve one origin's answer to another")
+        else:
+            verdict = "not allowed" if not acao else f"fixed: {acao}"
+        rows.append((name, st, acao or "—", "yes" if creds else "no", verdict))
+    head = table(rows, ("probe", "status", "allow-origin", "credentials", "result"))
+    return f"{u}\n\n{head}\n\n" + ("\n".join(dict.fromkeys(issues)) if issues else "✓ No other website is allowed to read these responses")
+
+RISKY_METHODS = {"PUT", "DELETE", "PATCH", "PROPFIND", "PROPPATCH", "MKCOL", "COPY", "MOVE", "LOCK", "UNLOCK", "CONNECT", "TRACE", "TRACK", "DEBUG"}
+
+@tool("http-methods", "gavel", "HTTP methods", "security", "Which HTTP methods a server allows: the OPTIONS list, TRACE echo, WebDAV and a made-up method; sends nothing that changes data",
+      line("url", "Website or API URL"), choice(*PERMISSION), network=True)
+def http_methods(url, allowed):
+    _allowed(allowed)
+    u = _url(url)
+    rows, issues = [], []
+    st, h, _ = _req(u, "OPTIONS", max_bytes=0)
+    allow = h.get("Allow") or h.get("Access-Control-Allow-Methods") or ""
+    rows.append(("OPTIONS", st, allow or "no Allow header"))
+    st, _, body = _req(u, "TRACE", headers={"X-Ego-Probe": "ego-trace-probe"}, max_bytes=65536)
+    echoed = 200 <= st < 300 and b"ego-trace-probe" in body
+    rows.append(("TRACE", st, "echoes the request back" if echoed else ""))
+    if echoed:
+        issues.append("✗ TRACE echoes requests, headers included: turn it off (TraceEnable Off in Apache)")
+    st, _, _ = _req(u, "HEAD", max_bytes=0)
+    rows.append(("HEAD", st, ""))
+    st, _, _ = _req(u, "EGOPROBE", max_bytes=0)
+    rows.append(("EGOPROBE (made up)", st, "answered like a normal request" if 200 <= st < 300 else ""))
+    if 200 <= st < 300:
+        issues.append("! A made-up method is answered like GET: access rules that only list some methods can be bypassed")
+    risky = sorted({m for m in re.split(r"[,\s]+", allow.upper()) if m in RISKY_METHODS})
+    if risky:
+        dav = " (WebDAV is on)" if {"PROPFIND", "MKCOL"} & set(risky) else ""
+        issues.append(f"! OPTIONS lists {', '.join(risky)}{dav}: make sure each one needs a login")
+    return f"{u}\n\n" + table(rows, ("method", "status", "note")) + "\n\n" + ("\n".join(issues) or "✓ Only the usual methods")
+
+STATIC_EXT = re.compile(r"\.(?:js|mjs|css|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|eot|map|mp4|webm|mp3)$", re.I)
+
+@tool("js-endpoints", "cartographer", "JavaScript endpoints", "security", "API paths, outside services and secret-looking keys inside a website's own JavaScript",
+      line("url", "Website"), choice(*PERMISSION), network=True)
+def js_endpoints(url, allowed):
+    _allowed(allowed)
+    u = _url(url)
+    host = urlsplit(u).hostname
+    _, _, body = _req(u)
+    page = body.decode(errors="replace")
+    srcs = [urljoin(u, s) for s in re.findall(r"""<script[^>]+src\s*=\s*["']([^"']+)""", page, re.I)]
+    own = [s for s in dict.fromkeys(srcs) if urlsplit(s).hostname == host][:25]
+    texts = [("inline", "\n".join(re.findall(r"<script[^>]*>(.*?)</script>", page, re.S | re.I)))]
+    for s in own:
+        try:
+            texts.append((urlsplit(s).path, _req(s, max_bytes=5_000_000)[2].decode(errors="replace")))
+        except ToolError:
+            continue
+    paths, hosts, secrets = Counter(), Counter(), []
+    for name, t in texts:
+        for m in re.finditer(r"""["'`](/[A-Za-z0-9_\-]+(?:/[A-Za-z0-9_\-.{}:$]+)+/?)(?:\?[^"'`\s]*)?["'`]""", t):
+            if not STATIC_EXT.search(m[1]):
+                paths[m[1][:120]] += 1
+        for m in re.finditer(r"""["'`]((?:https?|wss?)://[A-Za-z0-9.-]+)[^"'`\s]{0,200}["'`]""", t):
+            h = urlsplit(m[1]).hostname or ""
+            if h and h != host and not h.endswith(("w3.org", "example.com")):
+                hosts[h] += 1
+        secrets += [(label, name, m[0][:8] + "…") for rx, label in SECRETS for m in rx.finditer(t)]
+    out = [f"{u}: read {len(texts) - 1} own script file{'s' * (len(texts) != 2)} and the inline scripts"]
+    if paths:
+        out.append(f"{len(paths)} paths\n" + "\n".join(f"  {p}" for p in sorted(paths)[:120]))
+    if hosts:
+        out.append("Outside services\n" + table([(h, n) for h, n in hosts.most_common(30)], ("host", "mentions")))
+    if secrets:
+        out.append("✗ Secret-looking values (only the start is shown)\n" + table(secrets[:30], ("kind", "file", "starts with")))
+    if len(out) == 1:
+        out.append("No paths, outside services or keys found (the site may build its scripts at runtime)")
+    return "\n\n".join(out)
+
+JUICY = re.compile(r"\.(?:bak|old|orig|swp|sql|db|sqlite|zip|tar|t?gz|7z|rar|env|log|conf|cfg|ini|ya?ml|pem|key|p12|pfx|csv|xlsx?|docx?|pdf)(?:$|\?)|"
+                   r"/(?:\.git|\.env|wp-config|phpinfo|server-status|backup|dump|admin|debug|swagger|graphql|actuator)", re.I)
+
+@tool("wayback-urls", "fossils", "Archived URLs", "security", "Every address of a domain the Internet Archive has seen: forgotten files, parameters and subdomains, without touching the site",
+      line("domain", "Domain"), choice("subdomains", "Subdomains", "include", "only this host"), choice(*PERMISSION), network=True)
+def wayback_urls(domain, subdomains, allowed):
+    _allowed(allowed)
+    d = _domain(domain)
+    pattern = f"*.{d}/*" if subdomains == "include" else f"{d}/*"
+    q = urllib.parse.urlencode({"url": pattern, "output": "json", "fl": "original,statuscode", "collapse": "urlkey", "limit": "20000"})
+    st, _, body = _req(f"https://web.archive.org/cdx/search/cdx?{q}", max_bytes=40_000_000, timeout=90)
+    if st != 200:
+        raise ToolError(f"The Internet Archive answered {st}: try again in a minute")
+    try:
+        rows = json.loads(body or b"[]")[1:]
+    except json.JSONDecodeError:
+        raise ToolError("The Internet Archive sent an unreadable answer (the list may be too long): try 'only this host'") from None
+    if not rows:
+        return f"The Internet Archive has no addresses under {d}"
+    urls = list(dict.fromkeys(r[0] for r in rows))
+    subs, params = Counter(), Counter()
+    for x in urls:
+        sp = urlsplit(x)
+        subs[(sp.hostname or "").lower()] += 1
+        for k, _ in urllib.parse.parse_qsl(sp.query, keep_blank_values=True):
+            params[k] += 1
+    juicy = sorted({x for x in urls if JUICY.search(urlsplit(x).path + ("?" if urlsplit(x).query else ""))})
+    out = [f"{len(urls)} archived addresses under {d}"]
+    if len(subs) > 1:
+        out.append("Hosts\n" + table(subs.most_common(30), ("host", "addresses")))
+    if params:
+        out.append("Parameters (test these for injection on your own site)\n" + ", ".join(f"{k} ({n})" for k, n in params.most_common(40)))
+    if juicy:
+        out.append(f"! Worth checking whether these still answer ({len(juicy)})\n" + "\n".join(f"  {x[:160]}" for x in juicy[:100]))
+    return "\n\n".join(out)
+
+@tool("rustscan", "sprint", "Fast port sweep", "security", "All 65535 TCP ports of a host in seconds with RustScan; hand the open ones to sonar (nmap) for versions",
+      line("target", "Host or IP"), choice("speed", "Speed", "normal (1500 at once)", "gentle (500 at once)", "fast (4500 at once)"), choice(*PERMISSION), network=True)
+def rustscan_scan(target, speed, allowed):
+    _allowed(allowed)
+    t = _host(target)
+    batch = {"normal": "1500", "gentle": "500", "fast": "4500"}[speed.split()[0]]
+    raw = call("rustscan", ["-a", t, "--ulimit", "5000", "-b", batch, "-t", "1500", "-g", "--no-config"], timeout=600)
+    ports = sorted({int(p) for m in re.finditer(r"->\s*\[([\d,\s]*)\]", raw) for p in m[1].split(",") if p.strip()})
+    if not ports:
+        return f"No open TCP ports found on {t} (or a firewall drops everything)"
+    return (f"{len(ports)} open TCP port{'s' * (len(ports) != 1)} on {t}\n\n" + ", ".join(map(str, ports)) +
+            f"\n\nVersions: open sonar (nmap), or run nmap -sV -p {','.join(map(str, ports))} {t}")

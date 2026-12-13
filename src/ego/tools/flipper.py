@@ -9,7 +9,6 @@ from ..tool import ToolError, choice, file, folder, line, path, required, size, 
 ROOTS = ("/ext", "/int", "/any")
 LIMIT = 500_000_000
 
-
 def _remote(value: str, what: str = "Flipper path") -> str:
     p = required(value, what).replace("\\", "/")
     if not p.startswith("/"):
@@ -19,10 +18,8 @@ def _remote(value: str, what: str = "Flipper path") -> str:
         raise ToolError(f"{what} must be under /ext or /int, without .. or quotes")
     return p
 
-
 def _connect(port: str) -> Flipper:
     return Flipper(port)
-
 
 @tool("flipper-info", "dolphin", "Flipper status", "flipper", "Firmware, hardware, battery and SD card of a Flipper Zero on USB",
       line("port", "Port (empty: find it)"))
@@ -63,7 +60,6 @@ def flipper_info(port):
         rows.append(("SD card", sd.splitlines()[0] if sd else "–"))
     return table(rows)
 
-
 @tool("flipper-files", "burrow", "Flipper files", "flipper", "Browse the Flipper's SD card: folders and files with sizes",
       line("path", "Flipper folder", "/ext"), line("port", "Port (empty: find it)"))
 def flipper_files(path, port):
@@ -76,7 +72,6 @@ def flipper_files(path, port):
     files = sorted((e for e in entries if e[0] == "file"), key=lambda e: e[1].lower())
     rows = [(f"{n}/", "") for _, n, _ in dirs] + [(n, size(s)) for _, n, s in files]
     return f"{p} · {len(dirs)} folders, {len(files)} files, {size(sum(s for *_, s in files))}\n\n" + table(rows, ("name", "size"))
-
 
 def _walk(f: Flipper, root: str, limit: int = 5000):
     stack, found = [root], []
@@ -91,7 +86,6 @@ def _walk(f: Flipper, root: str, limit: int = 5000):
                 if len(found) > limit:
                     raise ToolError(f"More than {limit} files, pick a narrower folder")
     return found
-
 
 @tool("flipper-backup", "stash", "Flipper backup", "flipper", "Copies a Flipper folder to this computer and checks every file with MD5",
       line("path", "Flipper folder", "/ext"), folder("target", "Save into", str(OUTPUT.parent / "flipper-backup")),
@@ -136,7 +130,6 @@ def flipper_backup(path, target, mode, port):
         out += "\n" + "\n".join(f"! {b}" for b in bad[:50])
     return out
 
-
 @tool("flipper-apps", "hatchery", "Flipper apps", "flipper", "Installed apps (.fap) by category, with sizes",
       line("port", "Port (empty: find it)"))
 def flipper_apps(port):
@@ -153,7 +146,6 @@ def flipper_apps(port):
         out += [f"  {a.removesuffix('.fap'):<34} {size(s):>9}" for a, s in sorted(apps, key=lambda x: x[0].lower())]
     return "\n".join(out)
 
-
 @tool("flipper-log", "whisper", "Flipper log", "flipper", "Records what the Flipper logs for a few seconds, for chasing app or radio problems",
       line("seconds", "Seconds", "10"), choice("level", "Level", "info", "debug", "warn", "error", "trace"), line("port", "Port (empty: find it)"))
 def flipper_log(seconds, level, port):
@@ -165,7 +157,6 @@ def flipper_log(seconds, level, port):
         raw = f.log(secs, level)
     lines = [x for x in raw.replace("\r", "").split("\n") if x.strip() and x.strip() != f"log {level}" and not x.startswith(("Current log level", "Use <log", "Press CTRL+C"))]
     return f"{len(lines)} lines in {secs} s at {level}\n\n" + ("\n".join(lines[-2000:]) if lines else "(nothing was logged)")
-
 
 @tool("flipper-upload", "parcel", "Flipper upload", "flipper", "Sends a file from this computer to the Flipper and verifies it with MD5",
       path("source", "File"), line("folder", "Flipper folder", "/ext"),
@@ -186,9 +177,7 @@ def flipper_upload(source, folder, existing, port):
     secs = time.monotonic() - t0
     return f"{src.name} → {target}\n{size(len(data))} in {secs:.1f} s · MD5 {'matches' if same else 'DIFFERS, upload again'}"
 
-
 SKIP = {"RAW_Data", "data"}
-
 
 def _parse(text: str) -> list[dict[str, str]]:
     blocks, cur = [], {}
@@ -207,7 +196,6 @@ def _parse(text: str) -> list[dict[str, str]]:
     if cur:
         blocks.append(cur)
     return blocks
-
 
 def describe(text: str, name: str = "") -> str:
     blocks = _parse(text)
@@ -241,7 +229,6 @@ def describe(text: str, name: str = "") -> str:
         rows.append((f"{pages[0].split()[0].lower()}s", f"{len(pages)} ({unread} not read)"))
     return table(rows[:60])
 
-
 @tool("flipper-file", "scroll", "Flipper file reader", "flipper", "Explains .sub, .ir, .nfc, .rfid and .ibtn files, local or on the Flipper",
       line("path", "Local file, or a Flipper path like /ext/subghz/x.sub"), line("port", "Port (only for Flipper paths)"))
 def flipper_file(path, port):
@@ -256,10 +243,8 @@ def flipper_file(path, port):
         return describe(data.decode(errors="replace"), remote)
     raise ToolError(f"No such file: {p}")
 
-
 PRESETS = {"Ook270Async": "AM, 270 kHz", "Ook650Async": "AM, 650 kHz", "2FSKDev238Async": "FM, 2.38 kHz", "2FSKDev476Async": "FM, 47.6 kHz",
            "Custom": "custom register set"}
-
 
 def _ff_blocks(text_: str) -> tuple[dict, list[dict]]:
     head, blocks, cur = {}, [], None
@@ -275,7 +260,6 @@ def _ff_blocks(text_: str) -> tuple[dict, list[dict]]:
         target = cur if cur is not None else head
         target[k] = target[k] + " " + v if k in target and k in ("raw_data", "data") else v
     return head, blocks
-
 
 @tool("flipper-signal", "relay", "Flipper signal file", "flipper", "Read a saved .sub, .ir, .rfid, .nfc or .ibtn file on this computer: frequency, protocol, buttons, card type, no Flipper needed",
       path("path", "Flipper file"))

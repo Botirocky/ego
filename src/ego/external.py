@@ -28,6 +28,7 @@ PROGRAMS = {p.name: p for p in [
     Program("ssh-audit", "SSH server configuration audit", ("ssh-audit",), "ssh-audit", "ssh-audit", "ssh-audit", "ssh-audit"),
     Program("nuclei", "template-based vulnerability scanner", ("nuclei",), "nuclei", "", "", "nuclei", "ProjectDiscovery.Nuclei"),
     Program("nikto", "web server misconfiguration scanner", ("nikto", "nikto.pl"), "nikto", "nikto", "nikto", "nikto"),
+    Program("rustscan", "fast port scanner", ("rustscan",), "rustscan", "", "", "rustscan"),
     Program("ffuf", "web content discovery", ("ffuf",), "ffuf", "ffuf", "", "ffuf"),
     Program("whatweb", "web technology fingerprinting", ("whatweb",), "whatweb", "whatweb", "", "whatweb"),
     Program("wafw00f", "web application firewall detection", ("wafw00f",), "wafw00f", "wafw00f", "", ""),

@@ -14,7 +14,6 @@ UA = "ego/0.1 (+https://github.com/Botirocky/ego)"
 DOMAIN = re.compile(r"^(?=.{1,253}$)(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+$")
 TRACKING = re.compile(r"^(utm_\w+|fbclid|gclid|dclid|gbraid|wbraid|msclkid|mc_eid|mc_cid|igshid|yclid|_hsenc|_hsmi|mkt_tok|ref_src|twclid|ttclid|si)$", re.IGNORECASE)
 
-
 def _domain(value: str) -> str:
     s = required(value, "domain").lower()
     if "://" in s:
@@ -28,7 +27,6 @@ def _domain(value: str) -> str:
         raise ToolError(f"Invalid domain: {value}")
     return s
 
-
 def fetch(url: str, *, max_bytes=2_000_000, timeout=10):
     req = urllib.request.Request(url, headers={"User-Agent": UA})
     try:
@@ -38,7 +36,6 @@ def fetch(url: str, *, max_bytes=2_000_000, timeout=10):
         return e.code, url, e.headers, e.read(max_bytes)
     except (urllib.error.URLError, TimeoutError, OSError) as e:
         raise ToolError(f"Unreachable: {url} ({getattr(e, 'reason', e)})") from None
-
 
 def records(d: str, rtype: str) -> list[str]:
     import dns.exception
@@ -53,7 +50,6 @@ def records(d: str, rtype: str) -> list[str]:
     except dns.exception.Timeout:
         raise ToolError("The DNS query timed out") from None
 
-
 @tool("dns", "roots", "DNS records", "domain", "A, AAAA, CNAME, MX, NS, TXT, SOA and CAA at once", line("domain", "Domain"), network=True)
 def dns(domain):
     d = _domain(domain)
@@ -61,7 +57,6 @@ def dns(domain):
     if not rows:
         raise ToolError(f"No DNS records for {d} (it does not exist or does not answer)")
     return f"{d}\n\n" + table(rows, ("type", "value"))
-
 
 @tool("tls", "seal", "TLS certificate", "domain", "Issuer, validity, alternative names, TLS version",
       line("domain", "Domain"), line("port", "Port", "443"), network=True)
@@ -89,7 +84,6 @@ def tls(domain, port):
         out += f"\n\nWarning: expires in {days} days"
     return out
 
-
 SECURITY_HEADERS = [
     ("strict-transport-security", "HSTS: reachable over https only"),
     ("content-security-policy", "CSP: where the page may load code from"),
@@ -98,7 +92,6 @@ SECURITY_HEADERS = [
     ("referrer-policy", "what links reveal to other sites"),
     ("permissions-policy", "limits camera, microphone, location"),
 ]
-
 
 @tool("http-headers", "facade", "HTTP headers", "domain", "Response headers and a security score", line("url", "URL"), network=True)
 def http_headers(url):
@@ -117,7 +110,6 @@ def http_headers(url):
     if leaks:
         out += "\n\nReveals versions: " + "; ".join(leaks)
     return out
-
 
 @tool("mail-audit", "envelope", "Email domain audit", "domain", "MX, SPF, DMARC and DKIM: can mail be forged in this domain's name",
       line("domain", "Domain"), line("selector", "DKIM selector (optional)"), network=True)
@@ -152,7 +144,6 @@ def mail_audit(domain, selector):
         rows.append(("DKIM", "found" if records(f"{selector.strip()}._domainkey.{d}", "TXT") else "no such selector"))
     return table(rows) + ("\n\n" + "\n".join(advice) if advice else "\n\nSPF and DMARC are in order")
 
-
 @tool("rdap", "registry", "Domain registration", "domain", "Registrar, dates, status, name servers (RDAP)", line("domain", "Domain"), network=True)
 def rdap(domain):
     d = _domain(domain)
@@ -172,7 +163,6 @@ def rdap(domain):
     rows.append(("name servers", ", ".join(n.get("ldhName", "") for n in j.get("nameservers", []))))
     return table(rows)
 
-
 @tool("robots", "rules", "robots.txt and sitemap", "domain", "What it tells crawlers, and how many pages the sitemap lists",
       line("domain", "Domain"), network=True)
 def robots(domain):
@@ -189,7 +179,6 @@ def robots(domain):
         except ToolError as e:
             out += f"\n\n{sitemap}: {e}"
     return out
-
 
 @tool("url-inspect", "route", "URL inspector", "domain", "Parts, tracking parameters removed, defanged copy", line("url", "URL"))
 def url_inspect(url):
@@ -208,7 +197,6 @@ def url_inspect(url):
         out += "\n\nParameters\n" + table([(k, v[:80], "tracking" if TRACKING.match(k) else "") for k, v in params])
     clean_url = urlunsplit((r.scheme, r.netloc, r.path, urlencode(clean), r.fragment))
     return out + f"\n\nClean: {clean_url}\nDefanged: " + clean_url.replace("http", "hxxp", 1).replace(".", "[.]")
-
 
 @tool("website", "reflection", "Website overview", "domain", "Title, description, redirects, response time, technology hints",
       line("url", "URL"), network=True)
@@ -231,7 +219,6 @@ def website(url):
             ("hints", ", ".join(hints) or "–"), ("links", h.count("<a "))]
     return table(rows)
 
-
 @tool("subdomains", "lineage", "Subdomains from certificates", "domain", "Every name ever issued a public TLS certificate (Certificate Transparency)",
       line("domain", "Domain"), network=True)
 def subdomains(domain):
@@ -239,7 +226,6 @@ def subdomains(domain):
     names = _ct_names(d)
     rows = sorted(names.items())
     return f"{len(rows)} names under {d}\n\n" + table(rows, ("name", "latest certificate"))
-
 
 def _ct_names(d: str) -> dict[str, str]:
     code, _, _, data = fetch(f"https://crt.sh/?q=%25.{d}&output=json", max_bytes=20_000_000, timeout=45)
@@ -256,7 +242,6 @@ def _ct_names(d: str) -> dict[str, str]:
             if n.endswith(d):
                 names[n] = max(names.get(n, ""), e.get("not_before", "")[:10])
     return names
-
 
 @tool("redirects", "detour", "Redirect chain", "domain", "Every hop a link takes before it lands, with status codes", line("url", "URL"), network=True)
 def redirects(url):
@@ -289,7 +274,6 @@ def redirects(url):
         u = urljoin(u, loc)
     return f"{len(rows)} hops\n\n" + table(rows, ("status", "url", "time"))
 
-
 @tool("security-txt", "contact", "security.txt", "domain", "Whether the site says how to report a vulnerability (RFC 9116)", line("domain", "Domain"), network=True)
 def security_txt(domain):
     d = _domain(domain)
@@ -309,9 +293,7 @@ def security_txt(domain):
             return out
     return f"No security.txt on {d}: there is no published way to report a vulnerability"
 
-
 RESOLVERS = [("Cloudflare", "1.1.1.1"), ("Google", "8.8.8.8"), ("Quad9", "9.9.9.9"), ("OpenDNS", "208.67.222.222"), ("Mullvad", "194.242.2.2")]
-
 
 @tool("dns-propagation", "chorus", "DNS propagation", "domain", "The same record asked from five public resolvers, to see if a change has spread",
       line("domain", "Domain"), choice("rtype", "Type", "A", "AAAA", "CNAME", "MX", "TXT", "NS"), network=True)
@@ -334,7 +316,6 @@ def dns_propagation(domain, rtype):
     same = len({r[2] for r in rows if r[2] != "timeout"}) <= 1
     return table(rows, ("resolver", "address", rtype)) + ("\n\nAll resolvers agree" if same else "\n\nResolvers disagree: the change is still spreading, or answers rotate")
 
-
 @tool("punycode", "idn", "International domains", "domain", "Unicode domain to punycode and back, with a look-alike warning", line("domain", "Domain"))
 def punycode(domain):
     s = required(domain, "domain").strip().lower()
@@ -348,9 +329,7 @@ def punycode(domain):
         out += "\n\nThis name contains non-ASCII letters. Check it is not a look-alike of a familiar site"
     return out
 
-
 FANG = re.compile(r"\b(?:https?://)?(?:[\w-]+\.)+[a-z]{2,}(?:/[^\s<>\"']*)?|\b\d{1,3}(?:\.\d{1,3}){3}\b|\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+", re.IGNORECASE)
-
 
 @tool("defang", "muzzle", "Defang and refang", "domain", "Make URLs, IPs and emails unclickable for reports, or restore them",
       text("data", "Text with URLs, IPs or emails"), choice("mode", "Mode", "defang", "refang"))
@@ -368,13 +347,11 @@ def defang(data, mode):
 
     return FANG.sub(one, s)
 
-
 REDIRECTS = {"google.": ("q", "url"), "l.facebook.com": ("u",), "lm.facebook.com": ("u",), "l.instagram.com": ("u",),
              "safelinks.protection.outlook.com": ("url",), "youtube.com": ("q",), "t.umblr.com": ("z",), "out.reddit.com": ("url",),
              "steamcommunity.com": ("url",), "slack-redir.net": ("url",)}
 EXTRA_TRACKING = re.compile(r"^(_ga|_gl|_ke|oly_enc_id|oly_anon_id|vero_id|vero_conv|s_cid|rb_clickid|epik|pk_\w+|mtm_\w+|hsa_\w+|"
                             r"__s|wickedid|spm|scm|share_id|feature|xmt|trk|trkCampaign|sc_cid|cvid|ocid)$", re.IGNORECASE)
-
 
 def _clean_url(u: str) -> tuple[str, list[str]]:
     removed = []
@@ -393,7 +370,6 @@ def _clean_url(u: str) -> tuple[str, list[str]]:
     removed += [k for k, _ in params if (k, _) not in keep]
     return urlunsplit((r.scheme, r.netloc, r.path, urlencode(keep), r.fragment)), removed
 
-
 @tool("url-clean", "rinse", "Tracking URL cleaner", "domain", "Strips tracking parameters and unwraps Google, Facebook and Outlook redirects in a whole text",
       text("data", "Text or URLs"))
 def url_clean(data):
@@ -411,17 +387,14 @@ def url_clean(data):
         return out + "\n\nNothing to remove"
     return out + f"\n\n{len(report)} URLs cleaned\n" + table(report, ("clean URL", "removed"))
 
-
 def _auth(value: str) -> dict:
     return {k.lower(): v.lower() for k, v in re.findall(r"\b(spf|dkim|dmarc|arc)=(\w+)", value, re.IGNORECASE)}
-
 
 def _dom(addr: str) -> str:
     from email.utils import parseaddr
 
     a = parseaddr(addr or "")[1]
     return a.rpartition("@")[2].lower().strip(">") if "@" in a else ""
-
 
 @tool("mail-headers", "postmark", "Email header analyzer", "domain", "Route, delays, SPF/DKIM/DMARC results and spoofing signs from raw headers",
       text("data", "Raw email headers"))
@@ -480,7 +453,6 @@ def mail_headers(data):
     out += "\n\nSigns\n" + ("\n".join(f"! {w}" for w in warn) if warn else "nothing suspicious in the headers")
     return out
 
-
 def _api(url: str, what: str):
     code, _, _, data = fetch(url, max_bytes=3_000_000, timeout=12)
     if code == 404:
@@ -494,7 +466,6 @@ def _api(url: str, what: str):
     except json.JSONDecodeError:
         raise ToolError(f"{what}: unreadable answer") from None
 
-
 def _iso(value) -> str:
     if not value:
         return "–"
@@ -502,95 +473,6 @@ def _iso(value) -> str:
         return datetime.fromisoformat(str(value).replace("Z", "+00:00")).strftime("%Y-%m-%d %H:%M")
     except ValueError:
         return str(value)[:19]
-
-
-@tool("discord-invite", "summons", "Discord invite", "domain", "Public server info behind an invite: name, members online, channel, expiry",
-      line("code", "Invite code or link"), network=True)
-def discord_invite(code):
-    c = re.sub(r"^(https?://)?(www\.)?(discord(app)?\.(gg|com|io|me)/(invite/)?)", "", required(code, "invite"), flags=re.IGNORECASE).strip("/ ")
-    if not re.fullmatch(r"[\w-]{2,40}", c):
-        raise ToolError("That does not look like an invite code")
-    j = _api(f"https://discord.com/api/v10/invites/{c}?with_counts=true&with_expiration=true", "Invite")
-    g, ch = j.get("guild") or {}, j.get("channel") or {}
-    created = "–"
-    if g.get("id", "").isdigit():
-        created = datetime.fromtimestamp(((int(g["id"]) >> 22) + 1420070400000) / 1000, UTC).strftime("%Y-%m-%d")
-    rows = [("server", g.get("name", "–")), ("server id", g.get("id", "–")), ("created", created),
-            ("description", (g.get("description") or "–")[:100]), ("members", f"{j.get('approximate_member_count', 0):,}"),
-            ("online", f"{j.get('approximate_presence_count', 0):,}"), ("channel", f"#{ch.get('name', '?')}"),
-            ("verification level", g.get("verification_level", "–")), ("expires", _iso(j.get("expires_at")) if j.get("expires_at") else "never"),
-            ("vanity URL", g.get("vanity_url_code") or "–"), ("features", ", ".join(sorted(g.get("features", [])))[:110] or "–")]
-    return table(rows)
-
-
-@tool("roblox-game", "arcade", "Roblox game", "domain", "A game's visits, players online, favorites and dates, from a place link or ID",
-      line("id", "Place link, place ID or universe ID"), choice("kind", "The number is a", "place ID", "universe ID"), network=True)
-def roblox_game(id, kind):
-    s = required(id, "ID")
-    m = re.search(r"/games/(\d+)", s)
-    n = m.group(1) if m else s.strip()
-    if not n.isdigit():
-        raise ToolError("Expected a number or a roblox.com/games/… link")
-    universe = n
-    if m or kind == "place ID":
-        universe = str(_api(f"https://apis.roblox.com/universes/v1/places/{n}/universe", "Place").get("universeId") or "")
-        if not universe:
-            raise ToolError("Place not found")
-    data = _api(f"https://games.roblox.com/v1/games?universeIds={universe}", "Game").get("data") or []
-    if not data:
-        raise ToolError("Game not found")
-    g = data[0]
-    c = g.get("creator") or {}
-    rows = [("name", g.get("name")), ("universe id", universe), ("root place id", g.get("rootPlaceId")),
-            ("creator", f"{c.get('name', '?')} ({c.get('type', '?')})"), ("playing now", f"{g.get('playing', 0):,}"),
-            ("visits", f"{g.get('visits', 0):,}"), ("favorites", f"{g.get('favoritedCount', 0):,}"), ("max players", g.get("maxPlayers")),
-            ("genre", g.get("genre") or "–"), ("created", _iso(g.get("created"))), ("updated", _iso(g.get("updated"))),
-            ("description", re.sub(r"\s+", " ", g.get("description") or "–")[:120])]
-    return table(rows)
-
-
-@tool("roblox-group", "guild", "Roblox group", "domain", "A community's members, owner, entry rules and shout",
-      line("id", "Group link or ID"), network=True)
-def roblox_group(id):
-    s = required(id, "ID")
-    m = re.search(r"/(?:groups|communities)/(\d+)", s)
-    n = m.group(1) if m else s.strip()
-    if not n.isdigit():
-        raise ToolError("Expected a number or a roblox.com/groups/… link")
-    g = _api(f"https://groups.roblox.com/v1/groups/{n}", "Group")
-    shout = g.get("shout") or {}
-    rows = [("name", g.get("name")), ("id", g.get("id")), ("members", f"{g.get('memberCount', 0):,}"),
-            ("owner", (g.get("owner") or {}).get("username", "none")), ("public entry", "yes" if g.get("publicEntryAllowed") else "no"),
-            ("locked", "yes" if g.get("isLocked") else "no"), ("verified", "yes" if g.get("hasVerifiedBadge") else "no"),
-            ("shout", re.sub(r"\s+", " ", shout.get("body") or "–")[:100]),
-            ("description", re.sub(r"\s+", " ", g.get("description") or "–")[:120])]
-    return table(rows)
-
-
-@tool("github-repo", "forge", "GitHub repository", "domain", "Stars, forks, language, license, last push and latest release",
-      line("repo", "owner/repo or link"), network=True)
-def github_repo(repo):
-    s = re.sub(r"^(https?://)?(www\.)?github\.com/", "", required(repo, "repository"), flags=re.IGNORECASE).removesuffix(".git").strip("/")
-    parts = s.split("/")
-    if len(parts) < 2 or not all(re.fullmatch(r"[\w.-]+", p) for p in parts[:2]):
-        raise ToolError("Expected owner/repo or a github.com link")
-    o, r = parts[:2]
-    j = _api(f"https://api.github.com/repos/{o}/{r}", "Repository")
-    rows = [("name", j.get("full_name")), ("description", (j.get("description") or "–")[:110]),
-            ("stars", f"{j.get('stargazers_count', 0):,}"), ("forks", f"{j.get('forks_count', 0):,}"),
-            ("watchers", f"{j.get('subscribers_count', 0):,}"), ("open issues + PRs", j.get("open_issues_count")),
-            ("language", j.get("language") or "–"), ("license", (j.get("license") or {}).get("spdx_id") or "none"),
-            ("default branch", j.get("default_branch")), ("size", f"{j.get('size', 0) / 1024:.1f} MB"),
-            ("created", _iso(j.get("created_at"))), ("last push", _iso(j.get("pushed_at"))),
-            ("archived", "yes" if j.get("archived") else "no"), ("fork of", (j.get("parent") or {}).get("full_name") or "–"),
-            ("topics", ", ".join(j.get("topics", []))[:110] or "–")]
-    try:
-        rel = _api(f"https://api.github.com/repos/{o}/{r}/releases/latest", "Release")
-        rows.append(("latest release", f"{rel.get('tag_name')} · {_iso(rel.get('published_at'))}"))
-    except ToolError:
-        rows.append(("latest release", "–"))
-    return table(rows)
-
 
 DISPOSABLE = {"mailinator.com", "guerrillamail.com", "guerrillamail.info", "sharklasers.com", "10minutemail.com", "temp-mail.org",
               "tempmail.com", "yopmail.com", "yopmail.fr", "trashmail.com", "getnada.com", "dispostable.com", "maildrop.cc",
@@ -602,7 +484,6 @@ FREE_MAIL = {"gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.
              "freemail.hu", "citromail.hu", "tutanota.com", "tuta.io", "fastmail.com"}
 ROLE = {"admin", "administrator", "info", "support", "help", "contact", "sales", "billing", "abuse", "postmaster", "hostmaster",
         "webmaster", "noreply", "no-reply", "security", "office", "hello", "team", "marketing", "jobs", "hr", "privacy"}
-
 
 @tool("email-check", "mailbox", "Email address check", "domain", "Syntax, whether the domain takes mail, disposable or free provider, role address",
       line("email", "Email address"), network=True)
@@ -628,10 +509,8 @@ def email_check(email):
         rows.append(("gmail form", f"{base.replace('.', '').lower()}@gmail.com (dots and +tags do not matter)"))
     return table(rows) + "\n\nThis checks the domain only. Whether the mailbox exists is not probed"
 
-
 DNSSEC_ALGOS = {5: "RSA/SHA-1 (weak)", 7: "RSA/SHA-1-NSEC3 (weak)", 8: "RSA/SHA-256", 10: "RSA/SHA-512", 13: "ECDSA P-256", 14: "ECDSA P-384",
                 15: "Ed25519", 16: "Ed448"}
-
 
 @tool("dnssec", "keystone", "DNSSEC check", "domain", "Whether a domain's DNS answers are signed and validate, with keys, algorithms and the parent's DS record",
       line("domain", "Domain"), network=True)
@@ -672,11 +551,9 @@ def dnssec(domain):
         verdict += " · weak SHA-1 algorithm, roll to 13 (ECDSA P-256)"
     return f"{d}: {verdict}\n\n" + table(rows)
 
-
 KEYBOARD = {c: n for row in ("qwertyuiop", "asdfghjkl", "zxcvbnm") for i, c in enumerate(row) for n in [row[max(0, i - 1):i] + row[i + 1:i + 2]]}
 HOMOGLYPH = {"o": "0", "0": "o", "l": "1", "1": "l", "i": "l", "m": "rn", "rn": "m", "w": "vv", "vv": "w", "e": "3", "a": "4", "s": "5", "g": "q", "cl": "d"}
 TLDS = ("com", "net", "org", "co", "io", "info", "biz", "eu", "hu", "app", "online", "site", "shop", "xyz")
-
 
 def _typos(name: str, tld: str) -> set[str]:
     out = set()
@@ -700,7 +577,6 @@ def _typos(name: str, tld: str) -> set[str]:
     domains |= {f"{name}.{t}" for t in TLDS if t != tld}
     domains |= {f"{name}{w}.{tld}" for w in ("-login", "-secure", "-support", "-account", "online", "app")}
     return domains
-
 
 @tool("typosquat", "doppelganger", "Look-alike domains", "domain",
       "Registered domains that differ from yours by a typo, a swapped letter, a look-alike character or another ending, with mail servers flagged",
@@ -745,7 +621,6 @@ def typosquat(domain):
     head = f"{len(cands)} variations checked, {len(rows)} registered"
     return head + ("\n\n" + table(rows, ("domain", "address", "mail", "note")) if rows else "")
 
-
 TAKEOVER = [
     ("github.io", "There isn't a GitHub Pages site here"), ("herokuapp.com", "No such app"), ("herokudns.com", "No such app"),
     ("s3.amazonaws.com", "NoSuchBucket"), ("amazonaws.com", "NoSuchBucket"), ("myshopify.com", "Sorry, this shop is currently unavailable"),
@@ -757,7 +632,6 @@ TAKEOVER = [
     ("webflow.io", "The page you are looking for doesn't exist"), ("fly.dev", ""), ("cargocollective.com", "404 Not Found"),
     ("strikinglydns.com", "page not found"), ("tumblr.com", "There's nothing here"), ("smartjobboard.com", "This job board website is either expired"),
 ]
-
 
 @tool("takeover", "squatter", "Subdomain takeover", "domain",
       "Subdomains whose CNAME points to a deleted cloud service (GitHub Pages, Heroku, S3, Azure...) that someone else could claim",
@@ -816,9 +690,7 @@ def takeover(domain, extra):
         out += "\n\nRemove the DNS record or claim the resource again before someone else does."
     return out
 
-
 CSP_FETCH = ("script-src", "style-src", "img-src", "connect-src", "frame-src", "object-src", "base-uri", "form-action", "frame-ancestors")
-
 
 def _csp_findings(policy: str) -> list[tuple[str, str, str]]:
     d = {}
@@ -855,7 +727,6 @@ def _csp_findings(policy: str) -> list[tuple[str, str, str]]:
             out.append(("info", k, "unknown directive (typo?)"))
     return out
 
-
 def _cookie_findings(cookie: str, https: bool) -> tuple[str, str]:
     name = cookie.split("=", 1)[0].strip()
     attrs = {a.strip().split("=", 1)[0].lower(): (a.split("=", 1)[1].strip().lower() if "=" in a else "") for a in cookie.split(";")[1:]}
@@ -870,7 +741,6 @@ def _cookie_findings(cookie: str, https: bool) -> tuple[str, str]:
     elif same == "none" and "secure" not in attrs:
         miss.append("SameSite=None without Secure (browsers drop it)")
     return name[:30], ", ".join(miss) or "ok"
-
 
 @tool("csp", "palisade", "CSP and cookie check", "domain",
       "A site's Content-Security-Policy and cookie flags: what would let injected scripts run or cookies leak",
@@ -904,7 +774,6 @@ def csp(target):
         out.append(f"Cookies: {sum(r[1] != 'ok' for r in rows)} of {len(rows)} missing flags\n" + table(rows, ("cookie", "issues")))
     return "\n\n".join(out)
 
-
 def _cookie_life(attrs: dict, now: float) -> tuple[str, float | None]:
     from email.utils import parsedate_to_datetime
 
@@ -921,7 +790,6 @@ def _cookie_life(attrs: dict, now: float) -> tuple[str, float | None]:
             return "bad Expires", None
         return ("expired" if sec <= 0 else f"{sec / 86400:.0f} days" if sec >= 86400 else f"{max(sec, 60) // 60:.0f} min"), sec
     return "session", None
-
 
 @tool("set-cookie", "crumb", "Set-Cookie audit", "domain", "Check Set-Cookie headers offline: Secure, HttpOnly, SameSite, __Host-/__Secure- prefix rules, Domain scope and lifetime",
       text("data", "Set-Cookie headers, one per line (paste from DevTools or curl -I)"))
@@ -966,7 +834,6 @@ def set_cookie(data):
         raise ToolError("No name=value cookies found")
     out = f"{len(rows)} cookies, {len(issues)} findings\n\n" + table(rows, ("cookie", "lifetime", "flags"))
     return out + ("\n\n" + "\n".join(f"! {x}" for x in issues) if issues else "\n\nAll cookies are Secure, HttpOnly where it matters, with SameSite set")
-
 
 @tool("mail-transport", "mailroom", "Mail transport security", "domain", "MTA-STS policy, TLS reporting and BIMI logo: does mail to this domain have to arrive encrypted",
       line("domain", "Domain"), network=True)
