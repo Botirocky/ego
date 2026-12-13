@@ -300,3 +300,97 @@ def wpa_hash(data):
         rows.append(("message pair", {"0": "M1+M2", "1": "M1+M4", "2": "M2+M3", "3": "M3+M4"}.get(pair, pair)))
     note = "A PMKID or handshake can be taken offline against a wordlist: a long, unguessable passphrase is the defence."
     return table(rows) + "\n\n" + note
+
+
+@tool("pmkid", "grip", "Parse a PMKID / hash line", "wifi",
+      "Break a captured WPA PMKID or hash line (hashcat 22000 / old 16800 format) into its parts — AP MAC, client MAC and network name — for your own captures",
+      text("data", "The hash line"))
+def pmkid(data):
+    s = required(data, "hash line").strip()
+    if s.upper().startswith("WPA*"):
+        f = s.split("*")
+        if len(f) < 6:
+            raise ToolError("A 22000 line has at least 6 star-separated fields")
+        kind = {"01": "PMKID (from a single frame, no client needed)", "02": "EAPOL 4-way handshake"}.get(f[1], f[1])
+        essid = bytes.fromhex(f[5]).decode(errors="replace") if re.fullmatch(r"[0-9a-fA-F]*", f[5]) else f[5]
+        rows = [("format", "hashcat 22000"), ("type", kind), ("PMKID/MIC", f[2]),
+                ("AP MAC", _mac(f[3])), ("client MAC", _mac(f[4])), ("network (ESSID)", essid)]
+        return table(rows)
+    parts = s.split("*")
+    if len(parts) == 4 and re.fullmatch(r"[0-9a-fA-F]{32}", parts[0]):
+        essid = bytes.fromhex(parts[3]).decode(errors="replace")
+        return table([("format", "hashcat 16800 (old PMKID)"), ("PMKID", parts[0]),
+                      ("AP MAC", _mac(parts[1])), ("client MAC", _mac(parts[2])), ("network (ESSID)", essid)])
+    raise ToolError("Unrecognised format. Expect a WPA*… (22000) or PMKID*… (16800) line.")
+
+
+def _mac(h):
+    h = re.sub(r"[^0-9a-fA-F]", "", h)
+    return ":".join(h[i:i + 2] for i in range(0, len(h), 2)) if len(h) == 12 else h
+
+
+DEAUTH_REASONS = {1: "Unspecified", 2: "Previous authentication no longer valid", 3: "Station is leaving",
+                  4: "Inactivity", 5: "AP out of resources", 6: "Class-2 frame from non-authenticated station",
+                  7: "Class-3 frame from non-associated station", 8: "Station is leaving the BSS",
+                  9: "Association requires authentication first", 15: "4-way handshake timeout",
+                  16: "Group-key handshake timeout", 23: "802.1X authentication failed"}
+
+
+@tool("deauth-info", "eviction", "802.11 deauth reasons", "wifi",
+      "Explain a Wi-Fi deauthentication or disassociation reason code, and what a deauth flood is — so you can recognise one in your own capture",
+      line("code", "Reason code number (optional)", ""))
+def deauth_info(code):
+    c = code.strip()
+    if c:
+        if not c.isdigit():
+            raise ToolError("Give the reason code as a number")
+        meaning = DEAUTH_REASONS.get(int(c), "Reserved or vendor-specific")
+        return f"Reason {c}: {meaning}\n\nA burst of code 7 or 1 at a target is the signature of a deauth flood (forcing a client to reconnect so its handshake can be captured). Protect against it with 802.11w (management-frame protection)."
+    rows = [(str(k), v) for k, v in sorted(DEAUTH_REASONS.items())]
+    return table(rows, ("code", "meaning")) + "\n\nDeauth/disassoc frames are unauthenticated unless 802.11w is on, which is why they are easy to forge."
+
+
+@tool("freq-channel", "tuner", "Wi-Fi channel ↔ frequency", "wifi",
+      "Convert between a Wi-Fi channel number and its centre frequency across the 2.4, 5 and 6 GHz bands",
+      line("data", "A channel number or a frequency in MHz", "2437"))
+def freq_channel(data):
+    s = required(data, "value").strip()
+    if not s.isdigit():
+        raise ToolError("Give a whole number (a channel or a frequency in MHz)")
+    n = int(s)
+    if n >= 2400:
+        if n == 2484:
+            return "2484 MHz = channel 14 (2.4 GHz, Japan only)"
+        if 2412 <= n <= 2472 and (n - 2412) % 5 == 0:
+            return f"{n} MHz = channel {(n - 2412) // 5 + 1} (2.4 GHz)"
+        if 5000 <= n < 5900 and n % 5 == 0:
+            return f"{n} MHz = channel {(n - 5000) // 5} (5 GHz)"
+        if 5950 <= n <= 7115 and (n - 5950) % 5 == 0:
+            return f"{n} MHz = channel {(n - 5950) // 5} (6 GHz, Wi-Fi 6E)"
+        raise ToolError("That frequency is not a standard Wi-Fi channel centre")
+    if 1 <= n <= 14:
+        f = 2484 if n == 14 else 2412 + (n - 1) * 5
+        return f"Channel {n} (2.4 GHz) = {f} MHz"
+    if 32 <= n <= 177:
+        return f"Channel {n} (5 GHz) = {5000 + n * 5} MHz"
+    raise ToolError("Channel out of range. For 6 GHz give the frequency in MHz instead.")
+
+
+@tool("channel-plan", "allotment", "Channel plan", "wifi",
+      "Suggest non-overlapping Wi-Fi channels for several access points so they do not jam each other — 1/6/11 on 2.4 GHz, spaced channels on 5 GHz",
+      line("aps", "How many access points", "3"), choice("band", "Band", "2.4 GHz", "5 GHz"))
+def channel_plan(aps, band):
+    try:
+        n = int(aps)
+    except ValueError:
+        raise ToolError("Number of access points must be a whole number") from None
+    if not 1 <= n <= 50:
+        raise ToolError("Give between 1 and 50 access points")
+    if band == "2.4 GHz":
+        base = [1, 6, 11]
+        note = "Only 1, 6 and 11 do not overlap on 2.4 GHz. Repeat them and keep same-channel APs physically far apart."
+    else:
+        base = [36, 40, 44, 48, 149, 153, 157, 161, 165]
+        note = "These are non-DFS 5 GHz channels (UNII-1 and UNII-3). DFS channels (52-144) add capacity but must vacate for radar."
+    plan = [(f"AP {i + 1}", str(base[i % len(base)])) for i in range(n)]
+    return table(plan, ("access point", "channel")) + "\n\n" + note

@@ -1546,3 +1546,68 @@ def test_office_meta(tmp_path):
         plain = tmp_path / "p.txt"
         plain.write_text("x")
         go("office-meta", path=str(plain))
+
+
+def test_idn_homograph():
+    out = go("idn-homograph", domain="аpple.com")
+    assert "xn--" in out and "U+0430" in out
+    assert "no homograph" in go("idn-homograph", domain="apple.com")
+
+
+def test_email_syntax():
+    out = go("email-syntax", domain="x", email="user+tag@example.com") if False else go("email-syntax", email="user+tag@example.com")
+    assert "yes" in out and "sub-addressing" in out
+    with pytest.raises(ToolError):
+        go("email-syntax", email="a@b@c")
+
+
+def test_spf_lookups():
+    out = go("spf-lookups", data="v=spf1 include:a.com include:b.com mx a ~all")
+    assert "5 / 10" in out and "Within the limit" in out
+    big = "v=spf1 " + " ".join(f"include:x{i}.com" for i in range(12)) + " ~all"
+    assert "Over the limit" in go("spf-lookups", data=big)
+    with pytest.raises(ToolError):
+        go("spf-lookups", data="not spf")
+
+
+def test_subdomain_permute():
+    out = go("subdomain-permute", domain="example.com", extra="custom")
+    assert "www.example.com" in out and "custom.example.com" in out
+    with pytest.raises(ToolError):
+        go("subdomain-permute", domain="nodot", extra="")
+
+
+def test_dmarc_build():
+    out = go("dmarc-build", policy="quarantine", rua="dmarc@x.com", pct="50")
+    assert "v=DMARC1" in out and "p=quarantine" in out and "rua=mailto:dmarc@x.com" in out and "pct=50" in out
+    with pytest.raises(ToolError):
+        go("dmarc-build", policy="reject", rua="notanemail", pct="100")
+
+
+def test_pmkid():
+    out = go("pmkid", data="WPA*01*abcdef0123456789abcdef0123456789*aabbccddeeff*112233445566*4d794e6574")
+    assert "aa:bb:cc:dd:ee:ff" in out and "MyNet" in out
+    with pytest.raises(ToolError):
+        go("pmkid", data="garbage")
+
+
+def test_deauth_info():
+    assert "non-associated" in go("deauth-info", code="7")
+    assert "code" in go("deauth-info", code="")
+    with pytest.raises(ToolError):
+        go("deauth-info", code="abc")
+
+
+def test_freq_channel():
+    assert "channel 6" in go("freq-channel", data="2437")
+    assert "5180 MHz" in go("freq-channel", data="36")
+    assert "channel 36" in go("freq-channel", data="5180")
+    with pytest.raises(ToolError):
+        go("freq-channel", data="99999")
+
+
+def test_channel_plan():
+    out = go("channel-plan", aps="4", band="2.4 GHz")
+    assert out.count("AP ") >= 4 and "11" in out
+    with pytest.raises(ToolError):
+        go("channel-plan", aps="0", band="5 GHz")

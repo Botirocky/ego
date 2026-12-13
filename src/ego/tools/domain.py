@@ -1106,3 +1106,131 @@ def dns_bruteforce(domain):
     if not rows:
         return f"None of the common names resolved under {d}"
     return f"{len(rows)} subdomains found under {d}\n\n" + table(sorted(rows), ("subdomain", "points to"))
+
+
+CONFUSABLES = {"а": "a", "е": "e", "о": "o", "р": "p", "с": "c", "х": "x", "у": "y", "ѕ": "s", "і": "i", "ј": "j",
+               "ԁ": "d", "ɡ": "g", "ⅼ": "l", "м": "m", "н": "h", "т": "t", "в": "b", "к": "k", "0": "o", "1": "l",
+               "rn": "m", "vv": "w"}
+
+
+@tool("idn-homograph", "lookalike", "Look-alike domain check", "domain",
+      "Spot a homograph phishing domain: find non-Latin letters that look like ordinary ones, show the Punycode the browser really sees, and the plain-ASCII skeleton",
+      line("domain", "Domain", "аpple.com"))
+def idn_homograph(domain):
+    d = required(domain, "domain").strip().lower().strip(".")
+    rows, suspects = [], []
+    for ch in d:
+        if ord(ch) > 127:
+            suspects.append((ch, f"U+{ord(ch):04X}", CONFUSABLES.get(ch, "?")))
+    try:
+        puny = d.encode("idna").decode()
+    except (UnicodeError, ValueError):
+        puny = "(cannot encode as IDNA)"
+    skeleton = "".join(CONFUSABLES.get(c, c) for c in d)
+    out = [f"domain:    {d}", f"punycode:  {puny}", f"ascii-like: {skeleton}"]
+    if suspects:
+        out.append("\n✗ Non-Latin characters that imitate Latin letters:\n" + table(suspects, ("char", "codepoint", "looks like")))
+        out.append("A browser shows this as the punycode above. Treat it as a probable phishing domain.")
+    elif puny.startswith("xn--"):
+        out.append("\n! Encodes to punycode but uses no obvious look-alikes — still worth a second look.")
+    else:
+        out.append("\n✓ Plain ASCII, no homograph trickery.")
+    return "\n".join(out)
+
+
+@tool("email-syntax", "philately", "Email address check", "domain",
+      "Validate an email address against the real syntax rules, split it into its parts, and flag sub-addressing, quoting and IP-literal domains",
+      line("email", "Email address", "user+tag@example.com"))
+def email_syntax(email):
+    e = required(email, "email").strip()
+    if e.count("@") != 1:
+        raise ToolError("An address needs exactly one @")
+    local, domain = e.rsplit("@", 1)
+    if not local or not domain:
+        raise ToolError("Both sides of the @ must be filled in")
+    ok = bool(re.fullmatch(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+", local)) or (local.startswith('"') and local.endswith('"'))
+    dom_ok = bool(re.fullmatch(r"(?=.{1,253}$)([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,}", domain)) or bool(re.fullmatch(r"\[.+\]", domain))
+    rows = [("local part", local), ("domain", domain), ("valid syntax", "yes" if ok and dom_ok else "no")]
+    notes = []
+    if "+" in local:
+        notes.append(f"sub-addressing: base mailbox is {local.split('+')[0]}@{domain}")
+    if local.startswith('"'):
+        notes.append("quoted local part (unusual, often mishandled)")
+    if domain.startswith("["):
+        notes.append("IP-literal domain (bypasses DNS; rare and suspicious)")
+    if ".." in e:
+        notes.append("! consecutive dots are not allowed")
+    return table(rows) + ("\n\n" + "\n".join(notes) if notes else "")
+
+
+@tool("spf-lookups", "registrar", "SPF lookup counter", "domain",
+      "Count the DNS lookups an SPF record forces — include, a, mx, ptr, exists and redirect each cost one, and more than ten makes the record fail (permerror)",
+      text("data", "The SPF record text"))
+def spf_lookups(data):
+    s = required(data, "SPF record").strip()
+    if "v=spf1" not in s:
+        raise ToolError("That does not contain an SPF record (v=spf1 …)")
+    costing = re.findall(r"\b(include|a|mx|ptr|exists|redirect)[:=]?", s, re.I)
+    tokens = s.split()
+    rows = []
+    count = 0
+    for t in tokens:
+        mech = re.match(r"[~+\-?]?(include|a|mx|ptr|exists|redirect|ip4|ip6|all)", t, re.I)
+        if mech:
+            name = mech[1].lower()
+            costs = name in ("include", "a", "mx", "ptr", "exists", "redirect")
+            if costs:
+                count += 1
+            rows.append((t, "1 lookup" if costs else "free"))
+    out = table(rows, ("mechanism", "cost")) + f"\n\nTotal DNS-lookup mechanisms: {count} / 10 allowed"
+    if count > 10:
+        out += "\n✗ Over the limit — receivers return permerror and may reject or ignore the policy. Flatten some includes."
+    elif count > 7:
+        out += "\n! Close to the limit; adding one more include could break it."
+    else:
+        out += "\n✓ Within the limit."
+    if "ptr" in [r[0].lower().lstrip("~+-?") for r in rows]:
+        out += "\n! The ptr mechanism is slow and deprecated — remove it."
+    return out
+
+
+SUB_WORDS = ["www", "mail", "webmail", "smtp", "pop", "imap", "ns1", "ns2", "dns", "vpn", "remote", "api", "dev",
+             "staging", "stage", "test", "uat", "qa", "admin", "portal", "intranet", "internal", "git", "gitlab",
+             "jenkins", "ci", "jira", "confluence", "db", "sql", "backup", "cdn", "static", "assets", "img", "app",
+             "apps", "m", "mobile", "shop", "store", "secure", "login", "sso", "auth", "cloud", "files", "ftp",
+             "proxy", "gateway", "monitor", "grafana", "kibana", "status", "beta", "demo", "old", "new", "support"]
+
+
+@tool("subdomain-permute", "spawn", "Subdomain candidates", "domain",
+      "Build a list of likely subdomains for a domain from the usual names (vpn, dev, staging, api, admin …) to feed a resolver or the dns-bruteforce tool",
+      line("domain", "Base domain", "example.com"), text("extra", "Extra prefixes, one per line (optional)"))
+def subdomain_permute(domain, extra):
+    d = required(domain, "domain").strip().lstrip(".").lower()
+    if "." not in d:
+        raise ToolError("Give a full domain, e.g. example.com")
+    words = list(dict.fromkeys(SUB_WORDS + [w.strip() for w in extra.splitlines() if w.strip()]))
+    return f"{len(words)} candidates for {d}\n\n" + "\n".join(f"{w}.{d}" for w in words)
+
+
+@tool("dmarc-build", "proclamation", "Build a DMARC record", "domain",
+      "Assemble a DMARC TXT record (_dmarc.yourdomain) from a policy, a report address and a rollout percentage — with a note on what it does",
+      choice("policy", "Policy", "none (monitor only)", "quarantine", "reject"),
+      line("rua", "Aggregate-report email (optional)", ""), line("pct", "Percent of mail to apply to", "100"))
+def dmarc_build(policy, rua, pct):
+    p = {"none (monitor only)": "none", "quarantine": "quarantine", "reject": "reject"}[policy]
+    parts = ["v=DMARC1", f"p={p}"]
+    if rua.strip():
+        if "@" not in rua:
+            raise ToolError("The report address must be an email")
+        parts.append(f"rua=mailto:{rua.strip()}")
+    if pct.strip() and pct.strip() != "100":
+        if not pct.strip().isdigit() or not 0 <= int(pct) <= 100:
+            raise ToolError("Percent must be 0-100")
+        parts.append(f"pct={pct.strip()}")
+    parts.append("adkim=s")
+    parts.append("aspf=s")
+    record = "; ".join(parts)
+    meaning = {"none": "only reports; delivers everything (start here)", "quarantine": "sends failing mail to spam",
+               "reject": "blocks failing mail outright (the end goal)"}[p]
+    return (f"_dmarc.yourdomain  TXT\n\n\"{record}\"\n\nPolicy: {meaning}.\n"
+            "Begin with p=none and a rua address, read the reports for a few weeks, then move to quarantine and reject.")
