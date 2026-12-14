@@ -1919,3 +1919,155 @@ def test_hosts_block():
     assert "0.0.0.0 ads.example.com" in out and "0.0.0.0 bad.test" in out
     with pytest.raises(ToolError):
         go("hosts-block", data="not a domain", target="0.0.0.0")
+
+
+def test_temp_convert():
+    assert "212.00 °F" in go("temp-convert", value="100", unit="C")
+    with pytest.raises(ToolError):
+        go("temp-convert", value="-300", unit="C")
+
+
+def test_data_size():
+    out = go("data-size", value="1", unit="GiB")
+    assert "1,073,741,824" in out
+
+
+def test_angle_convert():
+    assert "3.14159" in go("angle-convert", value="180", unit="deg")
+
+
+def test_roman():
+    assert go("roman", value="2026") == "MMXXVI"
+    assert go("roman", value="MMXXVI") == "2026"
+    with pytest.raises(ToolError):
+        go("roman", value="IIII")
+
+
+def test_gcd_lcm():
+    out = go("gcd-lcm", data="12 18 24")
+    assert "GCD = 6" in out and "LCM = 72" in out
+
+
+def test_prime_factor():
+    out = go("prime-factor", value="360")
+    assert "2^3" in out and "3^2" in out and "5" in out
+
+
+def test_percent_change():
+    out = go("percent-change", old="80", new="100")
+    assert "+25.00%" in out
+    with pytest.raises(ToolError):
+        go("percent-change", old="0", new="5")
+
+
+def test_ratio_simplify():
+    assert "16:9" in go("ratio-simplify", a="1920", b="1080")
+
+
+def test_compound_interest():
+    out = go("compound-interest", principal="1000", rate="5", years="10", periods="12")
+    assert "1,647" in out
+
+
+def test_si_prefix():
+    out = go("si-prefix", value="1", unit="k")
+    assert "1000" in out
+
+
+def test_fuel_economy():
+    out = go("fuel-economy", value="8", unit="L/100km")
+    assert "29.40" in out
+
+
+def test_bmi():
+    out = go("bmi", weight="70", height="175")
+    assert "22.9" in out and "normal" in out
+
+
+def test_tip_split():
+    out = go("tip-split", bill="60", tip="15", people="3")
+    assert "23.00" in out
+
+
+def test_date_diff():
+    out = go("date-diff", start="2026-01-01", end="2026-12-31")
+    assert "364 days" in out
+
+
+def test_weekday():
+    assert "Monday" in go("weekday", value="2026-12-14")
+
+
+def test_quadratic():
+    out = go("quadratic", a="1", b="-3", c="2")
+    assert "x1 = 2" in out and "x2 = 1" in out
+
+
+def test_sci_notation():
+    out = go("sci-notation", value="0.00012345")
+    assert "1.2345e-4" in out
+
+
+def test_color_blend():
+    assert "#800080" in go("color-blend", a="#ff0000", b="#0000ff", ratio="50")
+
+
+def test_titlecase():
+    assert go("titlecase", data="the lord of the rings") == "The Lord of the Rings"
+
+
+def test_lorem():
+    out = go("lorem", data="", count="5") if False else go("lorem", count="5")
+    assert out.startswith("Lorem") and out.endswith(".")
+
+
+def test_pig_latin():
+    assert go("pig-latin", data="hello apple") == "ellohay appleway"
+
+
+def test_acronym():
+    assert go("acronym", data="Portable Document Format") == "PDF"
+
+
+def test_indent():
+    assert go("indent", data="a\nb", mode="add", spaces="2") == "  a\n  b"
+    assert go("indent", data="    a\n  b", mode="remove", spaces="2") == "  a\nb"
+
+
+def test_line_numbers():
+    out = go("line-numbers", data="a\nb", start="1")
+    assert out == "1  a\n2  b"
+
+
+def test_unique_words():
+    out = go("unique-words", data="cat dog cat bird")
+    assert "3 distinct of 4 total" in out and "bird" in out
+
+
+def test_repeat():
+    assert go("repeat", data="x", times="3", sep="none") == "xxx"
+
+
+def test_leet():
+    assert go("leet", data="leet", mode="encode") == "1337"
+
+
+def test_truncate():
+    out = go("truncate", data="the quick brown fox jumps", width="12")
+    assert out.endswith("…") and len(out) <= 13
+
+
+def test_trim_lines():
+    assert go("trim-lines", data="a  \n\n\n\nb") == "a\n\nb"
+
+
+def test_center_text():
+    assert go("center-text", data="hi", width="6") == "  hi  "
+
+
+def test_sentence_case():
+    assert go("sentence-case", data="hello. world here.") == "Hello. World here."
+
+
+def test_blockquote():
+    assert go("blockquote", data="a\nb") == "> a\n> b"

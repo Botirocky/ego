@@ -663,3 +663,186 @@ def sort_natural(data, order):
         return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", s)]
     out = sorted((ln for ln in lines if ln.strip()), key=key, reverse=(order == "descending"))
     return "\n".join(out)
+
+
+_LOREM = ("lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor "
+          "incididunt ut labore et dolore magna aliqua enim ad minim veniam quis nostrud "
+          "exercitation ullamco laboris nisi aliquip ex ea commodo consequat").split()
+
+
+@tool("titlecase", "capitalize", "Title case", "text",
+      "Capitalize a heading properly — small words like 'of' and 'the' stay lowercase unless first or last",
+      text("data", "Text"))
+def titlecase(data):
+    small = {"a", "an", "and", "as", "at", "but", "by", "for", "if", "in", "nor",
+             "of", "on", "or", "per", "the", "to", "via", "vs"}
+    words = required(data, "text").split()
+    out = []
+    for i, w in enumerate(words):
+        low = w.lower()
+        if i not in (0, len(words) - 1) and low in small:
+            out.append(low)
+        else:
+            out.append(w[:1].upper() + w[1:].lower() if w else w)
+    return " ".join(out)
+
+
+@tool("lorem", "filler", "Lorem ipsum", "text",
+      "Generate placeholder lorem-ipsum words for mockups",
+      line("count", "Words", "30"))
+def lorem(count):
+    n = number(count, "count", 1, 2000)
+    words = (_LOREM * (n // len(_LOREM) + 1))[:n]
+    words[0] = words[0].capitalize()
+    return " ".join(words) + "."
+
+
+@tool("pig-latin", "oink", "Pig Latin", "text",
+      "Translate English text into Pig Latin",
+      text("data", "Text"))
+def pig_latin(data):
+    vowels = "aeiou"
+    out = []
+    for w in required(data, "text").split():
+        m = re.match(r"^([A-Za-z]+)(.*)$", w)
+        if not m:
+            out.append(w)
+            continue
+        core, tail = m.group(1), m.group(2)
+        low = core.lower()
+        if low[0] in vowels:
+            pig = core + "way"
+        else:
+            i = next((j for j, c in enumerate(low) if c in vowels), len(low))
+            pig = core[i:] + core[:i] + "ay"
+        out.append(pig + tail)
+    return " ".join(out)
+
+
+@tool("acronym", "initials", "Make an acronym", "text",
+      "Build an acronym from the first letter of each significant word in a phrase",
+      text("data", "Phrase", "Portable Document Format"))
+def acronym(data):
+    small = {"of", "the", "and", "a", "an", "for", "to", "in", "on"}
+    letters = [w[0].upper() for w in re.findall(r"[A-Za-z]+", required(data, "phrase"))
+               if w.lower() not in small]
+    if not letters:
+        raise ToolError("No words to abbreviate")
+    return "".join(letters)
+
+
+@tool("indent", "margin", "Indent or dedent", "text",
+      "Add or remove a fixed number of leading spaces on every line",
+      text("data", "Text"), choice("mode", "Mode", "add", "remove"), line("spaces", "Spaces", "4"))
+def indent(data, mode, spaces):
+    n = number(spaces, "spaces", 0, 80)
+    if not data or not data.strip():
+        raise ToolError("Missing: text")
+    lines = data.splitlines()
+    if mode == "add":
+        return "\n".join(" " * n + ln for ln in lines)
+    return "\n".join(ln[min(n, len(ln) - len(ln.lstrip(" "))):] for ln in lines)
+
+
+@tool("line-numbers", "gutter", "Number lines", "text",
+      "Prefix each line with its line number, right-aligned",
+      text("data", "Text"), line("start", "Start at", "1"))
+def line_numbers(data, start):
+    s = number(start, "start", 0, 10**9)
+    lines = required(data, "text").splitlines()
+    width = len(str(s + len(lines) - 1))
+    return "\n".join(f"{str(s + i).rjust(width)}  {ln}" for i, ln in enumerate(lines))
+
+
+@tool("unique-words", "lexicon", "Distinct words", "text",
+      "List the distinct words in a text, sorted, with a total count",
+      text("data", "Text"))
+def unique_words(data):
+    words = re.findall(r"[^\W\d_]+", required(data, "text").lower(), re.UNICODE)
+    uniq = sorted(set(words))
+    if not uniq:
+        raise ToolError("No words found")
+    return f"{len(uniq)} distinct of {len(words)} total\n\n" + "\n".join(uniq)
+
+
+@tool("repeat", "echo", "Repeat text", "text",
+      "Repeat a piece of text a number of times, one per line or joined",
+      text("data", "Text"), line("times", "Times", "3"), choice("sep", "Separator", "newline", "none", "space"))
+def repeat(data, times, sep):
+    n = number(times, "times", 1, 10000)
+    s = required(data, "text")
+    joiner = {"newline": "\n", "none": "", "space": " "}[sep]
+    return joiner.join([s] * n)
+
+
+@tool("leet", "haxor", "Leetspeak", "text",
+      "Convert text to and from basic leetspeak (a→4, e→3, o→0, …)",
+      text("data", "Text"), choice("mode", "Mode", "encode", "decode"))
+def leet(data, mode):
+    m = {"a": "4", "e": "3", "i": "1", "o": "0", "s": "5", "t": "7", "l": "1", "g": "9"}
+    s = required(data, "text")
+    if mode == "encode":
+        return "".join(m.get(c.lower(), c) for c in s)
+    rev = {"4": "a", "3": "e", "1": "i", "0": "o", "5": "s", "7": "t", "9": "g"}
+    return "".join(rev.get(c, c) for c in s)
+
+
+@tool("truncate", "ellipsis", "Truncate text", "text",
+      "Cut text to a maximum length, adding an ellipsis, without breaking the last word",
+      text("data", "Text"), line("width", "Max length", "40"))
+def truncate(data, width):
+    n = number(width, "width", 1, 10000)
+    s = " ".join(required(data, "text").split())
+    if len(s) <= n:
+        return s
+    cut = s[:n].rsplit(" ", 1)[0] if " " in s[:n] else s[:n]
+    return cut.rstrip() + "…"
+
+
+@tool("trim-lines", "tidy", "Tidy whitespace", "text",
+      "Strip trailing whitespace from every line and collapse runs of blank lines into one",
+      text("data", "Text"))
+def trim_lines(data):
+    lines = [ln.rstrip() for ln in required(data, "text").splitlines()]
+    out, blank = [], False
+    for ln in lines:
+        if ln == "":
+            if not blank:
+                out.append(ln)
+            blank = True
+        else:
+            out.append(ln)
+            blank = False
+    return "\n".join(out).strip("\n")
+
+
+@tool("center-text", "marquee", "Center lines", "text",
+      "Center each line within a fixed width",
+      text("data", "Text"), line("width", "Width", "40"))
+def center_text(data, width):
+    n = number(width, "width", 1, 500)
+    return "\n".join(ln.strip().center(n) for ln in required(data, "text").splitlines())
+
+
+@tool("sentence-case", "period", "Sentence case", "text",
+      "Lowercase the text and capitalize the first letter of each sentence",
+      text("data", "Text"))
+def sentence_case(data):
+    s = required(data, "text").lower()
+    out, cap = [], True
+    for ch in s:
+        if cap and ch.isalpha():
+            out.append(ch.upper())
+            cap = False
+        else:
+            out.append(ch)
+        if ch in ".!?":
+            cap = True
+    return "".join(out)
+
+
+@tool("blockquote", "quill", "Markdown quote", "text",
+      "Prefix every line with '> ' to make a Markdown block quote",
+      text("data", "Text"))
+def blockquote(data):
+    return "\n".join("> " + ln if ln else ">" for ln in required(data, "text").splitlines())

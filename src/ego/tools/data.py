@@ -1214,3 +1214,323 @@ def sample(data, count):
         raise ToolError("Count must be a whole number") from None
     n = max(1, min(n, len(lines)))
     return "\n".join(random.sample(lines, n))
+
+
+@tool("temp-convert", "mercury", "Temperature convert", "data",
+      "Convert a temperature between Celsius, Fahrenheit, Kelvin and Rankine",
+      line("value", "Value", "100"), choice("unit", "From", "C", "F", "K", "R"))
+def temp_convert(value, unit):
+    try:
+        v = float(required(value, "value"))
+    except ValueError:
+        raise ToolError("Value must be a number") from None
+    c = {"C": v, "F": (v - 32) * 5 / 9, "K": v - 273.15, "R": (v - 491.67) * 5 / 9}[unit]
+    if c < -273.15:
+        raise ToolError("Below absolute zero")
+    rows = [("Celsius", f"{c:.2f} °C"), ("Fahrenheit", f"{c * 9 / 5 + 32:.2f} °F"),
+            ("Kelvin", f"{c + 273.15:.2f} K"), ("Rankine", f"{(c + 273.15) * 9 / 5:.2f} °R")]
+    return table(rows)
+
+
+@tool("data-size", "heap", "Data size convert", "data",
+      "Convert a data size between bytes, KB/MB/GB (decimal) and KiB/MiB/GiB (binary)",
+      line("value", "Value", "1"), choice("unit", "Unit", "GB", "GiB", "MB", "MiB", "KB", "KiB", "B"))
+def data_size(value, unit):
+    try:
+        v = float(required(value, "value"))
+    except ValueError:
+        raise ToolError("Value must be a number") from None
+    if v < 0:
+        raise ToolError("Size cannot be negative")
+    mult = {"B": 1, "KB": 1e3, "MB": 1e6, "GB": 1e9, "KiB": 1024, "MiB": 1024**2, "GiB": 1024**3}
+    b = v * mult[unit]
+    rows = [("bytes", f"{b:,.0f}"),
+            ("KB / KiB", f"{b / 1e3:,.3f} / {b / 1024:,.3f}"),
+            ("MB / MiB", f"{b / 1e6:,.3f} / {b / 1024**2:,.3f}"),
+            ("GB / GiB", f"{b / 1e9:,.3f} / {b / 1024**3:,.3f}")]
+    return table(rows)
+
+
+@tool("angle-convert", "protractor", "Angle convert", "data",
+      "Convert an angle between degrees, radians and gradians",
+      line("value", "Value", "180"), choice("unit", "From", "deg", "rad", "grad"))
+def angle_convert(value, unit):
+    try:
+        v = float(required(value, "value"))
+    except ValueError:
+        raise ToolError("Value must be a number") from None
+    deg = {"deg": v, "rad": math.degrees(v), "grad": v * 0.9}[unit]
+    rows = [("degrees", f"{deg:.6g}°"), ("radians", f"{math.radians(deg):.6g}"),
+            ("gradians", f"{deg / 0.9:.6g}")]
+    return table(rows)
+
+
+@tool("roman", "colosseum", "Roman numerals", "data",
+      "Convert between an integer (1 to 3999) and Roman numerals",
+      line("value", "Number or numeral", "2026"))
+def roman(value):
+    s = required(value, "value").strip().upper()
+    vals = [(1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"),
+            (50, "L"), (40, "XL"), (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")]
+    if s.isdigit():
+        n = int(s)
+        if not 1 <= n <= 3999:
+            raise ToolError("Integer must be 1 to 3999")
+        out = ""
+        for v, sym in vals:
+            while n >= v:
+                out += sym
+                n -= v
+        return out
+    m = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100, "D": 500, "M": 1000}
+    if any(c not in m for c in s):
+        raise ToolError("Not a Roman numeral or integer")
+    total, prev = 0, 0
+    for c in reversed(s):
+        cur = m[c]
+        total += -cur if cur < prev else cur
+        prev = cur
+    out = ""
+    n = total
+    for v, sym in vals:
+        while n >= v:
+            out += sym
+            n -= v
+    if out != s:
+        raise ToolError("Malformed Roman numeral")
+    return str(total)
+
+
+@tool("gcd-lcm", "divisor", "GCD and LCM", "data",
+      "Greatest common divisor and least common multiple of a list of whole numbers",
+      text("data", "Numbers (space or comma separated)", "12 18 24"))
+def gcd_lcm(data):
+    toks = re.split(r"[\s,]+", required(data, "numbers").strip())
+    try:
+        nums = [int(t) for t in toks if t]
+    except ValueError:
+        raise ToolError("All values must be whole numbers") from None
+    if len(nums) < 2:
+        raise ToolError("Give at least two numbers")
+    g = nums[0]
+    for n in nums[1:]:
+        g = math.gcd(g, n)
+    lcm = nums[0]
+    for n in nums[1:]:
+        lcm = lcm // math.gcd(lcm, n) * n if lcm and n else 0
+    return f"GCD = {g}\nLCM = {lcm}"
+
+
+@tool("prime-factor", "factory", "Prime factors", "data",
+      "Factorize a whole number into its prime factors",
+      line("value", "Number", "360"))
+def prime_factor(value):
+    n = number(value, "number", 2, 10**15)
+    orig, factors, d = n, [], 2
+    while d * d <= n:
+        while n % d == 0:
+            factors.append(d)
+            n //= d
+        d += 1 if d == 2 else 2
+    if n > 1:
+        factors.append(n)
+    from collections import Counter
+    c = Counter(factors)
+    pretty = " × ".join(f"{p}^{e}" if e > 1 else str(p) for p, e in sorted(c.items()))
+    return f"{orig} = {pretty}\n{len(factors)} prime factors, {len(c)} distinct"
+
+
+@tool("percent-change", "swing", "Percent change", "data",
+      "Percentage change from an old value to a new value",
+      line("old", "Old value", "80"), line("new", "New value", "100"))
+def percent_change(old, new):
+    try:
+        a, b = float(required(old, "old")), float(required(new, "new"))
+    except ValueError:
+        raise ToolError("Both values must be numbers") from None
+    if a == 0:
+        raise ToolError("Old value cannot be zero")
+    pct = (b - a) / abs(a) * 100
+    word = "increase" if pct > 0 else "decrease" if pct < 0 else "no change"
+    return f"{pct:+.2f}% ({word})\nabsolute: {b - a:+g}"
+
+
+@tool("ratio-simplify", "fraction", "Simplify a ratio", "data",
+      "Reduce a ratio or fraction to lowest terms",
+      line("a", "First", "1920"), line("b", "Second", "1080"))
+def ratio_simplify(a, b):
+    try:
+        x, y = int(required(a, "a")), int(required(b, "b"))
+    except ValueError:
+        raise ToolError("Both parts must be whole numbers") from None
+    if y == 0:
+        raise ToolError("Second part cannot be zero")
+    g = math.gcd(x, y)
+    return f"{x}:{y} = {x // g}:{y // g}\ndecimal: {x / y:.6g}"
+
+
+@tool("compound-interest", "ledger", "Compound interest", "data",
+      "Grow a principal at a yearly rate compounded N times a year for some years",
+      line("principal", "Principal", "1000"), line("rate", "Yearly rate %", "5"),
+      line("years", "Years", "10"), line("periods", "Times compounded / year", "12"))
+def compound_interest(principal, rate, years, periods):
+    try:
+        p, r, t = float(required(principal, "principal")), float(required(rate, "rate")), float(required(years, "years"))
+        n = int(required(periods, "periods"))
+    except ValueError:
+        raise ToolError("Principal, rate and years are numbers; periods a whole number") from None
+    if p < 0 or n < 1 or t < 0:
+        raise ToolError("Principal and years must be ≥ 0, periods ≥ 1")
+    amount = p * (1 + r / 100 / n) ** (n * t)
+    return f"final: {amount:,.2f}\ninterest: {amount - p:,.2f}\neffective yearly: {((1 + r / 100 / n) ** n - 1) * 100:.3f}%"
+
+
+@tool("si-prefix", "metric", "SI prefix convert", "data",
+      "Convert a quantity between SI prefixes (nano, micro, milli, kilo, mega, giga...)",
+      line("value", "Value", "1"), choice("unit", "From", "", "k", "M", "G", "T", "m", "u", "n", "p"))
+def si_prefix(value, unit):
+    try:
+        v = float(required(value, "value"))
+    except ValueError:
+        raise ToolError("Value must be a number") from None
+    exp = {"": 0, "k": 3, "M": 6, "G": 9, "T": 12, "m": -3, "u": -6, "n": -9, "p": -12}
+    base = v * 10 ** exp[unit]
+    rows = [(name, f"{base / 10**e:g}") for name, e in
+            [("giga (G)", 9), ("mega (M)", 6), ("kilo (k)", 3), ("base", 0),
+             ("milli (m)", -3), ("micro (u)", -6), ("nano (n)", -9)]]
+    return table(rows)
+
+
+@tool("fuel-economy", "mileage", "Fuel economy", "data",
+      "Convert fuel economy between L/100km, miles per US gallon and km/L",
+      line("value", "Value", "8"), choice("unit", "From", "L/100km", "mpg", "km/L"))
+def fuel_economy(value, unit):
+    try:
+        v = float(required(value, "value"))
+    except ValueError:
+        raise ToolError("Value must be a number") from None
+    if v <= 0:
+        raise ToolError("Value must be positive")
+    l100 = {"L/100km": v, "mpg": 235.215 / v, "km/L": 100 / v}[unit]
+    rows = [("L/100km", f"{l100:.2f}"), ("mpg (US)", f"{235.215 / l100:.2f}"),
+            ("km/L", f"{100 / l100:.2f}")]
+    return table(rows)
+
+
+@tool("bmi", "physique", "Body mass index", "data",
+      "Body mass index from height and weight, with the WHO category",
+      line("weight", "Weight (kg)", "70"), line("height", "Height (cm)", "175"))
+def bmi(weight, height):
+    try:
+        w, h = float(required(weight, "weight")), float(required(height, "height"))
+    except ValueError:
+        raise ToolError("Weight and height must be numbers") from None
+    if w <= 0 or h <= 0:
+        raise ToolError("Weight and height must be positive")
+    val = w / (h / 100) ** 2
+    cat = ("underweight" if val < 18.5 else "normal" if val < 25
+           else "overweight" if val < 30 else "obese")
+    return f"BMI = {val:.1f}\ncategory: {cat}"
+
+
+@tool("tip-split", "gratuity", "Tip and split", "data",
+      "Add a tip to a bill and split it between people",
+      line("bill", "Bill", "60"), line("tip", "Tip %", "15"), line("people", "People", "3"))
+def tip_split(bill, tip, people):
+    try:
+        b, t = float(required(bill, "bill")), float(required(tip, "tip"))
+        n = int(required(people, "people"))
+    except ValueError:
+        raise ToolError("Bill and tip are numbers; people a whole number") from None
+    if b < 0 or t < 0 or n < 1:
+        raise ToolError("Bill and tip ≥ 0, people ≥ 1")
+    total = b * (1 + t / 100)
+    return f"tip: {total - b:.2f}\ntotal: {total:.2f}\nper person: {total / n:.2f}"
+
+
+@tool("date-diff", "interval", "Days between dates", "data",
+      "Whole days between two ISO dates (YYYY-MM-DD), and the span in weeks",
+      line("start", "Start", "2026-01-01"), line("end", "End", "2026-12-31"))
+def date_diff(start, end):
+    try:
+        a = date.fromisoformat(required(start, "start"))
+        b = date.fromisoformat(required(end, "end"))
+    except ValueError:
+        raise ToolError("Dates must be ISO format YYYY-MM-DD") from None
+    days = (b - a).days
+    return f"{days} days\n{days / 7:.1f} weeks\n{abs(days) // 365} years (approx)"
+
+
+@tool("weekday", "daybook", "Day of the week", "data",
+      "The weekday of an ISO date (YYYY-MM-DD), plus the ISO week number",
+      line("value", "Date", "2026-12-14"))
+def weekday(value):
+    try:
+        d = date.fromisoformat(required(value, "date"))
+    except ValueError:
+        raise ToolError("Date must be ISO format YYYY-MM-DD") from None
+    names = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    iso = d.isocalendar()
+    return f"{names[d.weekday()]}\nISO week {iso.week} of {iso.year}\nday {d.timetuple().tm_yday} of the year"
+
+
+@tool("quadratic", "parabola", "Solve a quadratic", "data",
+      "Solve a·x² + b·x + c = 0 for real or complex roots",
+      line("a", "a", "1"), line("b", "b", "-3"), line("c", "c", "2"))
+def quadratic(a, b, c):
+    try:
+        fa, fb, fc = float(required(a, "a")), float(required(b, "b")), float(required(c, "c"))
+    except ValueError:
+        raise ToolError("a, b and c must be numbers") from None
+    if fa == 0:
+        if fb == 0:
+            raise ToolError("Not an equation (a and b are both zero)")
+        return f"linear root: x = {-fc / fb:g}"
+    disc = fb * fb - 4 * fa * fc
+    if disc >= 0:
+        s = math.sqrt(disc)
+        r1, r2 = (-fb + s) / (2 * fa), (-fb - s) / (2 * fa)
+        return f"discriminant {disc:g}\nx1 = {r1:g}\nx2 = {r2:g}"
+    s = math.sqrt(-disc)
+    re_p, im_p = -fb / (2 * fa), s / (2 * fa)
+    return f"discriminant {disc:g} (complex)\nx1 = {re_p:g} + {im_p:g}i\nx2 = {re_p:g} − {im_p:g}i"
+
+
+@tool("sci-notation", "mantissa", "Scientific notation", "data",
+      "Show a number in scientific and engineering notation",
+      line("value", "Value", "0.00012345"))
+def sci_notation(value):
+    try:
+        v = float(required(value, "value"))
+    except ValueError:
+        raise ToolError("Value must be a number") from None
+    if v == 0:
+        return "0\n0e0"
+    exp = math.floor(math.log10(abs(v)))
+    mant = v / 10 ** exp
+    eng_exp = exp - (exp % 3)
+    eng_mant = v / 10 ** eng_exp
+    return f"scientific: {mant:.6g}e{exp}\nengineering: {eng_mant:.6g}e{eng_exp}"
+
+
+@tool("color-blend", "palette", "Blend two colors", "data",
+      "Mix two hex colors at a given percentage and show the result",
+      line("a", "Color A (#rrggbb)", "#ff0000"), line("b", "Color B (#rrggbb)", "#0000ff"),
+      line("ratio", "Percent of B", "50"))
+def color_blend(a, b, ratio):
+    def hexrgb(s):
+        s = required(s, "color").lstrip("#")
+        if len(s) == 3:
+            s = "".join(ch * 2 for ch in s)
+        if len(s) != 6 or any(ch not in "0123456789abcdefABCDEF" for ch in s):
+            raise ToolError(f"Not a hex color: #{s}")
+        return tuple(int(s[i:i + 2], 16) for i in (0, 2, 4))
+    ca, cb = hexrgb(a), hexrgb(b)
+    try:
+        t = float(required(ratio, "ratio")) / 100
+    except ValueError:
+        raise ToolError("Percent must be a number") from None
+    if not 0 <= t <= 1:
+        raise ToolError("Percent must be 0 to 100")
+    mix = tuple(round(ca[i] * (1 - t) + cb[i] * t) for i in range(3))
+    return f"#{mix[0]:02x}{mix[1]:02x}{mix[2]:02x}\nrgb({mix[0]}, {mix[1]}, {mix[2]})"
