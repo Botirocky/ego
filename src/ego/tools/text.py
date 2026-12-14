@@ -765,7 +765,7 @@ def unique_words(data):
     return f"{len(uniq)} distinct of {len(words)} total\n\n" + "\n".join(uniq)
 
 
-@tool("repeat", "echo", "Repeat text", "text",
+@tool("repeat", "parrot", "Repeat text", "text",
       "Repeat a piece of text a number of times, one per line or joined",
       text("data", "Text"), line("times", "Times", "3"), choice("sep", "Separator", "newline", "none", "space"))
 def repeat(data, times, sep):
@@ -799,7 +799,7 @@ def truncate(data, width):
     return cut.rstrip() + "…"
 
 
-@tool("trim-lines", "tidy", "Tidy whitespace", "text",
+@tool("trim-lines", "groom", "Tidy whitespace", "text",
       "Strip trailing whitespace from every line and collapse runs of blank lines into one",
       text("data", "Text"))
 def trim_lines(data):
@@ -841,7 +841,7 @@ def sentence_case(data):
     return "".join(out)
 
 
-@tool("blockquote", "quill", "Markdown quote", "text",
+@tool("blockquote", "penman", "Markdown quote", "text",
       "Prefix every line with '> ' to make a Markdown block quote",
       text("data", "Text"))
 def blockquote(data):

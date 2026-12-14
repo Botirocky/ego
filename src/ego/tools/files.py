@@ -1586,7 +1586,7 @@ def head_tail(path, end, n):
     return "\n".join(chosen)
 
 
-@tool("find-text", "sift", "Search in a file", "file",
+@tool("find-text", "ferret", "Search in a file", "file",
       "Find a regular expression in a text file and show the matching lines with their numbers",
       path("path", "File"), line("pattern", "Regex"), choice("case", "Case", "sensitive", "ignore"))
 def find_text(path, pattern, case):
@@ -1607,7 +1607,7 @@ def find_text(path, pattern, case):
     return f"{len(hits)} matching lines\n\n" + "\n".join(hits)
 
 
-@tool("largest-files", "anvil", "Largest files", "file",
+@tool("largest-files", "titan", "Largest files", "file",
       "List the biggest files under a folder, recursively",
       folder("path", "Folder"), line("n", "How many", "15"))
 def largest_files(path, n):
@@ -1651,7 +1651,7 @@ def empty_files(path):
     return "\n\n".join(out) if out else "No empty files or folders"
 
 
-@tool("duplicate-names", "echoes", "Same name, different folders", "file",
+@tool("duplicate-names", "doppel", "Same name, different folders", "file",
       "Find files that share a name across different folders — a common source of confusion",
       folder("path", "Folder"))
 def duplicate_names(path):
@@ -1766,7 +1766,7 @@ def long_lines(path, width):
     return f"{len(hits)} lines over {w} characters\n\n" + table(rows, ("line", "length"))
 
 
-@tool("indent-detect", "measure", "Detect indentation", "file",
+@tool("indent-detect", "plumbline", "Detect indentation", "file",
       "Work out whether a source file uses tabs or spaces, and the common indent width",
       path("path", "File"))
 def indent_detect(path):

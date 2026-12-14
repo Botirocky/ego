@@ -25,6 +25,7 @@ from ..tool import (
     file,
     folder,
     line,
+    number,
     path,
     required,
     table,
@@ -2531,3 +2532,178 @@ def security_headers(data):
         rows.append(("x-powered-by", "remove this", present["x-powered-by"]))
     grade = ["A", "B", "C", "D", "F"][min(len(missing), 4)]
     return f"Grade: {grade} ({len(SEC_HEADERS) - len(missing)}/{len(SEC_HEADERS)} security headers present)\n\n" + table(rows, ("header", "status", "value / note"))
+
+
+@tool("permission-bits", "padlock", "Unix permissions", "security",
+      "Translate a Unix permission between octal (0644) and symbolic (rw-r--r--), including setuid/setgid/sticky",
+      line("value", "Octal or symbolic", "0644"))
+def permission_bits(value):
+    s = required(value, "value").strip()
+    if re.fullmatch(r"[0-7]{3,4}", s):
+        bits = int(s, 8)
+        special = bits >> 9
+        perms = bits & 0o777
+        sym = ""
+        for i, who in enumerate((6, 3, 0)):
+            r = "r" if perms & (4 << who) else "-"
+            w = "w" if perms & (2 << who) else "-"
+            x = perms & (1 << who)
+            if who == 6 and special & 4:
+                xc = "s" if x else "S"
+            elif who == 3 and special & 2:
+                xc = "s" if x else "S"
+            elif who == 0 and special & 1:
+                xc = "t" if x else "T"
+            else:
+                xc = "x" if x else "-"
+            sym += r + w + xc
+        return f"octal: {bits:04o}\nsymbolic: {sym}"
+    if re.fullmatch(r"[rwxsStT-]{9}", s):
+        groups = [s[0:3], s[3:6], s[6:9]]
+        special = 0
+        perms = 0
+        for i, g in enumerate(groups):
+            who = (6, 3, 0)[i]
+            if g[0] == "r":
+                perms |= 4 << who
+            if g[1] == "w":
+                perms |= 2 << who
+            if g[2] in "xst":
+                perms |= 1 << who
+            if i == 0 and g[2] in "sS":
+                special |= 4
+            if i == 1 and g[2] in "sS":
+                special |= 2
+            if i == 2 and g[2] in "tT":
+                special |= 1
+        return f"octal: {(special << 9 | perms):04o}\nsymbolic: {s}"
+    raise ToolError("Give octal like 0644 or symbolic like rw-r--r--")
+
+
+@tool("umask-explain", "shroud", "Explain a umask", "security",
+      "Show the default file and directory permissions that result from a umask",
+      line("value", "Umask", "022"))
+def umask_explain(value):
+    s = required(value, "value").strip()
+    if not re.fullmatch(r"[0-7]{3,4}", s):
+        raise ToolError("Umask must be 3 or 4 octal digits, e.g. 022")
+    mask = int(s, 8)
+    file_p = 0o666 & ~mask
+    dir_p = 0o777 & ~mask
+    rows = [("umask", f"{mask:04o}"), ("new files", f"{file_p:04o}"),
+            ("new directories", f"{dir_p:04o}")]
+    note = "\n\n⚠ world-writable by default" if (file_p & 0o002) else ""
+    return table(rows) + note
+
+
+@tool("csp-parse", "battlement", "Analyze a CSP header", "security",
+      "Parse a Content-Security-Policy header into its directives and flag weak settings",
+      text("data", "CSP header", "default-src 'self'; script-src 'self' 'unsafe-inline'; img-src *"))
+def csp_parse(data):
+    s = required(data, "CSP").strip()
+    s = re.sub(r"^content-security-policy:\s*", "", s, flags=re.IGNORECASE)
+    rows, warns = [], []
+    directives = {}
+    for part in s.split(";"):
+        part = part.strip()
+        if not part:
+            continue
+        toks = part.split()
+        name, sources = toks[0], toks[1:]
+        directives[name] = sources
+        rows.append((name, " ".join(sources) or "(empty)"))
+        if "'unsafe-inline'" in sources:
+            warns.append(f"{name} allows 'unsafe-inline'")
+        if "'unsafe-eval'" in sources:
+            warns.append(f"{name} allows 'unsafe-eval'")
+        if "*" in sources:
+            warns.append(f"{name} uses a wildcard *")
+    if "default-src" not in directives and "script-src" not in directives:
+        warns.append("no default-src or script-src — policy is permissive")
+    out = table(rows, ("directive", "sources"))
+    if warns:
+        out += "\n\n⚠ " + "\n⚠ ".join(warns)
+    return out
+
+
+_CAPS = {
+    "CAP_CHOWN": "change file ownership of any file",
+    "CAP_DAC_OVERRIDE": "bypass all file read/write/execute permission checks",
+    "CAP_DAC_READ_SEARCH": "bypass file read and directory search permission checks",
+    "CAP_SETUID": "set any user ID — can become root",
+    "CAP_SETGID": "set any group ID",
+    "CAP_NET_RAW": "use raw and packet sockets (sniffing, spoofing)",
+    "CAP_NET_ADMIN": "full network configuration control",
+    "CAP_SYS_ADMIN": "a huge range of admin operations — nearly root",
+    "CAP_SYS_PTRACE": "trace and inspect any process (read its memory)",
+    "CAP_SYS_MODULE": "load and unload kernel modules",
+    "CAP_SYS_BOOT": "reboot the system",
+    "CAP_FOWNER": "bypass permission checks on operations that need the file owner",
+    "CAP_SETFCAP": "set file capabilities",
+    "CAP_MKNOD": "create special device files",
+}
+
+
+@tool("capability-explain", "regalia", "Explain a Linux capability", "security",
+      "Explain what a Linux capability grants and how dangerous it is",
+      line("name", "Capability", "CAP_NET_RAW"))
+def capability_explain(name):
+    cap = required(name, "capability").strip().upper()
+    if not cap.startswith("CAP_"):
+        cap = "CAP_" + cap
+    if cap in _CAPS:
+        dangerous = cap in ("CAP_SYS_ADMIN", "CAP_SETUID", "CAP_SYS_MODULE",
+                            "CAP_SYS_PTRACE", "CAP_DAC_OVERRIDE", "CAP_DAC_READ_SEARCH")
+        tag = "  ⚠ effectively root-equivalent" if dangerous else ""
+        return f"{cap}\n{_CAPS[cap]}{tag}"
+    close = [c for c in _CAPS if cap[4:] in c]
+    hint = ("\n\nSimilar known capabilities:\n" + "\n".join(close)) if close else ""
+    return f"{cap} is not in the built-in reference.{hint}"
+
+
+@tool("password-policy", "ruleset", "Check a password policy", "security",
+      "Check a password against length and character-class rules (validation only, not strength scoring)",
+      text("password", "Password"), line("min_length", "Minimum length", "12"),
+      choice("require", "Require", "upper+lower+digit+symbol", "upper+lower+digit", "letters+digits", "any"))
+def password_policy(password, min_length, require):
+    pw = required(password, "password")
+    minlen = number(min_length, "minimum length", 1, 256)
+    checks = [(f"at least {minlen} characters", len(pw) >= minlen)]
+    classes = {
+        "upper+lower+digit+symbol": [("an uppercase letter", r"[A-Z]"), ("a lowercase letter", r"[a-z]"),
+                                     ("a digit", r"\d"), ("a symbol", r"[^A-Za-z0-9]")],
+        "upper+lower+digit": [("an uppercase letter", r"[A-Z]"), ("a lowercase letter", r"[a-z]"), ("a digit", r"\d")],
+        "letters+digits": [("a letter", r"[A-Za-z]"), ("a digit", r"\d")],
+        "any": [],
+    }[require]
+    for label, pat in classes:
+        checks.append((label, bool(re.search(pat, pw))))
+    rows = [("✓" if ok else "✗", label) for label, ok in checks]
+    passed = all(ok for _, ok in checks)
+    return table(rows) + f"\n\npolicy {'PASSED' if passed else 'FAILED'}"
+
+
+@tool("hsts-parse", "redoubt", "Analyze an HSTS header", "security",
+      "Parse a Strict-Transport-Security header and warn about a short max-age or missing flags",
+      text("data", "HSTS header", "max-age=31536000; includeSubDomains; preload"))
+def hsts_parse(data):
+    s = required(data, "HSTS").strip()
+    s = re.sub(r"^strict-transport-security:\s*", "", s, flags=re.IGNORECASE)
+    m = re.search(r"max-age\s*=\s*(\d+)", s, re.IGNORECASE)
+    if not m:
+        raise ToolError("No max-age directive found")
+    age = int(m.group(1))
+    sub = "includesubdomains" in s.lower()
+    pre = "preload" in s.lower()
+    rows = [("max-age", f"{age:,} s (~{age // 86400} days)"),
+            ("includeSubDomains", "yes" if sub else "no"),
+            ("preload", "yes" if pre else "no")]
+    warns = []
+    if age < 15552000:
+        warns.append("max-age under 6 months — preload lists require ≥ 1 year")
+    if not sub:
+        warns.append("subdomains are not covered")
+    out = table(rows)
+    if warns:
+        out += "\n\n⚠ " + "\n⚠ ".join(warns)
+    return out

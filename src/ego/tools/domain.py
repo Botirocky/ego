@@ -6,7 +6,7 @@ import time
 import urllib.error
 import urllib.request
 from datetime import UTC, datetime
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 from ..tool import ToolError, choice, line, required, table, text, tool
 
@@ -1234,3 +1234,175 @@ def dmarc_build(policy, rua, pct):
                "reject": "blocks failing mail outright (the end goal)"}[p]
     return (f"_dmarc.yourdomain  TXT\n\n\"{record}\"\n\nPolicy: {meaning}.\n"
             "Begin with p=none and a rua address, read the reports for a few weeks, then move to quarantine and reject.")
+
+
+@tool("domain-validate", "gatekeeper", "Validate a domain", "domain",
+      "Check a domain name's syntax and break it into labels and TLD",
+      line("domain", "Domain", "mail.example.co.uk"))
+def domain_validate(domain):
+    d = required(domain, "domain").strip().rstrip(".").lower()
+    try:
+        ascii_d = d.encode("idna").decode()
+    except (UnicodeError, ValueError):
+        ascii_d = d
+    valid = bool(DOMAIN.match(ascii_d))
+    labels = ascii_d.split(".")
+    rows = [("input", d), ("ascii (IDNA)", ascii_d), ("valid syntax", "yes" if valid else "NO"),
+            ("labels", len(labels)), ("TLD", labels[-1] if len(labels) > 1 else "(none)"),
+            ("length", f"{len(ascii_d)} / 253")]
+    return table(rows)
+
+
+@tool("url-normalize", "canon", "Canonicalize a URL", "domain",
+      "Normalize a URL: lowercase the host, drop the default port, sort query parameters and resolve ./.. path segments",
+      line("url", "URL", "HTTP://Example.com:80/a/./b/../c?b=2&a=1"))
+def url_normalize(url):
+    parts = urlsplit(required(url, "url").strip())
+    if not parts.scheme or not parts.netloc:
+        raise ToolError("Need an absolute URL with scheme and host")
+    scheme = parts.scheme.lower()
+    host = parts.hostname or ""
+    port = parts.port
+    if port and not ((scheme == "http" and port == 80) or (scheme == "https" and port == 443)):
+        host = f"{host}:{port}"
+    segs = []
+    for seg in parts.path.split("/"):
+        if seg == "..":
+            if segs:
+                segs.pop()
+        elif seg not in ("", "."):
+            segs.append(seg)
+    path = "/" + "/".join(segs) if parts.path.startswith("/") else "/".join(segs)
+    query = urlencode(sorted(parse_qsl(parts.query)))
+    return urlunsplit((scheme, host, path or "/", query, ""))
+
+
+@tool("mailto-build", "postcard", "Build a mailto link", "domain",
+      "Assemble a mailto: link with a subject, body and optional CC",
+      line("to", "To", "hi@example.com"), line("subject", "Subject", "Hello"),
+      text("body", "Body", "Just saying hi."), line("cc", "CC (optional)", ""))
+def mailto_build(to, subject, body, cc):
+    addr = required(to, "to").strip()
+    params = []
+    if cc.strip():
+        params.append(("cc", cc.strip()))
+    if subject.strip():
+        params.append(("subject", subject.strip()))
+    if body.strip():
+        params.append(("body", body))
+    qs = urlencode(params, quote_via=quote)
+    return f"mailto:{addr}" + (f"?{qs}" if qs else "")
+
+
+@tool("email-split", "postbox", "Dissect an email address", "domain",
+      "Split an email into local part, domain and plus-tag, and show the Gmail-normalized form",
+      line("email", "Email", "John.Doe+news@gmail.com"))
+def email_split(email):
+    e = required(email, "email").strip()
+    if e.count("@") != 1:
+        raise ToolError("Email must contain exactly one @")
+    local, dom = e.split("@")
+    dom = dom.lower()
+    tag = ""
+    base = local
+    if "+" in local:
+        base, tag = local.split("+", 1)
+    norm_local = base
+    if dom in ("gmail.com", "googlemail.com"):
+        norm_local = base.replace(".", "").lower()
+        dom = "gmail.com"
+    rows = [("local part", local), ("domain", dom), ("plus tag", tag or "(none)"),
+            ("normalized", f"{norm_local}@{dom}")]
+    return table(rows)
+
+
+@tool("cookie-header", "jar", "Parse a Cookie header", "domain",
+      "Split a request Cookie header (name=value; name=value) into a table",
+      text("data", "Cookie header", "session=abc123; theme=dark; lang=en"))
+def cookie_header(data):
+    s = required(data, "cookie").strip()
+    s = re.sub(r"^cookie:\s*", "", s, flags=re.IGNORECASE)
+    rows = []
+    for part in s.split(";"):
+        part = part.strip()
+        if not part:
+            continue
+        if "=" in part:
+            k, v = part.split("=", 1)
+            rows.append((k.strip(), v.strip()))
+        else:
+            rows.append((part, "(no value)"))
+    if not rows:
+        raise ToolError("No cookies found")
+    return f"{len(rows)} cookies\n\n" + table(rows, ("name", "value"))
+
+
+_DMARC_TAGS = {"v": "version", "p": "policy", "sp": "subdomain policy", "pct": "percent applied",
+               "rua": "aggregate report address", "ruf": "forensic report address",
+               "adkim": "DKIM alignment", "aspf": "SPF alignment", "fo": "failure options",
+               "rf": "report format", "ri": "report interval"}
+
+
+@tool("dmarc-parse", "ruling", "Explain a DMARC record", "domain",
+      "Parse a DMARC TXT record and explain each tag in plain language",
+      text("data", "DMARC record", "v=DMARC1; p=reject; rua=mailto:dmarc@example.com; pct=100"))
+def dmarc_parse(data):
+    s = required(data, "record").strip()
+    if not s.lower().startswith("v=dmarc1"):
+        raise ToolError("Not a DMARC record (must start with v=DMARC1)")
+    rows = []
+    for part in s.split(";"):
+        part = part.strip()
+        if "=" in part:
+            k, v = part.split("=", 1)
+            rows.append((k.strip(), v.strip(), _DMARC_TAGS.get(k.strip().lower(), "")))
+    pol = next((v for k, v, _ in rows if k.lower() == "p"), None)
+    warn = "\n\n⚠ policy is 'none' — monitoring only, not enforcing" if pol == "none" else ""
+    return table(rows, ("tag", "value", "meaning")) + warn
+
+
+@tool("spf-parse", "mechanic", "Explain an SPF record", "domain",
+      "Parse an SPF TXT record into its mechanisms and qualifiers with plain-language notes",
+      text("data", "SPF record", "v=spf1 ip4:192.0.2.0/24 include:_spf.google.com ~all"))
+def spf_parse(data):
+    s = required(data, "record").strip()
+    if not s.lower().startswith("v=spf1"):
+        raise ToolError("Not an SPF record (must start with v=spf1)")
+    quals = {"+": "pass", "-": "fail", "~": "softfail", "?": "neutral"}
+    rows = []
+    for tok in s.split()[1:]:
+        q = "+"
+        if tok[0] in quals:
+            q, tok = tok[0], tok[1:]
+        rows.append((tok, quals[q]))
+    if not rows:
+        raise ToolError("No mechanisms found")
+    return f"{len(rows)} mechanisms\n\n" + table(rows, ("mechanism", "qualifier"))
+
+
+@tool("robots-parse", "usher", "Parse robots.txt", "domain",
+      "Parse the text of a robots.txt file into per-agent allow and disallow rules and sitemaps",
+      text("data", "robots.txt", "User-agent: *\nDisallow: /admin\nAllow: /public\nSitemap: https://e.com/sitemap.xml"))
+def robots_parse(data):
+    agents, sitemaps, cur = {}, [], None
+    for raw in required(data, "robots.txt").splitlines():
+        ln = raw.split("#", 1)[0].strip()
+        if not ln or ":" not in ln:
+            continue
+        key, val = (x.strip() for x in ln.split(":", 1))
+        kl = key.lower()
+        if kl == "user-agent":
+            cur = val
+            agents.setdefault(cur, [])
+        elif kl in ("allow", "disallow") and cur is not None:
+            agents[cur].append(f"{kl}: {val or '(empty)'}")
+        elif kl == "sitemap":
+            sitemaps.append(val)
+    if not agents and not sitemaps:
+        raise ToolError("No rules found")
+    out = []
+    for agent, rules in agents.items():
+        out.append(f"User-agent: {agent}\n  " + ("\n  ".join(rules) if rules else "(no rules)"))
+    if sitemaps:
+        out.append("Sitemaps:\n  " + "\n  ".join(sitemaps))
+    return "\n\n".join(out)

@@ -2354,3 +2354,106 @@ def test_ip_in_cidrs():
 
 def test_reverse_dns_name():
     assert go("reverse-dns-name", ip="192.0.2.5") == "5.2.0.192.in-addr.arpa"
+
+
+def test_domain_validate():
+    out = go("domain-validate", domain="mail.example.co.uk")
+    assert "yes" in out and "uk" in out
+
+
+def test_url_normalize():
+    assert go("url-normalize", url="HTTP://Example.com:80/a/./b/../c?b=2&a=1") == "http://example.com/a/c?a=1&b=2"
+
+
+def test_mailto_build():
+    out = go("mailto-build", to="hi@example.com", subject="Hello", body="hi there", cc="")
+    assert out.startswith("mailto:hi@example.com?") and "subject=Hello" in out and "body=hi%20there" in out
+
+
+def test_email_split():
+    out = go("email-split", email="John.Doe+news@gmail.com")
+    assert "news" in out and "johndoe@gmail.com" in out
+
+
+def test_cookie_header():
+    out = go("cookie-header", data="session=abc; theme=dark")
+    assert "session" in out and "dark" in out
+
+
+def test_dmarc_parse():
+    out = go("dmarc-parse", data="v=DMARC1; p=reject; pct=100")
+    assert "policy" in out and "reject" in out
+
+
+def test_spf_parse():
+    out = go("spf-parse", data="v=spf1 include:_spf.google.com ~all")
+    assert "softfail" in out and "all" in out
+
+
+def test_robots_parse():
+    out = go("robots-parse", data="User-agent: *\nDisallow: /admin\nSitemap: https://e.com/s.xml")
+    assert "/admin" in out and "Sitemap" in out
+
+
+def test_env_get():
+    os.environ["EGO_TEST_VAR"] = "hello"
+    assert "hello" in go("env-get", name="EGO_TEST_VAR")
+    assert "not set" in go("env-get", name="EGO_DEFINITELY_UNSET_XYZ")
+
+
+def test_unit_parse():
+    out = go("unit-parse", data="[Unit]\nDescription=Demo\n\n[Service]\nExecStart=/bin/true")
+    assert "[Service]" in out and "ExecStart = /bin/true" in out
+
+
+def test_hosts_parse():
+    out = go("hosts-parse", data="192.168.1.5 nas\n192.168.1.6 nas")
+    assert "duplicate hostnames: nas" in out
+
+
+def test_whoami():
+    out = go("whoami")
+    assert "python" in out and "pid" in out
+
+
+def test_signal_list():
+    out = go("signal-list", filter="TERM")
+    assert "SIGTERM" in out
+
+
+def test_exit_code():
+    assert "SIGKILL" in go("exit-code", code="137")
+    assert "success" in go("exit-code", code="0")
+    assert "not found" in go("exit-code", code="127")
+
+
+def test_permission_bits():
+    assert "rw-r--r--" in go("permission-bits", value="0644")
+    assert "0644" in go("permission-bits", value="rw-r--r--")
+    assert "4755" in go("permission-bits", value="rwsr-xr-x")
+
+
+def test_umask_explain():
+    out = go("umask-explain", value="022")
+    assert "0644" in out and "0755" in out
+
+
+def test_csp_parse():
+    out = go("csp-parse", data="default-src 'self'; script-src 'self' 'unsafe-inline'")
+    assert "unsafe-inline" in out
+
+
+def test_capability_explain():
+    out = go("capability-explain", name="CAP_SYS_ADMIN")
+    assert "root" in out.lower()
+
+
+def test_password_policy():
+    out = go("password-policy", password="Abcdef123!xyz", min_length="12", require="upper+lower+digit+symbol")
+    assert "PASSED" in out
+    assert "FAILED" in go("password-policy", password="short", min_length="12", require="any")
+
+
+def test_hsts_parse():
+    out = go("hsts-parse", data="max-age=31536000; includeSubDomains; preload")
+    assert "preload" in out and "yes" in out

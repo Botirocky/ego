@@ -1938,7 +1938,7 @@ def url_build(scheme, host, port, path, query):
     return url
 
 
-@tool("http-date", "dispatch", "HTTP date", "network",
+@tool("http-date", "postdate", "HTTP date", "network",
       "Convert between an HTTP date header (RFC 7231) and a Unix timestamp",
       line("value", "HTTP date or epoch", "Sun, 06 Nov 1994 08:49:37 GMT"), choice("mode", "Mode", "to-epoch", "from-epoch"))
 def http_date(value, mode):

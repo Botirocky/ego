@@ -1527,7 +1527,7 @@ def morse(data, mode):
     return " ".join(w for w in words if w)
 
 
-@tool("base36", "tally", "Base36", "encoding",
+@tool("base36", "soroban", "Base36", "encoding",
       "Convert a whole number to and from base-36 (digits and letters)",
       line("value", "Number or base36"), choice("mode", "Mode", "encode", "decode"))
 def base36(value, mode):
@@ -1672,7 +1672,7 @@ def baconian(data, mode):
     return out
 
 
-@tool("polybius", "grid", "Polybius square", "encoding",
+@tool("polybius", "checkerboard", "Polybius square", "encoding",
       "Encode letters as row/column digit pairs on a 5×5 Polybius square (i=j)",
       text("data", "Text or digit pairs"), choice("mode", "Mode", "encode", "decode"))
 def polybius(data, mode):

@@ -10,7 +10,7 @@ from collections import Counter
 from pathlib import Path
 
 from ..external import call
-from ..tool import ToolError, choice, directory, file, folder, line, path, size, table, text, tool
+from ..tool import ToolError, choice, directory, file, folder, line, number, path, required, size, table, text, tool
 
 SECRETS = [
     (re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY"), "private key"),
@@ -1368,3 +1368,123 @@ def shell_rc_audit(who):
     if not findings:
         return f"Read {read} startup files: nothing suspicious."
     return f"Read {read} startup files\n\n" + table(findings[:40], ("file", "finding"))
+
+@tool("env-get", "lookup", "Environment variable", "machine",
+      "Show the value of an environment variable; list entries separately when it is a PATH-style list",
+      line("name", "Variable", "PATH"))
+def env_get(name):
+    var = required(name, "variable").strip()
+    val = os.environ.get(var)
+    if val is None:
+        return f"{var} is not set"
+    if os.pathsep in val:
+        parts = val.split(os.pathsep)
+        return f"{var} ({len(parts)} entries):\n" + "\n".join(parts)
+    return f"{var} = {val}"
+
+
+@tool("unit-parse", "blueprint", "Parse a systemd unit", "machine",
+      "Parse a systemd unit file's text into its sections and keys",
+      text("data", "Unit file text", "[Unit]\nDescription=Demo\n\n[Service]\nExecStart=/bin/true\nRestart=always"))
+def unit_parse(data):
+    section, out = None, []
+    rows = 0
+    for raw in required(data, "unit text").splitlines():
+        ln = raw.strip()
+        if not ln or ln.startswith(("#", ";")):
+            continue
+        if ln.startswith("[") and ln.endswith("]"):
+            section = ln[1:-1]
+            out.append(f"[{section}]")
+        elif "=" in ln and section:
+            k, v = ln.split("=", 1)
+            out.append(f"  {k.strip()} = {v.strip()}")
+            rows += 1
+    if not out:
+        raise ToolError("No unit sections found")
+    return "\n".join(out)
+
+
+@tool("hosts-parse", "tenancy", "Parse a hosts file", "machine",
+      "Parse the text of a hosts file into IP/hostname entries and flag duplicate hostnames",
+      text("data", "hosts file text", "127.0.0.1 localhost\n192.168.1.5 nas nas.local\n192.168.1.5 printer"))
+def hosts_parse(data):
+    from collections import Counter
+    rows, names = [], Counter()
+    for raw in required(data, "hosts text").splitlines():
+        ln = raw.split("#", 1)[0].strip()
+        if not ln:
+            continue
+        parts = ln.split()
+        if len(parts) < 2:
+            continue
+        ip, hostnames = parts[0], parts[1:]
+        for h in hostnames:
+            names[h] += 1
+        rows.append((ip, " ".join(hostnames)))
+    if not rows:
+        raise ToolError("No host entries found")
+    dupes = [h for h, c in names.items() if c > 1]
+    out = table(rows, ("address", "hostnames"))
+    if dupes:
+        out += "\n\n⚠ duplicate hostnames: " + ", ".join(sorted(dupes))
+    return out
+
+
+@tool("whoami", "selfie", "Who and where am I", "machine",
+      "Show the current user, process, working directory and Python runtime",
+      network=False)
+def whoami():
+    import getpass
+    import sys
+    rows = [("user", getpass.getuser()), ("host", socket.gethostname()),
+            ("pid", os.getpid()), ("cwd", os.getcwd()),
+            ("platform", f"{platform.system()} {platform.release()}"),
+            ("python", sys.version.split()[0])]
+    if hasattr(os, "getuid"):
+        rows.insert(1, ("uid/gid", f"{os.getuid()}/{os.getgid()}"))
+    return table(rows)
+
+
+@tool("signal-list", "flare", "POSIX signals", "machine",
+      "List the signals this platform knows, with their numbers",
+      line("filter", "Name contains (optional)", ""))
+def signal_list(filter):
+    import signal
+    needle = filter.strip().upper()
+    rows = []
+    for s in sorted(signal.Signals, key=lambda x: x.value):
+        if needle and needle not in s.name:
+            continue
+        rows.append((s.value, s.name))
+    if not rows:
+        raise ToolError(f"No signals matching '{filter}'")
+    return table(rows, ("number", "name"))
+
+
+@tool("exit-code", "tombstone", "Explain an exit code", "machine",
+      "Explain what a process exit code means — application error, signal termination or shell convention",
+      line("code", "Exit code", "137"))
+def exit_code(code):
+    n = number(code, "exit code", 0, 255)
+    if n == 0:
+        meaning = "success"
+    elif n == 126:
+        meaning = "command found but not executable (permission or not a binary)"
+    elif n == 127:
+        meaning = "command not found"
+    elif n == 130:
+        meaning = "terminated by Ctrl-C (SIGINT, 128+2)"
+    elif n == 143:
+        meaning = "terminated by SIGTERM (128+15)"
+    elif 129 <= n <= 165:
+        sig = n - 128
+        try:
+            import signal
+            name = signal.Signals(sig).name
+        except (ValueError, ImportError):
+            name = f"signal {sig}"
+        meaning = f"killed by {name} (128+{sig})"
+    else:
+        meaning = "application-defined error"
+    return f"exit code {n}\n{meaning}"

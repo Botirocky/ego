@@ -1369,7 +1369,7 @@ def ratio_simplify(a, b):
     return f"{x}:{y} = {x // g}:{y // g}\ndecimal: {x / y:.6g}"
 
 
-@tool("compound-interest", "ledger", "Compound interest", "data",
+@tool("compound-interest", "snowball", "Compound interest", "data",
       "Grow a principal at a yearly rate compounded N times a year for some years",
       line("principal", "Principal", "1000"), line("rate", "Yearly rate %", "5"),
       line("years", "Years", "10"), line("periods", "Times compounded / year", "12"))
@@ -1496,7 +1496,7 @@ def quadratic(a, b, c):
     return f"discriminant {disc:g} (complex)\nx1 = {re_p:g} + {im_p:g}i\nx2 = {re_p:g} − {im_p:g}i"
 
 
-@tool("sci-notation", "mantissa", "Scientific notation", "data",
+@tool("sci-notation", "exponent", "Scientific notation", "data",
       "Show a number in scientific and engineering notation",
       line("value", "Value", "0.00012345"))
 def sci_notation(value):

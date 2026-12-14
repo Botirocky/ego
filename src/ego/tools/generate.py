@@ -605,7 +605,7 @@ def sequence(start, step, count, sep):
     return joiner.join(out)
 
 
-@tool("color-gradient", "spectrum", "Colour gradient", "generate",
+@tool("color-gradient", "rainbow", "Colour gradient", "generate",
       "Generate a list of hex colours stepping evenly from one colour to another",
       line("a", "From (#rrggbb)", "#ff0000"), line("b", "To (#rrggbb)", "#0000ff"), line("steps", "Steps", "5"))
 def color_gradient(a, b, steps):
