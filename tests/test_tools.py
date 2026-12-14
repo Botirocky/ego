@@ -2071,3 +2071,84 @@ def test_sentence_case():
 
 def test_blockquote():
     assert go("blockquote", data="a\nb") == "> a\n> b"
+
+
+def test_morse():
+    assert go("morse", data="SOS", mode="encode") == "... --- ..."
+    assert go("morse", data="... --- ...", mode="decode") == "sos"
+
+
+def test_base36():
+    assert go("base36", value="1295", mode="encode") == "zz"
+    assert go("base36", value="zz", mode="decode") == "1295"
+
+
+def test_base62():
+    enc = go("base62", value="123456", mode="encode")
+    assert go("base62", value=enc, mode="decode") == "123456"
+
+
+def test_gray_code():
+    assert "7" in go("gray-code", value="5", mode="to-gray")
+    assert "5" in go("gray-code", value="7", mode="from-gray")
+
+
+def test_zigzag_varint():
+    assert go("zigzag-varint", value="-5", mode="encode") == "9"
+    assert go("zigzag-varint", value="9", mode="decode") == "-5"
+
+
+def test_a1z26():
+    assert go("a1z26", data="abc", mode="encode") == "1-2-3"
+    assert go("a1z26", data="1-2-3", mode="decode") == "abc"
+
+
+def test_baconian():
+    enc = go("baconian", data="hi", mode="encode")
+    assert go("baconian", data=enc, mode="decode") == "hi"
+
+
+def test_polybius():
+    assert go("polybius", data="hi", mode="encode") == "23 24"
+    assert go("polybius", data="23 24", mode="decode") == "hi"
+
+
+def test_affine():
+    enc = go("affine", data="HELLO", a="5", b="8", mode="encode")
+    assert go("affine", data=enc, a="5", b="8", mode="decode") == "HELLO"
+    with pytest.raises(ToolError):
+        go("affine", data="x", a="2", b="1", mode="encode")
+
+
+def test_scytale():
+    enc = go("scytale", data="WEAREDISCOVERED", cols="4", mode="encode")
+    assert go("scytale", data=enc, cols="4", mode="decode") == "WEAREDISCOVERED"
+
+
+def test_unix_time():
+    assert go("unix-time", value="1970-01-01T00:00:00", mode="to-epoch") == "0"
+    assert "1970" in go("unix-time", value="0", mode="from-epoch")
+
+
+def test_damm():
+    out = go("damm", value="572", mode="generate")
+    full = out.split()[0]
+    assert go("damm", value=full, mode="validate") == "valid"
+
+
+def test_verhoeff():
+    out = go("verhoeff", value="236", mode="generate")
+    full = out.split()[0]
+    assert go("verhoeff", value=full, mode="validate") == "valid"
+
+
+def test_hamming74():
+    enc = go("hamming74", value="1011", mode="encode")
+    assert go("hamming74", value=enc, mode="decode") == "1011"
+    flipped = ("1" if enc[0] == "0" else "0") + enc[1:]
+    assert go("hamming74", value=flipped, mode="decode").startswith("1011")
+
+
+def test_manchester():
+    assert go("manchester", value="1011", mode="encode") == "10011010"
+    assert go("manchester", value="10011010", mode="decode") == "1011"

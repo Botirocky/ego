@@ -1494,3 +1494,376 @@ def hash_all(data, data_format):
             ("SHA-256", hashlib.sha256(b).hexdigest()), ("SHA-512", hashlib.sha512(b).hexdigest()),
             ("CRC-32", f"{zlib.crc32(b) & 0xFFFFFFFF:08x}")]
     return table(rows)
+
+
+_MORSE = {"a": ".-", "b": "-...", "c": "-.-.", "d": "-..", "e": ".", "f": "..-.", "g": "--.",
+          "h": "....", "i": "..", "j": ".---", "k": "-.-", "l": ".-..", "m": "--", "n": "-.",
+          "o": "---", "p": ".--.", "q": "--.-", "r": ".-.", "s": "...", "t": "-", "u": "..-",
+          "v": "...-", "w": ".--", "x": "-..-", "y": "-.--", "z": "--..", "0": "-----",
+          "1": ".----", "2": "..---", "3": "...--", "4": "....-", "5": ".....", "6": "-....",
+          "7": "--...", "8": "---..", "9": "----.", ".": ".-.-.-", ",": "--..--", "?": "..--..",
+          "/": "-..-.", "-": "-....-", "(": "-.--.", ")": "-.--.-"}
+_MORSE_REV = {v: k for k, v in _MORSE.items()}
+
+
+@tool("morse", "dash", "Morse code", "encoding",
+      "Translate text to and from Morse code — words split by '/', letters by spaces",
+      text("data", "Text or Morse"), choice("mode", "Mode", "encode", "decode"))
+def morse(data, mode):
+    s = required(data, "input")
+    if mode == "encode":
+        out = []
+        for word in s.lower().split():
+            codes = [_MORSE[c] for c in word if c in _MORSE]
+            if codes:
+                out.append(" ".join(codes))
+        if not out:
+            raise ToolError("Nothing encodable in Morse")
+        return " / ".join(out)
+    words = []
+    for word in s.strip().split("/"):
+        letters = [_MORSE_REV[c] for c in word.split() if c in _MORSE_REV]
+        words.append("".join(letters))
+    return " ".join(w for w in words if w)
+
+
+@tool("base36", "tally", "Base36", "encoding",
+      "Convert a whole number to and from base-36 (digits and letters)",
+      line("value", "Number or base36"), choice("mode", "Mode", "encode", "decode"))
+def base36(value, mode):
+    s = required(value, "value").strip()
+    if mode == "encode":
+        try:
+            n = int(s)
+        except ValueError:
+            raise ToolError("Encode needs a whole number") from None
+        if n < 0:
+            raise ToolError("Number must be ≥ 0")
+        if n == 0:
+            return "0"
+        digits = "0123456789abcdefghijklmnopqrstuvwxyz"
+        out = ""
+        while n:
+            n, r = divmod(n, 36)
+            out = digits[r] + out
+        return out
+    try:
+        return str(int(s, 36))
+    except ValueError:
+        raise ToolError("Not a base-36 string") from None
+
+
+@tool("base62", "condense", "Base62", "encoding",
+      "Convert a whole number to and from base-62 (0-9 A-Z a-z) — short ids and URL shorteners",
+      line("value", "Number or base62"), choice("mode", "Mode", "encode", "decode"))
+def base62(value, mode):
+    alpha = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+    s = required(value, "value").strip()
+    if mode == "encode":
+        try:
+            n = int(s)
+        except ValueError:
+            raise ToolError("Encode needs a whole number") from None
+        if n < 0:
+            raise ToolError("Number must be ≥ 0")
+        if n == 0:
+            return "0"
+        out = ""
+        while n:
+            n, r = divmod(n, 62)
+            out = alpha[r] + out
+        return out
+    n = 0
+    for c in s:
+        if c not in alpha:
+            raise ToolError(f"Not a base-62 character: {c}")
+        n = n * 62 + alpha.index(c)
+    return str(n)
+
+
+@tool("gray-code", "reflect", "Gray code", "encoding",
+      "Convert a whole number to and from reflected binary (Gray code)",
+      line("value", "Number", "5"), choice("mode", "Mode", "to-gray", "from-gray"))
+def gray_code(value, mode):
+    try:
+        n = int(required(value, "value"))
+    except ValueError:
+        raise ToolError("Value must be a whole number") from None
+    if n < 0:
+        raise ToolError("Value must be ≥ 0")
+    if mode == "to-gray":
+        g = n ^ (n >> 1)
+        return f"{g} (binary {g:b})"
+    num = n
+    mask = n >> 1
+    while mask:
+        num ^= mask
+        mask >>= 1
+    return f"{num} (binary {num:b})"
+
+
+@tool("zigzag-varint", "serpent", "Zig-zag encode", "encoding",
+      "Protobuf zig-zag encode a signed 64-bit integer to an unsigned one, or decode it back",
+      line("value", "Number", "-5"), choice("mode", "Mode", "encode", "decode"))
+def zigzag_varint(value, mode):
+    try:
+        n = int(required(value, "value"))
+    except ValueError:
+        raise ToolError("Value must be a whole number") from None
+    if mode == "encode":
+        if not -(2**63) <= n < 2**63:
+            raise ToolError("Value out of signed 64-bit range")
+        return str((n << 1) ^ (n >> 63))
+    if n < 0:
+        raise ToolError("Encoded value must be ≥ 0")
+    return str((n >> 1) ^ -(n & 1))
+
+
+@tool("a1z26", "tablet", "A1Z26 cipher", "encoding",
+      "Replace letters with their position in the alphabet (a=1 … z=26), or turn the numbers back",
+      text("data", "Text or numbers"), choice("mode", "Mode", "encode", "decode"))
+def a1z26(data, mode):
+    s = required(data, "input")
+    if mode == "encode":
+        out = []
+        for word in s.lower().split():
+            nums = [str(ord(c) - 96) for c in word if "a" <= c <= "z"]
+            if nums:
+                out.append("-".join(nums))
+        if not out:
+            raise ToolError("No letters to encode")
+        return " ".join(out)
+    words = []
+    for word in s.split():
+        letters = []
+        for tok in re.split(r"[-,\s]+", word):
+            if tok.isdigit() and 1 <= int(tok) <= 26:
+                letters.append(chr(int(tok) + 96))
+        if letters:
+            words.append("".join(letters))
+    if not words:
+        raise ToolError("No numbers 1-26 to decode")
+    return " ".join(words)
+
+
+@tool("baconian", "verulam", "Baconian cipher", "encoding",
+      "Francis Bacon's A/B cipher — each letter becomes five A/B symbols (i=j, u=v)",
+      text("data", "Text or A/B groups"), choice("mode", "Mode", "encode", "decode"))
+def baconian(data, mode):
+    s = required(data, "input")
+    letters = "abcdefghiklmnopqrstuwxyz"
+    codemap = {}
+    i = 0
+    for ch in "abcdefghijklmnopqrstuvwxyz":
+        key = "i" if ch == "j" else "u" if ch == "v" else ch
+        codemap[ch] = format(letters.index(key), "05b").replace("0", "A").replace("1", "B")
+    if mode == "encode":
+        groups = [codemap[c] for c in s.lower() if c.isalpha()]
+        if not groups:
+            raise ToolError("No letters to encode")
+        return " ".join(groups)
+    rev = {}
+    for idx, ch in enumerate(letters):
+        rev[format(idx, "05b").replace("0", "A").replace("1", "B")] = ch
+    bits = re.sub(r"[^ABab]", "", s).upper()
+    if len(bits) % 5:
+        raise ToolError("A/B groups must be a multiple of 5")
+    out = "".join(rev.get(bits[i:i + 5], "?") for i in range(0, len(bits), 5))
+    return out
+
+
+@tool("polybius", "grid", "Polybius square", "encoding",
+      "Encode letters as row/column digit pairs on a 5×5 Polybius square (i=j)",
+      text("data", "Text or digit pairs"), choice("mode", "Mode", "encode", "decode"))
+def polybius(data, mode):
+    sq = "abcdefghiklmnopqrstuvwxyz"
+    s = required(data, "input")
+    if mode == "encode":
+        out = []
+        for c in s.lower():
+            ch = "i" if c == "j" else c
+            if ch in sq:
+                i = sq.index(ch)
+                out.append(f"{i // 5 + 1}{i % 5 + 1}")
+        if not out:
+            raise ToolError("No letters to encode")
+        return " ".join(out)
+    digits = re.sub(r"\D", "", s)
+    if len(digits) % 2:
+        raise ToolError("Need an even number of digits")
+    out = []
+    for i in range(0, len(digits), 2):
+        r, c = int(digits[i]), int(digits[i + 1])
+        if not (1 <= r <= 5 and 1 <= c <= 5):
+            raise ToolError("Digits must be 1-5")
+        out.append(sq[(r - 1) * 5 + (c - 1)])
+    return "".join(out)
+
+
+@tool("affine", "linear", "Affine cipher", "encoding",
+      "Affine cipher E(x) = (a·x + b) mod 26 — a must be coprime with 26",
+      text("data", "Text"), line("a", "a", "5"), line("b", "b", "8"), choice("mode", "Mode", "encode", "decode"))
+def affine(data, a, b, mode):
+    try:
+        ai, bi = int(required(a, "a")), int(required(b, "b"))
+    except ValueError:
+        raise ToolError("a and b must be whole numbers") from None
+    if math.gcd(ai, 26) != 1:
+        raise ToolError("a must be coprime with 26 (1,3,5,7,9,11,15,17,19,21,23,25)")
+    inv = pow(ai, -1, 26)
+    out = []
+    for c in required(data, "text"):
+        if c.isalpha():
+            base = 65 if c.isupper() else 97
+            x = ord(c) - base
+            y = (ai * x + bi) % 26 if mode == "encode" else (inv * (x - bi)) % 26
+            out.append(chr(y + base))
+        else:
+            out.append(c)
+    return "".join(out)
+
+
+@tool("scytale", "spartan", "Scytale cipher", "encoding",
+      "Spartan scytale transposition — wrap the text around a rod of N columns",
+      text("data", "Text"), line("cols", "Columns", "4"), choice("mode", "Mode", "encode", "decode"))
+def scytale(data, cols, mode):
+    n = int(required(cols, "cols")) if required(cols, "cols").isdigit() else 0
+    if n < 1:
+        raise ToolError("Columns must be a positive whole number")
+    s = required(data, "text").replace("\n", "")
+    if mode == "encode":
+        rows = math.ceil(len(s) / n)
+        padded = s.ljust(rows * n, "x")
+        return "".join(padded[c::n] for c in range(n))
+    rows = math.ceil(len(s) / n)
+    grid = [""] * len(s)
+    k = 0
+    for c in range(n):
+        for r in range(rows):
+            idx = r * n + c
+            if idx < len(s) and k < len(s):
+                grid[idx] = s[k]
+                k += 1
+    return "".join(grid).rstrip("x")
+
+
+@tool("unix-time", "chronos", "Unix time convert", "encoding",
+      "Convert an ISO date-time to a Unix timestamp and back (UTC)",
+      line("value", "ISO date-time or epoch", "2026-12-14T00:00:00"), choice("mode", "Mode", "to-epoch", "from-epoch"))
+def unix_time(value, mode):
+    import datetime as dt
+    s = required(value, "value").strip()
+    if mode == "to-epoch":
+        try:
+            d = dt.datetime.fromisoformat(s)
+        except ValueError:
+            raise ToolError("Use ISO format, e.g. 2026-12-14T00:00:00") from None
+        if d.tzinfo is None:
+            d = d.replace(tzinfo=dt.UTC)
+        return str(int(d.timestamp()))
+    try:
+        ts = int(s)
+    except ValueError:
+        raise ToolError("Epoch must be a whole number of seconds") from None
+    return dt.datetime.fromtimestamp(ts, dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+@tool("damm", "wheel", "Damm check digit", "encoding",
+      "Compute the Damm check digit for a number, or validate a number that already carries one",
+      line("value", "Digits", "572"), choice("mode", "Mode", "generate", "validate"))
+def damm(value, mode):
+    t = [[0, 3, 1, 7, 5, 9, 8, 6, 4, 2], [7, 0, 9, 2, 1, 5, 4, 8, 6, 3],
+         [4, 2, 0, 6, 8, 7, 1, 3, 5, 9], [1, 7, 5, 0, 9, 8, 3, 4, 2, 6],
+         [6, 1, 2, 3, 0, 4, 5, 9, 7, 8], [3, 6, 7, 4, 2, 0, 9, 5, 8, 1],
+         [5, 8, 6, 9, 7, 2, 0, 1, 3, 4], [8, 9, 4, 5, 3, 6, 2, 0, 1, 7],
+         [9, 4, 3, 8, 6, 1, 7, 2, 0, 5], [2, 5, 8, 1, 4, 3, 6, 7, 9, 0]]
+    s = required(value, "value").strip()
+    if not s.isdigit():
+        raise ToolError("Digits only")
+    interim = 0
+    for ch in s:
+        interim = t[interim][int(ch)]
+    if mode == "generate":
+        return f"{s}{interim}  (check digit {interim})"
+    return "valid" if interim == 0 else f"INVALID (interim {interim}, not 0)"
+
+
+@tool("verhoeff", "dihedral", "Verhoeff check digit", "encoding",
+      "Compute the Verhoeff check digit for a number, or validate one that carries it",
+      line("value", "Digits", "236"), choice("mode", "Mode", "generate", "validate"))
+def verhoeff(value, mode):
+    d = [[0, 1, 2, 3, 4, 5, 6, 7, 8, 9], [1, 2, 3, 4, 0, 6, 7, 8, 9, 5],
+         [2, 3, 4, 0, 1, 7, 8, 9, 5, 6], [3, 4, 0, 1, 2, 8, 9, 5, 6, 7],
+         [4, 0, 1, 2, 3, 9, 5, 6, 7, 8], [5, 9, 8, 7, 6, 0, 4, 3, 2, 1],
+         [6, 5, 9, 8, 7, 1, 0, 4, 3, 2], [7, 6, 5, 9, 8, 2, 1, 0, 4, 3],
+         [8, 7, 6, 5, 9, 3, 2, 1, 0, 4], [9, 8, 7, 6, 5, 4, 3, 2, 1, 0]]
+    p = [[0, 1, 2, 3, 4, 5, 6, 7, 8, 9], [1, 5, 7, 6, 2, 8, 3, 0, 9, 4],
+         [5, 8, 0, 9, 1, 6, 7, 2, 3, 4], [8, 9, 1, 6, 0, 4, 3, 5, 2, 7],
+         [9, 4, 5, 3, 1, 2, 6, 8, 7, 0], [4, 2, 8, 6, 5, 7, 3, 9, 0, 1],
+         [2, 7, 9, 3, 8, 0, 6, 4, 1, 5], [7, 0, 4, 6, 9, 1, 3, 2, 5, 8]]
+    inv = [0, 4, 3, 2, 1, 5, 6, 7, 8, 9]
+    s = required(value, "value").strip()
+    if not s.isdigit():
+        raise ToolError("Digits only")
+
+    def checksum(num):
+        c = 0
+        for i, ch in enumerate(reversed(num)):
+            c = d[c][p[i % 8][int(ch)]]
+        return c
+    if mode == "generate":
+        cd = inv[checksum(s + "0")]
+        return f"{s}{cd}  (check digit {cd})"
+    return "valid" if checksum(s) == 0 else "INVALID"
+
+
+@tool("hamming74", "parity", "Hamming(7,4)", "encoding",
+      "Encode 4 data bits into a 7-bit Hamming code, or decode 7 bits and correct a single-bit error",
+      line("value", "Bits", "1011"), choice("mode", "Mode", "encode", "decode"))
+def hamming74(value, mode):
+    s = required(value, "value").strip()
+    if any(c not in "01" for c in s):
+        raise ToolError("Bits must be 0 and 1 only")
+    if mode == "encode":
+        if len(s) != 4:
+            raise ToolError("Encode needs exactly 4 bits")
+        d = [int(c) for c in s]
+        p1 = d[0] ^ d[1] ^ d[3]
+        p2 = d[0] ^ d[2] ^ d[3]
+        p3 = d[1] ^ d[2] ^ d[3]
+        return f"{p1}{p2}{d[0]}{p3}{d[1]}{d[2]}{d[3]}"
+    if len(s) != 7:
+        raise ToolError("Decode needs exactly 7 bits")
+    b = [int(c) for c in s]
+    s1 = b[0] ^ b[2] ^ b[4] ^ b[6]
+    s2 = b[1] ^ b[2] ^ b[5] ^ b[6]
+    s3 = b[3] ^ b[4] ^ b[5] ^ b[6]
+    syn = s3 * 4 + s2 * 2 + s1
+    note = ""
+    if syn:
+        b[syn - 1] ^= 1
+        note = f" (corrected bit {syn})"
+    return f"{b[2]}{b[4]}{b[5]}{b[6]}{note}"
+
+
+@tool("manchester", "cadence", "Manchester encoding", "encoding",
+      "Manchester line coding (IEEE 802.3): 0 → 01, 1 → 10 — encode a bit string or decode one",
+      line("value", "Bits", "1011"), choice("mode", "Mode", "encode", "decode"))
+def manchester(value, mode):
+    s = required(value, "value").strip()
+    if any(c not in "01" for c in s):
+        raise ToolError("Bits must be 0 and 1 only")
+    if mode == "encode":
+        return "".join("10" if c == "1" else "01" for c in s)
+    if len(s) % 2:
+        raise ToolError("Encoded stream must have an even number of bits")
+    out = []
+    for i in range(0, len(s), 2):
+        pair = s[i:i + 2]
+        if pair == "10":
+            out.append("1")
+        elif pair == "01":
+            out.append("0")
+        else:
+            raise ToolError(f"Invalid Manchester pair '{pair}' at bit {i}")
+    return "".join(out)
