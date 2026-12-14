@@ -586,3 +586,171 @@ def hosts_block(data, target):
     if not clean:
         raise ToolError("No valid domains found")
     return "\n".join(f"{target} {d}" for d in dict.fromkeys(clean))
+
+
+@tool("sequence", "ramp", "Number sequence", "generate",
+      "Generate an arithmetic sequence from a start value, a step and a count",
+      line("start", "Start", "0"), line("step", "Step", "5"), line("count", "Count", "10"),
+      choice("sep", "Separator", "newline", "comma", "space"))
+def sequence(start, step, count, sep):
+    try:
+        a = float(required(start, "start"))
+        s = float(required(step, "step"))
+    except ValueError:
+        raise ToolError("Start and step must be numbers") from None
+    n = number(count, "count", 1, 100000)
+    vals = [a + s * i for i in range(n)]
+    out = [str(int(v)) if v == int(v) else f"{v:g}" for v in vals]
+    joiner = {"newline": "\n", "comma": ", ", "space": " "}[sep]
+    return joiner.join(out)
+
+
+@tool("color-gradient", "spectrum", "Colour gradient", "generate",
+      "Generate a list of hex colours stepping evenly from one colour to another",
+      line("a", "From (#rrggbb)", "#ff0000"), line("b", "To (#rrggbb)", "#0000ff"), line("steps", "Steps", "5"))
+def color_gradient(a, b, steps):
+    def hexrgb(x):
+        x = required(x, "colour").lstrip("#")
+        if len(x) == 3:
+            x = "".join(c * 2 for c in x)
+        if len(x) != 6 or any(c not in "0123456789abcdefABCDEF" for c in x):
+            raise ToolError(f"Not a hex colour: #{x}")
+        return tuple(int(x[i:i + 2], 16) for i in (0, 2, 4))
+    ca, cb = hexrgb(a), hexrgb(b)
+    n = number(steps, "steps", 2, 256)
+    out = []
+    for i in range(n):
+        t = i / (n - 1)
+        mix = tuple(round(ca[j] * (1 - t) + cb[j] * t) for j in range(3))
+        out.append(f"#{mix[0]:02x}{mix[1]:02x}{mix[2]:02x}")
+    return "\n".join(out)
+
+
+_LICENSES = {
+    "MIT": "SPDX-License-Identifier: MIT",
+    "Apache-2.0": "SPDX-License-Identifier: Apache-2.0",
+    "GPL-3.0-or-later": "SPDX-License-Identifier: GPL-3.0-or-later",
+    "BSD-3-Clause": "SPDX-License-Identifier: BSD-3-Clause",
+    "MPL-2.0": "SPDX-License-Identifier: MPL-2.0",
+}
+
+
+@tool("license-header", "notice", "License header", "generate",
+      "Generate an SPDX copyright header in the comment style of your language",
+      line("holder", "Copyright holder", "Your Name"), line("year", "Year", "2026"),
+      choice("license", "License", *_LICENSES.keys()),
+      choice("comment", "Comment style", "hash (#)", "slashes (//)", "block (/* */)"))
+def license_header(holder, year, license, comment):
+    h = required(holder, "holder")
+    y = required(year, "year")
+    lines = [f"Copyright (c) {y} {h}", _LICENSES[license]]
+    if comment.startswith("hash"):
+        return "\n".join(f"# {ln}" for ln in lines)
+    if comment.startswith("slashes"):
+        return "\n".join(f"// {ln}" for ln in lines)
+    return "/*\n" + "\n".join(f" * {ln}" for ln in lines) + "\n */"
+
+
+def _luhn_complete(digits: str) -> str:
+    total = 0
+    for i, ch in enumerate(reversed(digits)):
+        d = int(ch)
+        if i % 2 == 0:
+            d *= 2
+            if d > 9:
+                d -= 9
+        total += d
+    return str((10 - total % 10) % 10)
+
+
+@tool("test-card", "plastic", "Test card numbers", "generate",
+      "Generate fake but Luhn-valid card numbers for testing checkout forms (never real accounts)",
+      choice("brand", "Brand", "Visa (4)", "Mastercard (5)", "Amex (3)"), line("count", "Count", "3"))
+def test_card(brand, count):
+    import secrets
+    prefix = {"Visa (4)": "4", "Mastercard (5)": "5", "Amex (3)": "34"}[brand]
+    length = 15 if brand.startswith("Amex") else 16
+    n = number(count, "count", 1, 50)
+    out = []
+    for _ in range(n):
+        body = prefix + "".join(str(secrets.randbelow(10)) for _ in range(length - 1 - len(prefix)))
+        out.append(body + _luhn_complete(body))
+    return "\n".join(out) + "\n\nFake numbers for testing only — not real accounts."
+
+
+@tool("test-iban", "teller", "Test IBAN", "generate",
+      "Generate a structurally valid (but fake) IBAN for a country code, for testing forms",
+      line("country", "Country code", "DE"), line("length", "BBAN length", "18"))
+def test_iban(country, length):
+    import secrets
+    cc = required(country, "country").strip().upper()
+    if len(cc) != 2 or not cc.isalpha():
+        raise ToolError("Country code is two letters, e.g. DE, HU, GB")
+    n = number(length, "length", 10, 30)
+    bban = "".join(str(secrets.randbelow(10)) for _ in range(n))
+    rearranged = bban + cc + "00"
+    numeric = "".join(str(ord(c) - 55) if c.isalpha() else c for c in rearranged)
+    check = 98 - int(numeric) % 97
+    return f"{cc}{check:02d}{bban}\n\nFake IBAN for testing only."
+
+
+@tool("dice-roll", "d20", "Roll dice", "generate",
+      "Roll dice in NdM notation (e.g. 3d6, 1d20) and show the total",
+      line("notation", "Dice", "3d6"))
+def dice_roll(notation):
+    import secrets
+    m = re.fullmatch(r"(\d+)d(\d+)", required(notation, "dice").strip().lower())
+    if not m:
+        raise ToolError("Use NdM, e.g. 3d6 or 1d20")
+    n, sides = int(m.group(1)), int(m.group(2))
+    if not 1 <= n <= 100 or not 2 <= sides <= 1000:
+        raise ToolError("1-100 dice, each with 2-1000 sides")
+    rolls = [secrets.randbelow(sides) + 1 for _ in range(n)]
+    return f"rolls: {', '.join(map(str, rolls))}\ntotal: {sum(rolls)}"
+
+
+@tool("coin-flip", "tossup", "Flip coins", "generate",
+      "Flip a number of fair coins and count heads and tails",
+      line("count", "Coins", "10"))
+def coin_flip(count):
+    import secrets
+    n = number(count, "count", 1, 10000)
+    flips = ["H" if secrets.randbelow(2) else "T" for _ in range(n)]
+    heads = flips.count("H")
+    return f"{''.join(flips)}\n\nheads {heads}, tails {n - heads}"
+
+
+@tool("random-colors", "swatch", "Random colours", "generate",
+      "Generate a number of random hex colours",
+      line("count", "Count", "5"))
+def random_colors(count):
+    import secrets
+    n = number(count, "count", 1, 500)
+    return "\n".join(f"#{secrets.randbelow(16**6):06x}" for _ in range(n))
+
+
+@tool("sample-emails", "decoy", "Sample email addresses", "generate",
+      "Generate fake example.com email addresses for test fixtures",
+      line("count", "Count", "5"))
+def sample_emails(count):
+    import secrets
+    n = number(count, "count", 1, 500)
+    first = ["alex", "sam", "jordan", "casey", "riley", "morgan", "taylor", "jamie", "drew", "quinn"]
+    return "\n".join(
+        f"{secrets.choice(first)}.{secrets.randbelow(1000):03d}@example.com" for _ in range(n))
+
+
+@tool("random-pick", "lots", "Pick at random", "generate",
+      "Pick a number of items at random from a list you provide (one per line)",
+      text("data", "Items (one per line)"), line("count", "How many", "1"))
+def random_pick(data, count):
+    import secrets
+    items = [ln.strip() for ln in required(data, "items").splitlines() if ln.strip()]
+    if not items:
+        raise ToolError("No items to pick from")
+    n = number(count, "count", 1, len(items))
+    pool = items[:]
+    out = []
+    for _ in range(n):
+        out.append(pool.pop(secrets.randbelow(len(pool))))
+    return "\n".join(out)

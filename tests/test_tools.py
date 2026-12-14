@@ -2152,3 +2152,69 @@ def test_hamming74():
 def test_manchester():
     assert go("manchester", value="1011", mode="encode") == "10011010"
     assert go("manchester", value="10011010", mode="decode") == "1011"
+
+
+def test_sequence():
+    assert go("sequence", start="0", step="5", count="4", sep="comma") == "0, 5, 10, 15"
+
+
+def test_color_gradient():
+    out = go("color-gradient", a="#ff0000", b="#0000ff", steps="3").splitlines()
+    assert out[0] == "#ff0000" and out[-1] == "#0000ff" and out[1] == "#800080"
+
+
+def test_license_header():
+    out = go("license-header", holder="Botond", year="2026", license="MIT", comment="hash (#)")
+    assert "# Copyright (c) 2026 Botond" in out and "SPDX-License-Identifier: MIT" in out
+
+
+def _luhn_ok(num):
+    total = 0
+    for i, ch in enumerate(reversed(num)):
+        d = int(ch)
+        if i % 2 == 1:
+            d *= 2
+            if d > 9:
+                d -= 9
+        total += d
+    return total % 10 == 0
+
+
+def test_test_card():
+    card = go("test-card", brand="Visa (4)", count="1").splitlines()[0]
+    assert card.startswith("4") and len(card) == 16 and _luhn_ok(card)
+
+
+def test_test_iban():
+    iban = go("test-iban", country="DE", length="18").splitlines()[0]
+    assert iban.startswith("DE") and len(iban) == 22
+    rearranged = iban[4:] + iban[:4]
+    numeric = "".join(str(ord(c) - 55) if c.isalpha() else c for c in rearranged)
+    assert int(numeric) % 97 == 1
+
+
+def test_dice_roll():
+    out = go("dice-roll", notation="3d6")
+    assert "total:" in out
+    with pytest.raises(ToolError):
+        go("dice-roll", notation="d6")
+
+
+def test_coin_flip():
+    out = go("coin-flip", count="10").splitlines()[0]
+    assert len(out) == 10 and set(out) <= {"H", "T"}
+
+
+def test_random_colors():
+    out = go("random-colors", count="5").splitlines()
+    assert len(out) == 5 and all(re.fullmatch(r"#[0-9a-f]{6}", c) for c in out)
+
+
+def test_sample_emails():
+    out = go("sample-emails", count="3").splitlines()
+    assert len(out) == 3 and all(e.endswith("@example.com") for e in out)
+
+
+def test_random_pick():
+    out = go("random-pick", data="a\nb\nc", count="2").splitlines()
+    assert len(out) == 2 and set(out) <= {"a", "b", "c"} and len(set(out)) == 2
