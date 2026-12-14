@@ -2218,3 +2218,85 @@ def test_sample_emails():
 def test_random_pick():
     out = go("random-pick", data="a\nb\nc", count="2").splitlines()
     assert len(out) == 2 and set(out) <= {"a", "b", "c"} and len(set(out)) == 2
+
+
+def test_line_count(tmp_path):
+    f = tmp_path / "a.txt"
+    f.write_text("one two\nthree\n")
+    out = go("line-count", path=str(f))
+    assert "lines" in out and "words" in out and "3" in out
+
+
+def test_head_tail(tmp_path):
+    f = tmp_path / "a.txt"
+    f.write_text("\n".join(str(i) for i in range(20)))
+    assert go("head-tail", path=str(f), end="head", n="3") == "0\n1\n2"
+    assert go("head-tail", path=str(f), end="tail", n="2") == "18\n19"
+
+
+def test_find_text(tmp_path):
+    f = tmp_path / "a.txt"
+    f.write_text("alpha\nBETA\ngamma")
+    out = go("find-text", path=str(f), pattern="beta", case="ignore")
+    assert "2: BETA" in out
+
+
+def test_largest_files(tmp_path):
+    (tmp_path / "big.bin").write_bytes(b"x" * 1000)
+    (tmp_path / "small.bin").write_bytes(b"x" * 10)
+    out = go("largest-files", path=str(tmp_path), n="5")
+    assert out.index("big.bin") < out.index("small.bin")
+
+
+def test_empty_files(tmp_path):
+    (tmp_path / "empty.txt").write_text("")
+    (tmp_path / "full.txt").write_text("x")
+    out = go("empty-files", path=str(tmp_path))
+    assert "empty.txt" in out and "full.txt" not in out
+
+
+def test_duplicate_names(tmp_path):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    (tmp_path / "a" / "same.txt").write_text("1")
+    (tmp_path / "b" / "same.txt").write_text("2")
+    out = go("duplicate-names", path=str(tmp_path))
+    assert "same.txt" in out
+
+
+def test_path_split():
+    out = go("path-split", path="/home/user/archive.tar.gz")
+    assert "archive.tar" in out and ".tar.gz" in out
+
+
+def test_glob_match():
+    assert "MATCH" in go("glob-match", path="src/ego/app.py", pattern="src/**/*.py")
+    assert "no match" in go("glob-match", path="src/ego/app.js", pattern="src/**/*.py")
+
+
+def test_dir_tree(tmp_path):
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "x.txt").write_text("1")
+    out = go("dir-tree", path=str(tmp_path), depth="3")
+    assert "sub/" in out and "x.txt" in out
+
+
+def test_frontmatter(tmp_path):
+    f = tmp_path / "p.md"
+    f.write_text("---\ntitle: Hello\ntags: a\n---\n\nbody")
+    out = go("frontmatter", path=str(f))
+    assert "YAML" in out and "title: Hello" in out
+
+
+def test_long_lines(tmp_path):
+    f = tmp_path / "a.txt"
+    f.write_text("short\n" + "x" * 50 + "\nok")
+    out = go("long-lines", path=str(f), width="20")
+    assert "1 lines over 20" in out and "50" in out
+
+
+def test_indent_detect(tmp_path):
+    f = tmp_path / "a.py"
+    f.write_text("def f():\n    x = 1\n    y = 2\n")
+    out = go("indent-detect", path=str(f))
+    assert "spaces" in out and "4" in out

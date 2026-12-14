@@ -1555,3 +1555,238 @@ def office_meta(path):
     if not rows:
         return "No metadata found in this document."
     return table(rows, ("field", "value"))
+
+
+def _read_text(p: Path, limit: int = 50_000_000) -> str:
+    fp = file(str(p), limit)
+    return fp.read_text(encoding="utf-8", errors="replace")
+
+
+@tool("line-count", "ruler", "Line and word count", "file",
+      "Count the lines, words, characters and bytes in a text file, and the longest line",
+      path("path", "File"))
+def line_count(path):
+    p = file(path, 50_000_000)
+    raw = p.read_bytes()
+    text_s = raw.decode("utf-8", errors="replace")
+    lines = text_s.splitlines()
+    longest = max((len(ln) for ln in lines), default=0)
+    rows = [("lines", len(lines)), ("words", len(text_s.split())),
+            ("characters", len(text_s)), ("bytes", len(raw)), ("longest line", longest)]
+    return table(rows)
+
+
+@tool("head-tail", "peek", "First or last lines", "file",
+      "Show the first or last N lines of a text file",
+      path("path", "File"), choice("end", "End", "head", "tail"), line("n", "Lines", "10"))
+def head_tail(path, end, n):
+    count = number(n, "lines", 1, 100000)
+    lines = _read_text(Path(path)).splitlines()
+    chosen = lines[:count] if end == "head" else lines[-count:]
+    return "\n".join(chosen)
+
+
+@tool("find-text", "sift", "Search in a file", "file",
+      "Find a regular expression in a text file and show the matching lines with their numbers",
+      path("path", "File"), line("pattern", "Regex"), choice("case", "Case", "sensitive", "ignore"))
+def find_text(path, pattern, case):
+    pat = required(pattern, "pattern")
+    try:
+        rx = re.compile(pat, 0 if case == "sensitive" else re.IGNORECASE)
+    except re.error as e:
+        raise ToolError(f"Bad regex: {e}") from None
+    hits = []
+    for i, ln in enumerate(_read_text(Path(path)).splitlines(), 1):
+        if rx.search(ln):
+            hits.append(f"{i}: {ln}")
+        if len(hits) >= 1000:
+            hits.append("… (stopped at 1000 matches)")
+            break
+    if not hits:
+        return "No matches"
+    return f"{len(hits)} matching lines\n\n" + "\n".join(hits)
+
+
+@tool("largest-files", "anvil", "Largest files", "file",
+      "List the biggest files under a folder, recursively",
+      folder("path", "Folder"), line("n", "How many", "15"))
+def largest_files(path, n):
+    root = directory(path)
+    count = number(n, "how many", 1, 1000)
+    files = []
+    for f in root.rglob("*"):
+        try:
+            if f.is_file() and not f.is_symlink():
+                files.append((f.stat().st_size, f))
+        except OSError:
+            continue
+    files.sort(reverse=True)
+    rows = [(size(sz), str(f.relative_to(root))) for sz, f in files[:count]]
+    if not rows:
+        return f"No files under {root}"
+    return table(rows, ("size", "file"))
+
+
+@tool("empty-files", "void", "Empty files and folders", "file",
+      "Find zero-byte files and empty directories under a folder",
+      folder("path", "Folder"))
+def empty_files(path):
+    root = directory(path)
+    empty_f, empty_d = [], []
+    for f in root.rglob("*"):
+        try:
+            if f.is_symlink():
+                continue
+            if f.is_file() and f.stat().st_size == 0:
+                empty_f.append(str(f.relative_to(root)))
+            elif f.is_dir() and not any(f.iterdir()):
+                empty_d.append(str(f.relative_to(root)) + "/")
+        except OSError:
+            continue
+    out = []
+    if empty_f:
+        out.append(f"{len(empty_f)} empty files:\n" + "\n".join(empty_f[:200]))
+    if empty_d:
+        out.append(f"{len(empty_d)} empty folders:\n" + "\n".join(empty_d[:200]))
+    return "\n\n".join(out) if out else "No empty files or folders"
+
+
+@tool("duplicate-names", "echoes", "Same name, different folders", "file",
+      "Find files that share a name across different folders — a common source of confusion",
+      folder("path", "Folder"))
+def duplicate_names(path):
+    root = directory(path)
+    by_name = defaultdict(list)
+    for f in root.rglob("*"):
+        if f.is_file() and not f.is_symlink():
+            by_name[f.name].append(str(f.relative_to(root)))
+    dupes = {k: v for k, v in by_name.items() if len(v) > 1}
+    if not dupes:
+        return "No duplicate file names"
+    out = []
+    for name in sorted(dupes)[:100]:
+        out.append(f"{name} ({len(dupes[name])}):\n  " + "\n  ".join(sorted(dupes[name])))
+    return f"{len(dupes)} names appear in more than one place\n\n" + "\n\n".join(out)
+
+
+@tool("path-split", "breadcrumb", "Break down a path", "file",
+      "Split a file path into its folder, name, stem, extensions and components — no disk access",
+      line("path", "Path", "/home/user/archive.tar.gz"))
+def path_split(path):
+    p = Path(required(path, "path"))
+    rows = [("directory", str(p.parent)), ("name", p.name), ("stem", p.stem),
+            ("suffix", p.suffix or "(none)"), ("all suffixes", "".join(p.suffixes) or "(none)"),
+            ("parts", " / ".join(p.parts)), ("absolute", str(p.is_absolute()))]
+    return table(rows)
+
+
+@tool("glob-match", "stencil", "Test a glob pattern", "file",
+      "Check whether a path matches a shell glob pattern (e.g. **/*.py) — no disk access",
+      line("path", "Path", "src/ego/app.py"), line("pattern", "Glob", "src/**/*.py"))
+def glob_match(path, pattern):
+    p = required(path, "path")
+    pat = required(pattern, "pattern")
+    i, out = 0, ["^"]
+    while i < len(pat):
+        c = pat[i]
+        if pat[i:i + 2] == "**":
+            out.append(".*")
+            i += 3 if pat[i:i + 3] == "**/" else 2
+        elif c == "*":
+            out.append("[^/]*")
+            i += 1
+        elif c == "?":
+            out.append("[^/]")
+            i += 1
+        else:
+            out.append(re.escape(c))
+            i += 1
+    out.append("$")
+    matched = bool(re.match("".join(out), p))
+    return f"{'MATCH' if matched else 'no match'}\npath:    {p}\npattern: {pat}"
+
+
+@tool("dir-tree", "branches", "Folder tree", "file",
+      "Draw an ASCII tree of a folder down to a given depth",
+      folder("path", "Folder"), line("depth", "Max depth", "3"))
+def dir_tree(path, depth):
+    root = directory(path)
+    maxd = number(depth, "depth", 1, 20)
+    lines = [root.name + "/"]
+    count = [0]
+
+    def walk(d, prefix, level):
+        if level > maxd or count[0] > 2000:
+            return
+        try:
+            entries = sorted(d.iterdir(), key=lambda x: (x.is_file(), x.name.lower()))
+        except OSError:
+            return
+        for i, e in enumerate(entries):
+            last = i == len(entries) - 1
+            count[0] += 1
+            if count[0] > 2000:
+                lines.append(prefix + "… (truncated)")
+                return
+            branch = "└── " if last else "├── "
+            lines.append(prefix + branch + e.name + ("/" if e.is_dir() and not e.is_symlink() else ""))
+            if e.is_dir() and not e.is_symlink():
+                walk(e, prefix + ("    " if last else "│   "), level + 1)
+
+    walk(root, "", 1)
+    return "\n".join(lines)
+
+
+@tool("frontmatter", "preface", "Read frontmatter", "file",
+      "Extract the YAML (---) or TOML (+++) frontmatter block from the top of a Markdown file",
+      path("path", "Markdown file"))
+def frontmatter(path):
+    text_s = _read_text(Path(path), 20_000_000)
+    for fence in ("---", "+++"):
+        if text_s.startswith(fence + "\n") or text_s.startswith(fence + "\r\n"):
+            rest = text_s[len(fence):].lstrip("\r\n")
+            end = rest.find("\n" + fence)
+            if end != -1:
+                block = rest[:end].strip("\r\n")
+                kind = "YAML" if fence == "---" else "TOML"
+                keys = re.findall(r"^([A-Za-z0-9_.-]+)\s*[:=]", block, re.M)
+                return f"{kind} frontmatter, {len(keys)} top-level keys\n\n{block}"
+    return "No frontmatter block at the top of the file"
+
+
+@tool("long-lines", "overflow", "Overly long lines", "file",
+      "List the lines in a file longer than a width limit — a quick lint for style rules",
+      path("path", "File"), line("width", "Max width", "100"))
+def long_lines(path, width):
+    w = number(width, "width", 1, 10000)
+    hits = [(i, len(ln)) for i, ln in enumerate(_read_text(Path(path)).splitlines(), 1) if len(ln) > w]
+    if not hits:
+        return f"No lines longer than {w} characters"
+    rows = [(str(i), str(length)) for i, length in hits[:500]]
+    return f"{len(hits)} lines over {w} characters\n\n" + table(rows, ("line", "length"))
+
+
+@tool("indent-detect", "measure", "Detect indentation", "file",
+      "Work out whether a source file uses tabs or spaces, and the common indent width",
+      path("path", "File"))
+def indent_detect(path):
+    lines = _read_text(Path(path)).splitlines()
+    tabs, space_widths = 0, Counter()
+    for ln in lines:
+        if ln[:1] == "\t":
+            tabs += 1
+        elif ln[:1] == " ":
+            lead = len(ln) - len(ln.lstrip(" "))
+            if lead:
+                space_widths[lead] += 1
+    if not tabs and not space_widths:
+        return "No indentation found"
+    style = "tabs" if tabs > sum(space_widths.values()) else "spaces"
+    from math import gcd
+    unit = 0
+    for w in space_widths:
+        unit = gcd(unit, w)
+    rows = [("style", style), ("tab-indented lines", tabs),
+            ("space-indented lines", sum(space_widths.values())),
+            ("likely indent width", unit or "n/a (tabs)")]
+    return table(rows)
