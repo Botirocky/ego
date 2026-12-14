@@ -1258,6 +1258,7 @@ def test_dir_hashes(tmp_path):
     assert "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824" in out
 
 
+@pytest.mark.skipif(__import__("os").name == "nt", reason="Linux only")
 def test_symlinks(tmp_path):
     (tmp_path / "ok.lnk").symlink_to(tmp_path / "a.txt")
     (tmp_path / "a.txt").write_text("x")
@@ -1266,6 +1267,7 @@ def test_symlinks(tmp_path):
     assert "bad.lnk" in out and "sensitive path" in out
 
 
+@pytest.mark.skipif(__import__("os").name == "nt", reason="Linux only")
 def test_user_groups():
     out = go("user-groups")
     assert "groups" in out
@@ -1664,6 +1666,7 @@ def test_docker_socket():
     assert "docker.sock" in out.lower() or "Docker" in out
 
 
+@pytest.mark.skipif(__import__("os").name == "nt", reason="Linux only")
 def test_tmp_sticky():
     out = go("tmp-sticky")
     assert "/tmp" in out and "sticky" in out

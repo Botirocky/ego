@@ -1144,6 +1144,8 @@ RISKY_GROUPS = {"docker": "can mount the host root and become root (docker run -
 @tool("user-groups", "cohort", "My groups", "machine",
       "The groups your account belongs to and which of them hand out dangerous power (docker, disk, sudo, shadow)")
 def user_groups():
+    if os.name == "nt":
+        raise ToolError("Unix groups do not exist on Windows: run whoami /groups")
     import grp
     import pwd
     me = pwd.getpwuid(os.getuid()).pw_name
@@ -1281,6 +1283,8 @@ def docker_socket():
 @tool("tmp-sticky", "flypaper", "World-writable directories", "machine",
       "Check that shared writable directories (/tmp, /var/tmp, /dev/shm) have the sticky bit so users cannot delete each other's files, and flag any that do not")
 def tmp_sticky():
+    if os.name == "nt":
+        raise ToolError("The sticky bit is a Unix feature; Windows uses ACLs instead")
     rows, issues = [], []
     for d in ("/tmp", "/var/tmp", "/dev/shm", "/run/lock"):
         p = Path(d)
