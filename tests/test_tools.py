@@ -2300,3 +2300,57 @@ def test_indent_detect(tmp_path):
     f.write_text("def f():\n    x = 1\n    y = 2\n")
     out = go("indent-detect", path=str(f))
     assert "spaces" in out and "4" in out
+
+
+def test_wildcard_mask():
+    out = go("wildcard-mask", value="/24")
+    assert "255.255.255.0" in out and "0.0.0.255" in out
+
+
+def test_mac_eui64():
+    out = go("mac-eui64", mac="00:1a:2b:3c:4d:5e")
+    assert "ff:fe" in out and "fe80::" in out
+
+
+def test_port_tier():
+    assert "well-known" in go("port-tier", port="80")
+    assert "dynamic" in go("port-tier", port="50000")
+
+
+def test_ipv4_in_ipv6():
+    out = go("ipv4-in-ipv6", ip="192.0.2.1")
+    assert "::ffff:192.0.2.1" in out and "2002:c000:201::" in out
+
+
+def test_ip_distance():
+    out = go("ip-distance", a="10.0.0.1", b="10.0.0.10")
+    assert "10 addresses" in out
+
+
+def test_netmask_table():
+    out = go("netmask-table", prefix="24")
+    assert "255.255.255.0" in out and "254" in out
+
+
+def test_url_build():
+    out = go("url-build", scheme="https", host="example.com", port="", path="/search", query="q=cats\npage=2")
+    assert out == "https://example.com/search?q=cats&page=2"
+
+
+def test_http_date():
+    assert go("http-date", value="Sun, 06 Nov 1994 08:49:37 GMT", mode="to-epoch") == "784111777"
+    assert "1994" in go("http-date", value="784111777", mode="from-epoch")
+
+
+def test_user_agent_parse():
+    out = go("user-agent-parse", data="Mozilla/5.0 (Windows NT 10.0) AppleWebKit/537.36 Chrome/120.0 Safari/537.36")
+    assert "Chrome" in out and "Windows" in out
+
+
+def test_ip_in_cidrs():
+    out = go("ip-in-cidrs", ip="10.0.5.7", cidrs="10.0.0.0/8\n192.168.0.0/16")
+    assert "10.0.0.0/8" in out
+
+
+def test_reverse_dns_name():
+    assert go("reverse-dns-name", ip="192.0.2.5") == "5.2.0.192.in-addr.arpa"

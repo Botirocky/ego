@@ -1805,3 +1805,214 @@ def ttl_os(ttl):
     initial = next((i for i in (64, 128, 255) if n <= i), 255)
     guess = {64: "Linux, macOS, Android or other Unix", 128: "Windows", 255: "a network device (Cisco, Solaris, *BSD)"}[initial]
     return f"TTL {n}\n\nLikely initial TTL: {initial}\nProbable OS: {guess}\nApproximate hops away: {initial - n}"
+
+
+def _mac_hex(value: str) -> str:
+    h = re.sub(r"[^0-9a-fA-F]", "", required(value, "MAC"))
+    if len(h) != 12:
+        raise ToolError("MAC must have 12 hex digits")
+    return h.lower()
+
+
+@tool("wildcard-mask", "inverse", "Netmask and wildcard", "network",
+      "Convert between a prefix length, a dotted netmask and a Cisco wildcard mask",
+      line("value", "Prefix, netmask or wildcard", "/24"))
+def wildcard_mask(value):
+    s = required(value, "value").strip().lstrip("/")
+    try:
+        if "." in s:
+            try:
+                net = ipaddress.ip_network(f"0.0.0.0/{s}", strict=False)
+                prefix = net.prefixlen
+            except ValueError:
+                inv = ipaddress.ip_address(s)
+                prefix = 32 - bin(int(inv)).count("1")
+        else:
+            prefix = int(s)
+            if not 0 <= prefix <= 32:
+                raise ValueError
+    except ValueError:
+        raise ToolError("Give a prefix (0-32), a netmask or a wildcard") from None
+    net = ipaddress.ip_network(f"0.0.0.0/{prefix}")
+    wildcard = ipaddress.ip_address(int(net.hostmask))
+    rows = [("prefix", f"/{prefix}"), ("netmask", str(net.netmask)),
+            ("wildcard", str(wildcard)), ("addresses", f"{net.num_addresses:,}")]
+    return table(rows)
+
+
+@tool("mac-eui64", "stretch", "MAC to EUI-64", "network",
+      "Derive the EUI-64 interface identifier and IPv6 link-local address from a MAC address",
+      line("mac", "MAC", "00:1a:2b:3c:4d:5e"))
+def mac_eui64(mac):
+    h = _mac_hex(mac)
+    first = int(h[:2], 16) ^ 0x02
+    eui = f"{first:02x}{h[2:6]}fffe{h[6:]}"
+    groups = [eui[i:i + 4] for i in range(0, 16, 4)]
+    iid = ":".join(groups)
+    rows = [("EUI-64", iid), ("link-local", f"fe80::{iid}"),
+            ("U/L bit flipped", "yes (local ↔ universal)")]
+    return table(rows)
+
+
+@tool("port-tier", "tier", "Classify a port", "network",
+      "Say which IANA range a TCP/UDP port falls in (well-known, registered, dynamic)",
+      line("port", "Port", "8080"))
+def port_tier(port):
+    p = number(port, "port", 0, 65535)
+    if p <= 1023:
+        tier = "well-known (0–1023, needs privilege to bind)"
+    elif p <= 49151:
+        tier = "registered (1024–49151)"
+    else:
+        tier = "dynamic / ephemeral (49152–65535)"
+    return f"port {p}\n{tier}"
+
+
+@tool("ipv4-in-ipv6", "ferry", "IPv4 inside IPv6", "network",
+      "Show the IPv4-mapped, IPv4-compatible and 6to4 IPv6 forms of an IPv4 address",
+      line("ip", "IPv4", "192.0.2.1"))
+def ipv4_in_ipv6(ip):
+    try:
+        v4 = ipaddress.IPv4Address(required(ip, "ip"))
+    except ValueError:
+        raise ToolError("Not a valid IPv4 address") from None
+    n = int(v4)
+    mapped = ipaddress.IPv6Address(0xFFFF00000000 | n)
+    compat = ipaddress.IPv6Address(n)
+    sixto4 = ipaddress.IPv6Address((0x2002 << 112) | (n << 80))
+    rows = [("IPv4-mapped", str(mapped)), ("IPv4-compatible", str(compat)),
+            ("6to4 prefix", str(sixto4) + "/48")]
+    return table(rows)
+
+
+@tool("ip-distance", "span", "Distance between IPs", "network",
+      "Count how many addresses lie between two IP addresses, inclusive",
+      line("a", "First IP", "10.0.0.1"), line("b", "Second IP", "10.0.1.0"))
+def ip_distance(a, b):
+    try:
+        ia, ib = ipaddress.ip_address(required(a, "a")), ipaddress.ip_address(required(b, "b"))
+    except ValueError:
+        raise ToolError("Both must be valid IP addresses") from None
+    if ia.version != ib.version:
+        raise ToolError("Both IPs must be the same version")
+    lo, hi = sorted((int(ia), int(ib)))
+    return f"{hi - lo + 1:,} addresses (inclusive)\ngap: {hi - lo:,}"
+
+
+@tool("netmask-table", "mesh", "Prefix reference", "network",
+      "For a given IPv4 prefix length, show the netmask, wildcard, total and usable host counts",
+      line("prefix", "Prefix (0-32)", "24"))
+def netmask_table(prefix):
+    p = number(prefix, "prefix", 0, 32)
+    net = ipaddress.ip_network(f"0.0.0.0/{p}")
+    total = net.num_addresses
+    usable = max(total - 2, 0) if p <= 30 else total
+    rows = [("prefix", f"/{p}"), ("netmask", str(net.netmask)),
+            ("wildcard", str(net.hostmask)), ("total addresses", f"{total:,}"),
+            ("usable hosts", f"{usable:,}")]
+    return table(rows)
+
+
+@tool("url-build", "weave", "Build a URL", "network",
+      "Assemble a URL from its parts — scheme, host, port, path and query key=value lines",
+      line("scheme", "Scheme", "https"), line("host", "Host", "example.com"),
+      line("port", "Port (blank for default)", ""), line("path", "Path", "/search"),
+      text("query", "Query (key=value per line)", "q=cats\npage=2"))
+def url_build(scheme, host, port, path, query):
+    sc = required(scheme, "scheme").strip().lower()
+    ho = required(host, "host").strip()
+    from urllib.parse import quote, urlencode
+    netloc = ho + (f":{port.strip()}" if port.strip() else "")
+    pa = path.strip()
+    if pa and not pa.startswith("/"):
+        pa = "/" + pa
+    pairs = []
+    for ln in query.splitlines():
+        if "=" in ln:
+            k, v = ln.split("=", 1)
+            pairs.append((k.strip(), v.strip()))
+    qs = urlencode(pairs)
+    url = f"{sc}://{netloc}{quote(pa, safe='/')}"
+    if qs:
+        url += "?" + qs
+    return url
+
+
+@tool("http-date", "dispatch", "HTTP date", "network",
+      "Convert between an HTTP date header (RFC 7231) and a Unix timestamp",
+      line("value", "HTTP date or epoch", "Sun, 06 Nov 1994 08:49:37 GMT"), choice("mode", "Mode", "to-epoch", "from-epoch"))
+def http_date(value, mode):
+    from email.utils import formatdate, parsedate_to_datetime
+    s = required(value, "value").strip()
+    if mode == "to-epoch":
+        try:
+            dt = parsedate_to_datetime(s)
+        except (TypeError, ValueError):
+            raise ToolError("Not a valid HTTP date") from None
+        return str(int(dt.timestamp()))
+    try:
+        ts = int(s)
+    except ValueError:
+        raise ToolError("Epoch must be a whole number") from None
+    return formatdate(ts, usegmt=True)
+
+
+@tool("user-agent-parse", "sniffer", "Parse a User-Agent", "network",
+      "Guess the browser, engine and operating system from a User-Agent string (offline heuristics)",
+      text("data", "User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"))
+def user_agent_parse(data):
+    ua = required(data, "User-Agent")
+    browser = "unknown"
+    for name, pat in [("Edge", r"Edg/"), ("Chrome", r"Chrome/"), ("Firefox", r"Firefox/"),
+                      ("Safari", r"Version/.*Safari"), ("curl", r"curl/"), ("Googlebot", r"Googlebot")]:
+        if re.search(pat, ua):
+            browser = name
+            break
+    os_name = "unknown"
+    for name, pat in [("Windows", r"Windows NT"), ("Android", r"Android"), ("iOS", r"iPhone|iPad"),
+                      ("macOS", r"Mac OS X"), ("Linux", r"Linux")]:
+        if re.search(pat, ua):
+            os_name = name
+            break
+    engine = next((e for e, p in [("Blink/WebKit", r"AppleWebKit"), ("Gecko", r"Gecko/")]
+                   if re.search(p, ua)), "unknown")
+    ver = re.search(r"(?:Chrome|Firefox|Version|Edg|curl)/(\d+[\d.]*)", ua)
+    rows = [("browser", browser), ("version", ver.group(1) if ver else "?"),
+            ("engine", engine), ("OS", os_name),
+            ("bot", "yes" if re.search(r"bot|spider|crawl", ua, re.I) else "no")]
+    return table(rows)
+
+
+@tool("ip-in-cidrs", "checkpoint", "IP against a list", "network",
+      "Check whether an IP address falls inside any CIDR in a list (one per line) — an ACL check",
+      line("ip", "IP", "10.0.5.7"), text("cidrs", "CIDRs (one per line)", "10.0.0.0/8\n192.168.0.0/16"))
+def ip_in_cidrs(ip, cidrs):
+    try:
+        addr = ipaddress.ip_address(required(ip, "ip"))
+    except ValueError:
+        raise ToolError("Not a valid IP address") from None
+    matches = []
+    for ln in required(cidrs, "cidrs").splitlines():
+        ln = ln.strip()
+        if not ln:
+            continue
+        try:
+            net = ipaddress.ip_network(ln, strict=False)
+        except ValueError:
+            raise ToolError(f"Not a valid CIDR: {ln}") from None
+        if addr.version == net.version and addr in net:
+            matches.append(str(net))
+    if not matches:
+        return f"{addr} is in none of the listed ranges"
+    return f"{addr} is inside {len(matches)}:\n" + "\n".join(matches)
+
+
+@tool("reverse-dns-name", "arpa", "Reverse DNS name", "network",
+      "Build the in-addr.arpa (IPv4) or ip6.arpa (IPv6) name used for a PTR lookup — no network",
+      line("ip", "IP", "192.0.2.5"))
+def reverse_dns_name(ip):
+    try:
+        addr = ipaddress.ip_address(required(ip, "ip"))
+    except ValueError:
+        raise ToolError("Not a valid IP address") from None
+    return addr.reverse_pointer
