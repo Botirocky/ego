@@ -1479,11 +1479,15 @@ def exit_code(code):
         meaning = "terminated by SIGTERM (128+15)"
     elif 129 <= n <= 165:
         sig = n - 128
-        try:
-            import signal
-            name = signal.Signals(sig).name
-        except (ValueError, ImportError):
-            name = f"signal {sig}"
+        common = {1: "SIGHUP", 2: "SIGINT", 3: "SIGQUIT", 6: "SIGABRT", 8: "SIGFPE",
+                  9: "SIGKILL", 11: "SIGSEGV", 13: "SIGPIPE", 15: "SIGTERM"}
+        name = common.get(sig)
+        if not name:
+            try:
+                import signal
+                name = signal.Signals(sig).name
+            except (ValueError, ImportError):
+                name = f"signal {sig}"
         meaning = f"killed by {name} (128+{sig})"
     else:
         meaning = "application-defined error"

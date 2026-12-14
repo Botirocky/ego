@@ -1877,10 +1877,8 @@ def ipv4_in_ipv6(ip):
     except ValueError:
         raise ToolError("Not a valid IPv4 address") from None
     n = int(v4)
-    mapped = ipaddress.IPv6Address(0xFFFF00000000 | n)
-    compat = ipaddress.IPv6Address(n)
     sixto4 = ipaddress.IPv6Address((0x2002 << 112) | (n << 80))
-    rows = [("IPv4-mapped", str(mapped)), ("IPv4-compatible", str(compat)),
+    rows = [("IPv4-mapped", f"::ffff:{v4}"), ("IPv4-compatible", f"::{v4}"),
             ("6to4 prefix", str(sixto4) + "/48")]
     return table(rows)
 
