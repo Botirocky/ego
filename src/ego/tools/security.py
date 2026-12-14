@@ -2707,3 +2707,44 @@ def hsts_parse(data):
     if warns:
         out += "\n\n⚠ " + "\n⚠ ".join(warns)
     return out
+
+
+POWERFUL_FEATURES = {"camera", "microphone", "geolocation", "usb", "serial", "hid", "bluetooth", "payment", "display-capture",
+                     "clipboard-read", "midi", "screen-wake-lock", "xr-spatial-tracking", "local-fonts", "publickey-credentials-get"}
+
+
+@tool("permissions-policy", "edicts", "Permissions-Policy explain", "security",
+      "Explain a Permissions-Policy (or old Feature-Policy) header: which browser features are off, self-only or open to every origin",
+      text("data", "Header value"))
+def permissions_policy(data):
+    s = required(data, "header").split(":", 1)[-1] if re.match(r"^\s*(permissions|feature)-policy\s*:", data, re.I) else required(data, "header")
+    rows, set_ = [], set()
+    legacy = ";" in s and "=" not in s
+    parts = s.split(";") if legacy else re.split(r",(?![^()]*\))", s)
+    for part in filter(None, (p.strip() for p in parts)):
+        if legacy:
+            feat, _, allow = part.partition(" ")
+            allow = allow.replace("'", "").strip()
+            origins = allow.split()
+        else:
+            feat, _, allow = part.partition("=")
+            allow = allow.strip()
+            origins = re.findall(r'"([^"]+)"|\b(self|src)\b|(\*)', allow)
+            origins = [next(filter(None, o)) for o in origins]
+        feat = feat.strip().lower()
+        set_.add(feat)
+        if allow in ("()", "none", ""):
+            verdict = "blocked everywhere"
+        elif "*" in origins:
+            verdict = "ANY origin, including embedded third parties" + (" — risky" if feat in POWERFUL_FEATURES else "")
+        elif origins == ["self"]:
+            verdict = "this site only"
+        else:
+            verdict = "this site and: " + ", ".join(o for o in origins if o != "self")
+        rows.append((feat, allow or "()", verdict))
+    if not rows:
+        raise ToolError("No directives found")
+    unset = sorted(POWERFUL_FEATURES - set_)
+    tail = f"\n\nnot set (default: this site and same-origin frames): {', '.join(unset)}" if unset else ""
+    note = "\nnote: Feature-Policy is the old name; send Permissions-Policy instead" if legacy else ""
+    return table(rows, ("feature", "allowlist", "who may use it")) + tail + note

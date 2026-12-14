@@ -846,3 +846,149 @@ def sentence_case(data):
       text("data", "Text"))
 def blockquote(data):
     return "\n".join("> " + ln if ln else ">" for ln in required(data, "text").splitlines())
+
+
+def _letters(s: str) -> Counter:
+    return Counter(c for c in unicodedata.normalize("NFKD", s.lower()) if c.isalnum())
+
+
+@tool("anagram", "jumble", "Anagram check", "text",
+      "Tell whether two phrases are anagrams, ignoring case, spaces and accents, and show the leftover letters",
+      line("a", "First phrase"), line("b", "Second phrase"))
+def anagram(a, b):
+    x, y = _letters(required(a, "first phrase")), _letters(required(b, "second phrase"))
+    if x == y:
+        return f"Anagrams: yes ({sum(x.values())} letters)"
+    left = "".join(sorted((x - y).elements())) or "-"
+    right = "".join(sorted((y - x).elements())) or "-"
+    return f"Anagrams: no\nonly in first:  {left}\nonly in second: {right}"
+
+
+@tool("palindrome", "mirrorwise", "Palindrome check", "text",
+      "Check whether text reads the same backwards (letters and digits only) and find the longest palindrome inside it",
+      line("data", "Text"))
+def palindrome(data):
+    s = "".join(c for c in unicodedata.normalize("NFKD", required(data, "text").lower()) if c.isalnum())
+    if not s:
+        raise ToolError("No letters or digits")
+    best = s[0]
+    for i in range(len(s)):
+        for lo, hi in ((i, i), (i, i + 1)):
+            while lo >= 0 and hi < len(s) and s[lo] == s[hi]:
+                lo, hi = lo - 1, hi + 1
+            if hi - lo - 1 > len(best):
+                best = s[lo + 1:hi]
+    return f"Palindrome: {'yes' if s == s[::-1] else 'no'}\nlongest inside: {best} ({len(best)} chars)"
+
+
+@tool("text-chunks", "cleaver", "Split into chunks", "text",
+      "Split text into numbered pieces that fit a length limit, breaking at word boundaries — for posts, SMS or chat limits",
+      text("data", "Text"), line("limit", "Max characters per piece", "280"), choice("counter", "Counter", "i/n", "none"))
+def text_chunks(data, limit, counter):
+    n = number(limit, "limit", 20, 100000)
+    room = n - 12 if counter == "i/n" else n
+    chunks, cur = [], ""
+    for w in required(data, "text").split():
+        while len(w) > room:
+            if cur:
+                chunks.append(cur)
+                cur = ""
+            chunks.append(w[:room])
+            w = w[room:]
+        if not w:
+            continue
+        if cur and len(cur) + 1 + len(w) <= room:
+            cur += " " + w
+        else:
+            if cur:
+                chunks.append(cur)
+            cur = w
+    if cur:
+        chunks.append(cur)
+    if counter == "i/n":
+        chunks = [f"{c} ({i}/{len(chunks)})" for i, c in enumerate(chunks, 1)]
+    return "\n\n".join(chunks)
+
+
+@tool("unicode-normalize", "smelter", "Unicode normalization", "text",
+      "Show the NFC, NFD, NFKC and NFKD forms of text, their lengths, and whether they differ from the input",
+      line("data", "Text"))
+def unicode_normalize(data):
+    s = required(data, "text")
+    rows = []
+    for form in ("NFC", "NFD", "NFKC", "NFKD"):
+        v = unicodedata.normalize(form, s)
+        rows.append((form, len(v), "same" if v == s else "differs", v[:60]))
+    return f"input: {len(s)} code points\n\n" + table(rows, ("form", "length", "vs input", "text"))
+
+
+@tool("line-filter", "winnow", "Filter lines", "text",
+      "Keep or drop lines that contain a word or match a regex — grep without a terminal",
+      text("data", "Text"), line("pattern", "Word or regex"),
+      choice("mode", "Mode", "keep matching", "drop matching"), choice("how", "Match as", "substring", "regex", "substring, ignore case"))
+def line_filter(data, pattern, mode, how):
+    p = required(pattern, "pattern")
+    if how == "regex":
+        try:
+            rx = re.compile(p)
+        except re.error as e:
+            raise ToolError(f"Invalid pattern: {e}") from None
+        hit = lambda ln: bool(rx.search(ln))
+    elif how == "substring":
+        hit = lambda ln: p in ln
+    else:
+        hit = lambda ln: p.lower() in ln.lower()
+    keep = mode == "keep matching"
+    out = [ln for ln in required(data, "text").splitlines() if hit(ln) == keep]
+    return "\n".join(out) if out else "No line left"
+
+
+GSM7 = set("@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà")
+GSM7_EXT = set("^{}\\[~]|€\f")
+
+
+@tool("sms-length", "telegram", "SMS length", "text",
+      "How many SMS segments a message needs — GSM-7 or UCS-2, and which characters forced the expensive encoding",
+      text("data", "Message"))
+def sms_length(data):
+    s = data.strip("\n")
+    if not s:
+        raise ToolError("Missing: message")
+    odd = sorted({c for c in s if c not in GSM7 and c not in GSM7_EXT})
+    if odd:
+        units, single, multi, enc = len(s.encode("utf-16-le")) // 2, 70, 67, "UCS-2"
+    else:
+        units, single, multi, enc = sum(2 if c in GSM7_EXT else 1 for c in s), 160, 153, "GSM-7"
+    segments = 1 if units <= single else -(-units // multi)
+    out = [f"encoding: {enc}", f"length:   {units} units ({len(s)} characters)", f"segments: {segments}",
+           f"left in last segment: {(single if segments == 1 else multi * segments) - units}"]
+    if odd:
+        out.append("non-GSM characters: " + " ".join(repr(c) for c in odd[:20]))
+    return "\n".join(out)
+
+
+@tool("heading-numbers", "storey", "Number headings", "text",
+      "Add (or renumber) 1. / 1.1. / 1.1.1. section numbers to Markdown headings, skipping code blocks",
+      text("data", "Markdown"))
+def heading_numbers(data):
+    lines = required(data, "markdown").splitlines()
+    rx = re.compile(r"^(#{1,6})\s+(?:\d+(?:\.\d+)*\.?\s+)?(.*)$")
+    fence, levels = False, []
+    for ln in lines:
+        if ln.lstrip().startswith(("```", "~~~")):
+            fence = not fence
+        elif not fence and (m := rx.match(ln)):
+            levels.append(len(m.group(1)))
+    if not levels:
+        raise ToolError("No Markdown headings found")
+    base, counts, fence, out = min(levels), [0] * 6, False, []
+    for ln in lines:
+        if ln.lstrip().startswith(("```", "~~~")):
+            fence = not fence
+        elif not fence and (m := rx.match(ln)):
+            lv = len(m.group(1)) - base
+            counts[lv] += 1
+            counts[lv + 1:] = [0] * (5 - lv)
+            ln = f"{m.group(1)} {'.'.join(map(str, counts[:lv + 1]))}. {m.group(2)}"
+        out.append(ln)
+    return "\n".join(out)

@@ -1867,3 +1867,61 @@ def manchester(value, mode):
         else:
             raise ToolError(f"Invalid Manchester pair '{pair}' at bit {i}")
     return "".join(out)
+
+
+@tool("utf-bytes", "surrogate", "Text as bytes", "encoding",
+      "The exact bytes of text in UTF-8, UTF-16, UTF-32, Latin-1 and Windows-1250, plus each character's code point",
+      line("data", "Text"))
+def utf_bytes(data):
+    s = required(data, "text")
+    rows = []
+    for enc in ("utf-8", "utf-16-le", "utf-16-be", "utf-32-le", "latin-1", "cp1250"):
+        try:
+            b = s.encode(enc)
+            rows.append((enc, len(b), b[:48].hex(" ") + (" …" if len(b) > 48 else "")))
+        except UnicodeEncodeError as e:
+            rows.append((enc, "–", f"cannot encode {s[e.start]!r}"))
+    cps = "  ".join(f"{c}=U+{ord(c):04X}" for c in s[:24])
+    return table(rows, ("encoding", "bytes", "hex")) + f"\n\n{cps}" + (" …" if len(s) > 24 else "")
+
+
+@tool("bcd", "tabulator", "BCD", "encoding",
+      "Packed binary-coded decimal both ways — digits to hex nibbles and back, as used in SIM cards, RTC chips and smart meters",
+      line("data", "Digits or hex"), choice("mode", "Direction", "digits → BCD", "BCD → digits"))
+def bcd(data, mode):
+    s = re.sub(r"[\s:]", "", required(data, "input"))
+    if mode == "digits → BCD":
+        if not s.isdigit():
+            raise ToolError("Only digits 0–9")
+        s = s if len(s) % 2 == 0 else "0" + s
+        return f"hex:   {' '.join(s[i:i + 2] for i in range(0, len(s), 2))}\nbytes: {len(s) // 2}\nswapped nibbles (SIM style): {' '.join(s[i + 1] + s[i] for i in range(0, len(s), 2))}"
+    s = s.lower().removeprefix("0x")
+    if not re.fullmatch(r"[0-9a-f]+", s):
+        raise ToolError("Not hex")
+    bad = [c for c in s if c > "9"]
+    swapped = "".join(s[i + 1:i + 2] + s[i] for i in range(0, len(s), 2))
+    if bad:
+        return f"Not valid BCD: nibble(s) {', '.join(sorted(set(bad)))} are above 9\nswapped-nibble reading: {swapped}"
+    return f"digits: {s.lstrip('0') or '0'}\nswapped-nibble reading (SIM style): {swapped}"
+
+
+@tool("endian", "seesaw", "Endianness", "encoding",
+      "Read hex bytes as 16, 32 and 64-bit integers and floats, little- and big-endian side by side",
+      line("data", "Hex bytes, e.g. 01 00 00 00"))
+def endian(data):
+    s = re.sub(r"[\s:,]|0x", "", required(data, "hex").lower())
+    try:
+        b = bytes.fromhex(s)
+    except ValueError:
+        raise ToolError("Not hex bytes") from None
+    rows = []
+    for n, fl in ((1, None), (2, "e"), (4, "f"), (8, "d")):
+        if len(b) < n:
+            break
+        chunk = b[:n]
+        for order, name in (("little", "LE"), ("big", "BE")):
+            u = int.from_bytes(chunk, order)
+            i = int.from_bytes(chunk, order, signed=True)
+            f = f"{struct.unpack(('<' if order == 'little' else '>') + fl, chunk)[0]:.7g}" if fl else "–"
+            rows.append((f"{n * 8}-bit {name}", u, i, f"0x{u:0{n * 2}x}", f))
+    return f"first {min(len(b), 8)} of {len(b)} bytes\n\n" + table(rows, ("width", "unsigned", "signed", "hex", "float"))

@@ -1492,3 +1492,59 @@ def exit_code(code):
     else:
         meaning = "application-defined error"
     return f"exit code {n}\n{meaning}"
+
+
+def _sysread(p: Path) -> str:
+    try:
+        return p.read_text().strip()
+    except OSError:
+        return ""
+
+
+@tool("cpu-freq", "governor", "CPU frequency", "machine",
+      "Current, minimum and maximum clock of every core, the frequency governor, energy preference and turbo state")
+def cpu_freq():
+    base = Path("/sys/devices/system/cpu")
+    cores = sorted(base.glob("cpu[0-9]*/cpufreq"), key=lambda p: int(p.parent.name[3:]))
+    if not cores:
+        import psutil
+        f = psutil.cpu_freq()
+        if not f:
+            raise ToolError("The system does not report CPU frequencies")
+        return f"current {f.current:.0f} MHz · min {f.min:.0f} MHz · max {f.max:.0f} MHz"
+    mhz = lambda s: f"{int(s) // 1000}" if s.isdigit() else "?"
+    rows = [(c.parent.name, mhz(_sysread(c / "scaling_cur_freq")), mhz(_sysread(c / "scaling_min_freq")),
+             mhz(_sysread(c / "scaling_max_freq")), mhz(_sysread(c / "cpuinfo_max_freq")), _sysread(c / "scaling_governor") or "?",
+             _sysread(c / "energy_performance_preference") or "–") for c in cores]
+    boost = _sysread(base / "cpufreq/boost")
+    no_turbo = _sysread(base / "intel_pstate/no_turbo")
+    turbo = "on" if boost == "1" or no_turbo == "0" else "off" if boost == "0" or no_turbo == "1" else "unknown"
+    driver = _sysread(cores[0] / "scaling_driver") or "?"
+    return (f"driver: {driver} · turbo/boost: {turbo}\n\n" +
+            table(rows, ("cpu", "now MHz", "min", "max", "hw max", "governor", "energy pref")))
+
+
+@tool("locale-info", "dialect", "Language and region", "machine",
+      "Locale variables, character encoding, time zone and keyboard layout this session runs with")
+def locale_info():
+    import locale
+    import time as _t
+    rows = [(k, os.environ[k]) for k in ("LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "LC_TIME", "LC_NUMERIC", "LC_MONETARY", "TZ")
+            if os.environ.get(k)]
+    rows.append(("python locale", ".".join(filter(None, locale.getlocale())) or "C"))
+    rows.append(("encoding", locale.getpreferredencoding(False)))
+    zone = ""
+    lt = Path("/etc/localtime")
+    if lt.is_symlink():
+        zone = str(lt.resolve()).split("zoneinfo/")[-1]
+    rows.append(("time zone", f"{zone or _t.tzname[0]} (UTC{_t.strftime('%z')})"))
+    for k in ("XKB_DEFAULT_LAYOUT", "XKB_DEFAULT_VARIANT"):
+        if os.environ.get(k):
+            rows.append((k.lower(), os.environ[k]))
+    for ln in _sysread(Path("/etc/vconsole.conf")).splitlines() + _sysread(Path("/etc/locale.conf")).splitlines():
+        if "=" in ln and not ln.startswith("#"):
+            k, v = ln.split("=", 1)
+            rows.append((f"system {k.strip()}", v.strip().strip('"')))
+    if os.environ.get("LC_ALL"):
+        rows.append(("note", "LC_ALL overrides every other LC_* and LANG"))
+    return table(rows, ("setting", "value"))

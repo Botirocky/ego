@@ -1534,3 +1534,169 @@ def color_blend(a, b, ratio):
         raise ToolError("Percent must be 0 to 100")
     mix = tuple(round(ca[i] * (1 - t) + cb[i] * t) for i in range(3))
     return f"#{mix[0]:02x}{mix[1]:02x}{mix[2]:02x}\nrgb({mix[0]}, {mix[1]}, {mix[2]})"
+
+
+def _numlist(s: str) -> list[float]:
+    nums = [float(x) for x in re.findall(r"-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?", required(s, "numbers"))]
+    if not nums:
+        raise ToolError("No numbers found")
+    return nums
+
+
+@tool("percentile", "quartile", "Percentiles", "data",
+      "Percentiles of a list of numbers (linear interpolation, like Excel PERCENTILE.INC), plus the interquartile range and outliers",
+      text("data", "Numbers"), line("points", "Percentiles", "25, 50, 75, 90, 95, 99"))
+def percentile(data, points):
+    nums = sorted(_numlist(data))
+
+    def at(p):
+        k = p / 100 * (len(nums) - 1)
+        lo = math.floor(k)
+        hi = min(lo + 1, len(nums) - 1)
+        return nums[lo] + (nums[hi] - nums[lo]) * (k - lo)
+
+    try:
+        ps = [float(x) for x in re.split(r"[,\s]+", required(points, "percentiles").strip())]
+    except ValueError:
+        raise ToolError("Percentiles: numbers between 0 and 100") from None
+    if any(not 0 <= p <= 100 for p in ps):
+        raise ToolError("Percentiles: numbers between 0 and 100")
+    q1, q3 = at(25), at(75)
+    iqr = q3 - q1
+    out = [x for x in nums if x < q1 - 1.5 * iqr or x > q3 + 1.5 * iqr]
+    rows = [(f"p{p:g}", f"{at(p):g}") for p in ps]
+    return (f"{len(nums)} values\n\n" + table(rows, ("percentile", "value")) +
+            f"\n\nIQR: {iqr:g}  (Q1 {q1:g}, Q3 {q3:g})\noutliers (1.5×IQR): {', '.join(f'{x:g}' for x in out) or 'none'}")
+
+
+@tool("moving-average", "glide", "Moving average", "data",
+      "Simple and exponential moving average of a number series, to smooth noisy measurements",
+      text("data", "Numbers, in order"), line("window", "Window", "3"))
+def moving_average(data, window):
+    nums = _numlist(data)
+    w = number(window, "window", 1, 10000)
+    alpha, ema, rows = 2 / (w + 1), None, []
+    for i, x in enumerate(nums):
+        ema = x if ema is None else alpha * x + (1 - alpha) * ema
+        sma = f"{sum(nums[i - w + 1:i + 1]) / w:.4g}" if i >= w - 1 else "–"
+        rows.append((i + 1, f"{x:g}", sma, f"{ema:.4g}"))
+    return table(rows[:2000], ("#", "value", f"SMA({w})", f"EMA({w})"))
+
+
+def _ymd(s: str, what: str) -> date:
+    try:
+        return date.fromisoformat(required(s, what))
+    except ValueError:
+        raise ToolError(f"{what}: use YYYY-MM-DD") from None
+
+
+@tool("age", "candles", "Exact age", "data",
+      "Exact age in years, months and days, days lived, the weekday of birth and days until the next birthday",
+      line("born", "Date of birth (YYYY-MM-DD)"), line("on", "On date (empty = today)"))
+def age(born, on):
+    b = _ymd(born, "date of birth")
+    t = _ymd(on, "on date") if on.strip() else date.today()
+    if t < b:
+        raise ToolError("The date is before the birth date")
+    y, m, d = t.year - b.year, t.month - b.month, t.day - b.day
+    if d < 0:
+        m -= 1
+        pm = t.month - 1 or 12
+        d += [31, 29 if t.year % 4 == 0 and (t.year % 100 or t.year % 400 == 0) else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][pm - 1]
+    if m < 0:
+        y, m = y - 1, m + 12
+
+    def bday(year):
+        try:
+            return b.replace(year=year)
+        except ValueError:
+            return date(year, 2, 28)
+
+    nxt = bday(t.year) if bday(t.year) >= t else bday(t.year + 1)
+    return (f"age:           {y} years, {m} months, {d} days\ndays lived:    {(t - b).days:,}\n"
+            f"born on a:     {b.strftime('%A')}\nnext birthday: {nxt} ({(nxt - t).days} days, turns {nxt.year - b.year})")
+
+
+@tool("time-add", "hourhand", "Add time", "data",
+      "Add or subtract a duration like '3d 4h 30m' or '-90m' to a date and time",
+      line("start", "Start (YYYY-MM-DD HH:MM or now)", "now"), line("duration", "Duration", "1d 2h 30m"))
+def time_add(start, duration):
+    from datetime import datetime, timedelta
+    s = required(start, "start")
+    if s.lower() == "now":
+        t0 = datetime.now().replace(microsecond=0)
+    else:
+        try:
+            t0 = datetime.fromisoformat(s)
+        except ValueError:
+            raise ToolError("Start: use YYYY-MM-DD or YYYY-MM-DD HH:MM") from None
+    d = required(duration, "duration").replace(" ", "").lower()
+    sign = -1 if d.startswith("-") else 1
+    parts = re.findall(r"(\d+(?:\.\d+)?)(w|d|h|m|s)", d.lstrip("+-"))
+    if not parts or "".join(a + b for a, b in parts) != d.lstrip("+-"):
+        raise ToolError("Duration: e.g. 2w 3d 4h 5m 6s, or -90m")
+    unit = {"w": 604800, "d": 86400, "h": 3600, "m": 60, "s": 1}
+    delta = timedelta(seconds=sign * sum(float(a) * unit[b] for a, b in parts))
+    t1 = t0 + delta
+    secs = int(abs(delta).total_seconds())
+    span = " ".join(f"{v}{u}" for v, u in ((secs // 86400, "d"), (secs % 86400 // 3600, "h"), (secs % 3600 // 60, "m"), (secs % 60, "s")) if v) or "0s"
+    return f"start:  {t0:%Y-%m-%d %H:%M:%S %a}\nchange: {'-' if sign < 0 else '+'}{span}\nresult: {t1:%Y-%m-%d %H:%M:%S %A}\nISO:    {t1.isoformat()}"
+
+
+def _matrix(s: str):
+    from fractions import Fraction
+    rows = []
+    for ln in required(s, "matrix").splitlines():
+        if ln.strip():
+            try:
+                rows.append([Fraction(x) for x in re.split(r"[,;\s]+", ln.strip()) if x])
+            except (ValueError, ZeroDivisionError):
+                raise ToolError(f"Not a number in row: {ln.strip()}") from None
+    if len({len(r) for r in rows}) != 1:
+        raise ToolError("Every row needs the same number of values")
+    return rows
+
+
+def _fmt(x) -> str:
+    return str(x) if x.denominator == 1 else f"{x} (≈{float(x):.4g})"
+
+
+@tool("matrix", "lodestone", "Matrix math", "data",
+      "Determinant, inverse and rank of a matrix with exact fractions — one row per line",
+      text("data", "Matrix, e.g. 2 1\\n1 3"), choice("op", "Operation", "determinant", "inverse", "rank"))
+def matrix(data, op):
+    a = _matrix(data)
+    n, cols = len(a), len(a[0])
+    if op != "rank" and n != cols:
+        raise ToolError(f"{op} needs a square matrix (got {n}×{cols})")
+    if n > 12 or cols > 12:
+        raise ToolError("At most 12×12")
+    from fractions import Fraction
+    m = [r[:] + ([Fraction(int(i == j)) for j in range(n)] if op == "inverse" else []) for i, r in enumerate(a)]
+    det, rank, row = Fraction(1), 0, 0
+    for c in range(cols):
+        p = next((r for r in range(row, n) if m[r][c] != 0), None)
+        if p is None:
+            det = Fraction(0)
+            continue
+        if p != row:
+            m[row], m[p] = m[p], m[row]
+            det = -det
+        det *= m[row][c]
+        pv = m[row][c]
+        m[row] = [x / pv for x in m[row]]
+        for r in range(n):
+            if r != row and m[r][c] != 0:
+                f = m[r][c]
+                m[r] = [x - f * y for x, y in zip(m[r], m[row])]
+        row += 1
+        rank += 1
+        if row == n:
+            break
+    if op == "rank":
+        return f"rank: {rank} (of {n}×{cols})"
+    if op == "determinant":
+        return f"determinant: {_fmt(det if rank == n else Fraction(0))}"
+    if rank < n:
+        raise ToolError("Not invertible (determinant is 0)")
+    return table([tuple(_fmt(x) for x in r[n:]) for r in m])

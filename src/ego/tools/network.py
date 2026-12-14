@@ -2014,3 +2014,89 @@ def reverse_dns_name(ip):
     except ValueError:
         raise ToolError("Not a valid IP address") from None
     return addr.reverse_pointer
+
+
+CACHE_DIRECTIVES = {
+    "no-store": "never store a copy anywhere",
+    "no-cache": "may store, but must revalidate before every use",
+    "private": "only the browser may cache, not CDNs or proxies",
+    "public": "shared caches (CDN, proxy) may store it, even with auth",
+    "must-revalidate": "once stale, must not be served without checking",
+    "proxy-revalidate": "like must-revalidate, for shared caches only",
+    "immutable": "will never change while fresh: no revalidation on reload",
+    "no-transform": "proxies must not recompress or alter it",
+    "max-age": "fresh for this many seconds",
+    "s-maxage": "freshness for shared caches, overrides max-age there",
+    "stale-while-revalidate": "may serve stale while fetching in the background (s)",
+    "stale-if-error": "may serve stale if the origin errors (s)",
+}
+
+
+@tool("cache-control", "larder", "Cache-Control explain", "network",
+      "Explain a Cache-Control header (or a pasted response header block): who may cache it, for how long, and pitfalls",
+      text("data", "Cache-Control value or response headers"))
+def cache_control(data):
+    s = required(data, "header")
+    headers = {}
+    for ln in s.splitlines():
+        if ":" in ln and re.match(r"^[A-Za-z-]+:", ln):
+            k, v = ln.split(":", 1)
+            headers[k.strip().lower()] = v.strip()
+    cc = headers.get("cache-control", s if not headers else "")
+    rows, d = [], {}
+    for part in filter(None, (p.strip() for p in cc.split(","))):
+        k, _, v = part.partition("=")
+        k = k.strip().lower()
+        d[k] = v.strip().strip('"')
+        rows.append((part, CACHE_DIRECTIVES.get(k, "unknown directive")))
+    out = [table(rows, ("directive", "meaning"))] if rows else ["No Cache-Control header"]
+    notes = []
+    if "no-store" in d:
+        verdict = "not cached at all"
+    elif "no-cache" in d:
+        verdict = "cached, revalidated on every use"
+    else:
+        age = d.get("max-age") or d.get("s-maxage")
+        verdict = f"fresh for {age} s" if age and age.isdigit() else "heuristic caching (no max-age): browsers guess"
+        if "expires" in headers and not age:
+            verdict = f"fresh until {headers['expires']} (Expires)"
+    notes.append(f"verdict: {verdict}; {'browser only' if 'private' in d else 'shared caches allowed' if 'public' in d or 's-maxage' in d else 'browser and (without auth) shared caches'}")
+    if "public" in d and "set-cookie" in headers:
+        notes.append("warning: public + Set-Cookie — a CDN may serve one user's cookie to others")
+    if "immutable" in d and not d.get("max-age"):
+        notes.append("warning: immutable without max-age has no effect")
+    if "no-cache" in d and "no-store" in d:
+        notes.append("note: no-store already implies no-cache")
+    if "max-age" in d and "expires" in headers:
+        notes.append("note: max-age overrides Expires")
+    if "vary" in headers and headers["vary"].strip() == "*":
+        notes.append("warning: Vary: * makes the response practically uncacheable")
+    if not ("etag" in headers or "last-modified" in headers) and headers:
+        notes.append("no ETag/Last-Modified: revalidation must re-download everything")
+    return "\n".join(out) + "\n\n" + "\n".join(notes)
+
+
+@tool("port-range", "transient", "Ephemeral ports", "network",
+      "The local port range used for outgoing connections, reserved ports, and how much of the range is in use now")
+def port_range():
+    import psutil
+    rng = Path("/proc/sys/net/ipv4/ip_local_port_range")
+    if rng.exists():
+        lo, hi = map(int, rng.read_text().split())
+        src = rng.as_posix()
+        reserved = Path("/proc/sys/net/ipv4/ip_local_reserved_ports").read_text().strip() or "none"
+    else:
+        lo, hi, src, reserved = 49152, 65535, "IANA default (Windows/macOS)", "–"
+    try:
+        conns = psutil.net_connections(kind="inet")
+    except (psutil.AccessDenied, PermissionError):
+        conns = []
+    used = {c.laddr.port for c in conns if c.laddr and lo <= c.laddr.port <= hi}
+    size_ = hi - lo + 1
+    out = [f"range:    {lo}–{hi} ({size_:,} ports) from {src}", f"reserved: {reserved}",
+           f"in use:   {len(used):,} ({len(used) / size_:.1%})" if conns else "in use:   unknown (no permission to list sockets)"]
+    if size_ < 20000:
+        out.append("note: a small range can run out under many short outgoing connections (proxies, scanners)")
+    if lo < 32768 and rng.exists():
+        out.append("note: the range starts low and may collide with services listening on those ports")
+    return "\n".join(out)
