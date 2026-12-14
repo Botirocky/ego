@@ -1406,3 +1406,110 @@ def robots_parse(data):
     if sitemaps:
         out.append("Sitemaps:\n  " + "\n  ".join(sitemaps))
     return "\n\n".join(out)
+
+
+ZONE_TYPES = {"A", "AAAA", "CNAME", "MX", "NS", "TXT", "SOA", "SRV", "CAA", "PTR", "DS", "DNSKEY", "TLSA", "HTTPS", "SVCB", "SSHFP", "NAPTR", "SPF"}
+
+
+@tool("zone-lint", "surveyor", "Zone file lint", "domain",
+      "Check a BIND-style DNS zone file for missing SOA or $TTL, CNAME conflicts, targets missing their trailing dot and duplicates",
+      text("data", "Zone file"))
+def zone_lint(data):
+    src = re.sub(r";[^\n]*", "", required(data, "zone file"))
+    src = re.sub(r"\(([^)]*)\)", lambda m: " ".join(m.group(1).split()), src)
+    origin, prev, has_ttl, records, issues = "", "@", False, [], []
+    for no, ln in enumerate(src.splitlines(), 1):
+        if not ln.strip():
+            continue
+        tok = ln.split()
+        if tok[0] == "$TTL":
+            has_ttl = True
+            continue
+        if tok[0] == "$ORIGIN":
+            origin = tok[1] if len(tok) > 1 else ""
+            continue
+        if tok[0].startswith("$"):
+            continue
+        name = prev if ln[0].isspace() else tok.pop(0)
+        prev = name
+        while tok and (tok[0].isdigit() or tok[0].upper() in ("IN", "CH", "HS")):
+            tok.pop(0)
+        if not tok or tok[0].upper() not in ZONE_TYPES:
+            issues.append((no, f"cannot parse: {ln.strip()[:50]}"))
+            continue
+        records.append((no, name.lower(), tok[0].upper(), tok[1:]))
+    apex = {"@", origin.lower()}
+    types_by_name = {}
+    for no, name, typ, rd in records:
+        types_by_name.setdefault(name, []).append(typ)
+    soas = [r for r in records if r[2] == "SOA"]
+    if not has_ttl:
+        issues.append(("–", "no $TTL: records without a TTL get a server default"))
+    if not soas:
+        issues.append(("–", "no SOA record"))
+    elif len(soas) > 1:
+        issues.append((soas[1][0], "more than one SOA"))
+    elif records[0][2] != "SOA":
+        issues.append((soas[0][0], "SOA should be the first record"))
+    if soas and len(soas[0][3]) >= 7 and soas[0][3][2].isdigit() and len(soas[0][3][2]) != 10:
+        issues.append((soas[0][0], f"SOA serial {soas[0][3][2]} is not in YYYYMMDDnn form (fine if intentional)"))
+    if not any(r[2] == "NS" and r[1] in apex for r in records):
+        issues.append(("–", "no NS records at the apex"))
+    for name, types in types_by_name.items():
+        if "CNAME" in types and len(types) > 1:
+            issues.append(("–", f"{name}: CNAME next to other records ({', '.join(sorted(set(types)))}) is invalid"))
+        if "CNAME" in types and name in apex:
+            issues.append(("–", f"{name}: CNAME at the zone apex breaks SOA/NS/MX"))
+    seen = set()
+    for no, name, typ, rd in records:
+        key = (name, typ, " ".join(rd))
+        if key in seen:
+            issues.append((no, f"duplicate {typ} record for {name}"))
+        seen.add(key)
+        target = rd[-1] if typ in ("CNAME", "MX", "NS", "PTR", "SRV") and rd else ""
+        if target and "." in target and not target.endswith(".") and not re.fullmatch(r"[\d.]+", target):
+            issues.append((no, f"{typ} target {target} has no trailing dot: becomes {target}.{origin or '<origin>'}"))
+        if typ == "MX" and rd and rd[-1].rstrip(".").lower() in {r[1].rstrip(".") for r in records if r[2] == "CNAME"}:
+            issues.append((no, "MX points to a CNAME (not allowed)"))
+        if typ == "TXT":
+            for q in re.findall(r'"([^"]*)"', " ".join(rd)):
+                if len(q) > 255:
+                    issues.append((no, f"TXT string of {len(q)} chars: split into ≤255-char quoted parts"))
+    head = f"{len(records)} records, {len(types_by_name)} names\n\n"
+    return head + (table(issues, ("line", "issue")) if issues else "No issues found")
+
+
+CAA_TAGS = {"issue": "may issue certificates", "issuewild": "may issue wildcard certificates",
+            "iodef": "where CAs report refused requests", "issuemail": "may issue S/MIME certificates",
+            "issuevmc": "may issue mark (VMC) certificates"}
+
+
+@tool("caa", "heraldry", "CAA record explain", "domain",
+      "Explain CAA records — which CAs may issue certificates, for wildcards too — and what is missing",
+      text("data", "CAA records, one per line"))
+def caa(data):
+    rows, tags, issuers = [], set(), []
+    for ln in required(data, "CAA records").splitlines():
+        m = re.search(r"(\d+)\s+([A-Za-z0-9]+)\s+\"?([^\"]*)\"?\s*$", ln.strip())
+        if not m:
+            continue
+        flag, tag, value = int(m.group(1)), m.group(2).lower(), m.group(3).strip()
+        tags.add(tag)
+        meaning = CAA_TAGS.get(tag, "unknown tag")
+        if tag in ("issue", "issuewild"):
+            ca = value.split(";")[0].strip()
+            meaning = f"{'nobody' if not ca else ca} {meaning}" + (f" (params: {value.split(';', 1)[1].strip()})" if ";" in value else "")
+            issuers.append((tag, ca))
+        if flag & 128:
+            meaning += " · critical: CAs that do not know this tag must refuse"
+        rows.append((flag, tag, value, meaning))
+    if not rows:
+        raise ToolError('No CAA records found (format: 0 issue "letsencrypt.org")')
+    notes = []
+    if "issuewild" not in tags and "issue" in tags:
+        notes.append("no issuewild: wildcard certificates follow the issue records")
+    if "iodef" not in tags:
+        notes.append("no iodef: you will not hear about refused issuance attempts")
+    if any(t == "issue" and not ca for t, ca in issuers) and any(t == "issue" and ca for t, ca in issuers):
+        notes.append('both an empty issue ";" and named CAs: the named CAs are still allowed')
+    return table(rows, ("flag", "tag", "value", "meaning")) + ("\n\n" + "\n".join(notes) if notes else "")

@@ -1790,3 +1790,120 @@ def indent_detect(path):
             ("space-indented lines", sum(space_widths.values())),
             ("likely indent width", unit or "n/a (tabs)")]
     return table(rows)
+
+
+@tool("sums-verify", "notarize", "Verify checksum list", "file",
+      "Check every file listed in a SHA256SUMS / MD5SUMS / BSD-style checksum file next to it — OK, FAILED or missing",
+      path("sums", "Checksum file"))
+def sums_verify(sums):
+    p = file(sums, 10_000_000)
+    algos = {32: "md5", 40: "sha1", 64: "sha256", 128: "sha512"}
+    rows, bad = [], 0
+    for ln in p.read_text(encoding="utf-8", errors="replace").splitlines():
+        ln = ln.strip()
+        if not ln or ln.startswith("#"):
+            continue
+        m = re.match(r"^(MD5|SHA1|SHA256|SHA512) \((.+)\) = ([0-9a-fA-F]+)$", ln)
+        if m:
+            algo, name, want = m.group(1).lower(), m.group(2), m.group(3).lower()
+        elif m := re.match(r"^([0-9a-fA-F]{32,128}) [ *](.+)$", ln):
+            want, name = m.group(1).lower(), m.group(2)
+            algo = algos.get(len(want))
+        else:
+            continue
+        if not algo:
+            rows.append((name, "?", "unknown hash length"))
+            continue
+        target = (p.parent / name).resolve()
+        if not target.is_file():
+            rows.append((name, algo, "MISSING"))
+            bad += 1
+            continue
+        h = hashlib.new(algo)
+        with target.open("rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+        ok = h.hexdigest() == want
+        bad += not ok
+        rows.append((name, algo, "OK" if ok else "FAILED"))
+    if not rows:
+        raise ToolError("No checksum lines found")
+    return f"{len(rows) - bad} OK, {bad} failed or missing\n\n" + table(rows, ("file", "hash", "result"))
+
+
+@tool("requirements-audit", "quartermaster", "requirements.txt audit", "file",
+      "Find unpinned, duplicated, URL/git and editable packages and risky extra index URLs in a pip requirements file",
+      path("req", "requirements.txt"))
+def requirements_audit(req):
+    raw = file(req, 5_000_000).read_text(encoding="utf-8", errors="replace").replace("\\\n", " ")
+    rows, seen, pinned, total, hashed = [], {}, 0, 0, 0
+    for ln in raw.splitlines():
+        ln = ln.split(" #")[0].strip()
+        if not ln or ln.startswith("#"):
+            continue
+        if ln.startswith(("--extra-index-url", "--index-url", "-i ")):
+            risk = "extra index: a public package with the same name can win (dependency confusion)" if "extra" in ln else "custom index"
+            rows.append((ln.split()[0], risk))
+            continue
+        if ln.startswith(("-r", "-c", "--requirement", "--constraint")):
+            rows.append((ln, "includes another file — audit it too"))
+            continue
+        total += 1
+        hashed += "--hash=" in ln
+        if ln.startswith(("-e", "--editable")):
+            rows.append((ln[:60], "editable install"))
+            continue
+        if re.search(r"(git\+|https?://|file:)", ln):
+            rows.append((ln[:60], "installs from a URL, not the index"))
+            continue
+        m = re.match(r"([A-Za-z0-9][A-Za-z0-9._-]*)(\[[^\]]*\])?\s*(.*)", ln)
+        if not m:
+            continue
+        name = re.sub(r"[-_.]+", "-", m.group(1)).lower()
+        spec = m.group(3).split(";")[0].split("--hash")[0].strip()
+        if name in seen:
+            rows.append((m.group(1), f"listed twice (also as {seen[name]})"))
+        seen[name] = m.group(1)
+        if re.match(r"===?\s*[\w.]+$", spec):
+            pinned += 1
+        elif not spec:
+            rows.append((m.group(1), "no version: any release installs"))
+        else:
+            rows.append((m.group(1), f"range only ({spec}): builds are not reproducible"))
+    if hashed and hashed < total:
+        rows.append(("--hash", f"only {hashed} of {total} lines have hashes: pip --require-hashes will fail"))
+    head = f"{total} packages, {pinned} pinned with ==\n\n"
+    return head + (table(rows, ("line", "finding")) if rows else "No findings")
+
+
+@tool("package-json-audit", "steward", "package.json audit", "file",
+      "Install-time scripts, curl-pipe-shell scripts and loose, URL or git dependencies in a Node package.json",
+      path("pkg", "package.json"))
+def package_json_audit(pkg):
+    try:
+        data = json.loads(file(pkg, 5_000_000).read_text(encoding="utf-8"))
+    except json.JSONDecodeError as e:
+        raise ToolError(f"Not valid JSON: {e}") from None
+    if not isinstance(data, dict):
+        raise ToolError("package.json must be an object")
+    rows = []
+    for k, v in (data.get("scripts") or {}).items():
+        if k in ("preinstall", "install", "postinstall", "prepare"):
+            rows.append((f"scripts.{k}", f"runs on npm install: {str(v)[:50]}"))
+        if re.search(r"(curl|wget)[^|]*\|\s*(ba|z)?sh", str(v)):
+            rows.append((f"scripts.{k}", "downloads and pipes into a shell"))
+    count = 0
+    for section in ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies"):
+        for name, ver in (data.get(section) or {}).items():
+            count += 1
+            v = str(ver).strip()
+            if v in ("", "*", "latest", "x"):
+                rows.append((name, f"{section}: any version ({v or 'empty'})"))
+            elif re.match(r"(git\+|git:|github:|https?:|file:|link:)", v) or re.match(r"^[\w-]+/[\w.-]+(#.*)?$", v):
+                rows.append((name, f"{section}: from URL/git, skips the registry ({v[:40]})"))
+            elif v.startswith(">") and "<" not in v:
+                rows.append((name, f"{section}: open-ended range {v}"))
+            elif re.match(r"\^0\.", v):
+                rows.append((name, f"{section}: ^0.x allows breaking minor updates"))
+    head = f"{data.get('name', '?')} {data.get('version', '')} · {count} dependencies\n\n"
+    return head + (table(rows, ("where", "finding")) if rows else "No findings")

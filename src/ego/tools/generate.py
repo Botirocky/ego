@@ -754,3 +754,99 @@ def random_pick(data, count):
     for _ in range(n):
         out.append(pool.pop(secrets.randbelow(len(pool))))
     return "\n".join(out)
+
+
+GITIGNORE = {
+    "python": "__pycache__/\n*.py[cod]\n*.egg-info/\n.venv/\nvenv/\nbuild/\ndist/\n.pytest_cache/\n.mypy_cache/\n.ruff_cache/\n.coverage\nhtmlcov/",
+    "node": "node_modules/\ndist/\nbuild/\n.next/\n.nuxt/\ncoverage/\nnpm-debug.log*\nyarn-error.log*\n.pnpm-store/",
+    "rust": "target/\n**/*.rs.bk",
+    "go": "/bin/\n*.exe\n*.test\n*.out\nvendor/",
+    "c/c++": "build/\ncmake-build-*/\n*.o\n*.obj\n*.a\n*.so\n*.dll\n*.exe\ncompile_commands.json",
+    "java": "target/\nbuild/\n.gradle/\n*.class\n*.jar\nout/",
+    "godot": ".godot/\n.import/\nexport.cfg\nexport_presets.cfg\n*.translation",
+    "arduino/esp": ".pio/\nbuild/\n*.bin\n*.elf\n*.map\nsdkconfig.old",
+}
+GITIGNORE_COMMON = ".env\n.env.*\n!.env.example\n*.log\n.DS_Store\nThumbs.db\n.idea/\n.vscode/\n*.swp\n*~"
+
+
+@tool("gitignore", "screen", ".gitignore maker", "generate",
+      "A sensible .gitignore for a language, with secrets (.env), logs, OS and editor junk always excluded",
+      choice("lang", "Language", *GITIGNORE))
+def gitignore(lang):
+    return f"# {lang}\n{GITIGNORE[lang]}\n\n# secrets, logs, OS and editors\n{GITIGNORE_COMMON}"
+
+
+AI_CRAWLERS = ("GPTBot", "ChatGPT-User", "OAI-SearchBot", "ClaudeBot", "anthropic-ai", "Google-Extended", "CCBot",
+               "PerplexityBot", "Bytespider", "Applebot-Extended", "meta-externalagent", "Amazonbot")
+
+
+@tool("robots-make", "turnkey", "robots.txt maker", "generate",
+      "Write a robots.txt — allow all, block all or block AI crawlers, with private paths and a sitemap",
+      choice("policy", "Policy", "allow all", "block AI crawlers", "block all"),
+      line("disallow", "Private paths (comma-separated)", "/admin/, /api/"), line("sitemap", "Sitemap URL (optional)"))
+def robots_make(policy, disallow, sitemap):
+    paths = [p.strip() for p in disallow.split(",") if p.strip()]
+    for p in paths:
+        if not p.startswith("/") or any(c.isspace() for c in p):
+            raise ToolError(f"Path must start with / and have no spaces: {p}")
+    out = []
+    if policy == "block AI crawlers":
+        out += [f"User-agent: {b}" for b in AI_CRAWLERS] + ["Disallow: /", ""]
+    out.append("User-agent: *")
+    out += ["Disallow: /"] if policy == "block all" else [f"Disallow: {p}" for p in paths] or ["Disallow:"]
+    if sitemap.strip():
+        if not re.match(r"https?://\S+$", sitemap.strip()):
+            raise ToolError("Sitemap must be a full http(s) URL")
+        out += ["", f"Sitemap: {sitemap.strip()}"]
+    return "\n".join(out) + "\n\n# robots.txt is a request, not access control: protect private paths with auth."
+
+
+@tool("ssh-host-entry", "waypoint", "SSH config entry", "generate",
+      "A ready ~/.ssh/config Host block with user, port, key and jump host",
+      line("alias", "Alias", "myserver"), line("hostname", "Host name or IP"), line("user", "User"),
+      line("port", "Port", "22"), line("identity", "Key file (optional)", "~/.ssh/id_ed25519"), line("jump", "Jump host (optional)"))
+def ssh_host_entry(alias, hostname, user, port, identity, jump):
+    vals = {"alias": alias, "hostname": hostname, "user": user, "identity": identity, "jump": jump}
+    for k, v in vals.items():
+        if any(c.isspace() for c in v.strip()) or "#" in v:
+            raise ToolError(f"{k}: no spaces or # allowed")
+    out = [f"Host {required(alias, 'alias')}", f"    HostName {required(hostname, 'host name')}"]
+    if user.strip():
+        out.append(f"    User {user.strip()}")
+    p = number(port, "port", 1, 65535)
+    if p != 22:
+        out.append(f"    Port {p}")
+    if identity.strip():
+        out += [f"    IdentityFile {identity.strip()}", "    IdentitiesOnly yes"]
+    if jump.strip():
+        out.append(f"    ProxyJump {jump.strip()}")
+    out += ["    ServerAliveInterval 30", "    ForwardAgent no"]
+    return "\n".join(out) + f"\n\nthen: ssh {alias.strip()}"
+
+
+@tool("semver-bump", "promotion", "Next version", "generate",
+      "Every next semantic version from the current one — major, minor, patch and pre-releases",
+      line("version", "Current version", "1.4.2"), line("preid", "Pre-release label", "rc"))
+def semver_bump(version, preid):
+    m = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?", required(version, "version"))
+    if not m:
+        raise ToolError("Not a semantic version (MAJOR.MINOR.PATCH)")
+    if not re.fullmatch(r"[0-9A-Za-z-]+", required(preid, "label")):
+        raise ToolError("Label: letters, digits and - only")
+    ma, mi, pa = map(int, m.group(1, 2, 3))
+    pre = m.group(4)
+    if pre:
+        parts = pre.split(".")
+        nxt_pre = f"{ma}.{mi}.{pa}-" + (".".join(parts[:-1] + [str(int(parts[-1]) + 1)]) if parts[-1].isdigit() else f"{pre}.0")
+        release = f"{ma}.{mi}.{pa}"
+    else:
+        nxt_pre = f"{ma}.{mi}.{pa + 1}-{preid}.0"
+        release = None
+    major = f"{ma}.0.0" if pre and mi == pa == 0 else f"{ma + 1}.0.0"
+    minor = f"{ma}.{mi}.0" if pre and pa == 0 else f"{ma}.{mi + 1}.0"
+    rows = [("major", major), ("minor", minor), ("patch", f"{ma}.{mi}.{pa + 1}" if not pre else release),
+            ("premajor", f"{ma + 1}.0.0-{preid}.0"), ("preminor", f"{ma}.{mi + 1}.0-{preid}.0"),
+            ("prepatch", f"{ma}.{mi}.{pa + 1}-{preid}.0"), ("prerelease", nxt_pre)]
+    if release:
+        rows.append(("release", release))
+    return table(rows, ("bump", "version"))
