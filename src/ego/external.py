@@ -28,6 +28,7 @@ PROGRAMS = {p.name: p for p in [
     Program("ssh-audit", "SSH server configuration audit", ("ssh-audit",), "ssh-audit", "ssh-audit", "ssh-audit", "ssh-audit"),
     Program("nuclei", "template-based vulnerability scanner", ("nuclei",), "nuclei", "", "", "nuclei", "ProjectDiscovery.Nuclei"),
     Program("nikto", "web server misconfiguration scanner", ("nikto", "nikto.pl"), "nikto", "nikto", "nikto", "nikto"),
+    Program("rustscan", "fast port scanner", ("rustscan",), "rustscan", "", "", "rustscan"),
     Program("ffuf", "web content discovery", ("ffuf",), "ffuf", "ffuf", "", "ffuf"),
     Program("whatweb", "web technology fingerprinting", ("whatweb",), "whatweb", "whatweb", "", "whatweb"),
     Program("wafw00f", "web application firewall detection", ("wafw00f",), "wafw00f", "wafw00f", "", ""),
@@ -56,6 +57,7 @@ PROGRAMS = {p.name: p for p in [
     Program("docker", "containers", ("docker", "podman"), "docker", "docker.io", "moby-engine", "docker", "Docker.DockerDesktop"),
     Program("arch-audit", "known vulnerabilities in installed Arch packages", ("arch-audit",), "arch-audit"),
     Program("debsecan", "known vulnerabilities in installed Debian packages", ("debsecan",), "", "debsecan"),
+    Program("getcap", "lists Linux file capabilities", ("getcap",), "libcap", "libcap2-bin", "libcap", "", ""),
     Program("tshark", "packet capture analysis", ("tshark",), "wireshark-cli", "tshark", "wireshark-cli", "wireshark", "WiresharkFoundation.Wireshark"),
 ]}
 

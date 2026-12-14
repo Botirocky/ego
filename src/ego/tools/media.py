@@ -13,7 +13,6 @@ from .files import _free_name
 PRIVATE_TAGS = re.compile(r"GPS|Author|Creator|Artist|Owner|Serial|Software|Make$|Model$|Date|Producer|Company|LastModifiedBy|Comment|"
                           r"Keywords|Location|City|Country|Copyright|Rights|Host|User|Device|Lens|Title|Subject|Description|HistorySoftware")
 
-
 @tool("exiftool", "testimony", "Full metadata", "file",
       "Every metadata field of almost any file (photos, PDF, Office, video, audio) with exiftool, or a copy with all of it removed",
       path("path", "File"), choice("mode", "Show", "privacy-relevant fields (GPS, author, device, dates)", "everything", "remove all metadata (writes a copy)"))
@@ -46,7 +45,6 @@ def exiftool_meta(path, mode):
     if gps:
         out += "\n\n! this file reveals where it was made: remove the metadata before sharing it"
     return out
-
 
 @tool("ffprobe", "reel", "Media details", "file", "Duration, codecs, resolution, frame rate, audio channels, languages and chapters of a video or audio file",
       path("path", "Video or audio file"))
@@ -86,7 +84,6 @@ def media_info(path):
         out += f"\n\n{len(chapters)} chapters: " + ", ".join((c.get("tags") or {}).get("title", "?") for c in chapters[:12])
     return out
 
-
 @tool("ocr", "scribe", "Text from an image", "file", "Reads the text in a screenshot, photo or scan with tesseract OCR",
       path("path", "Image"), choice("language", "Language", "eng", "hun", "eng+hun", "deu", "fra", "spa"))
 def ocr(path, language):
@@ -105,7 +102,6 @@ def ocr(path, language):
         raise ToolError("No text found (try a sharper or larger image)")
     words = len(text_out.split())
     return f"{words} words\n\n{text_out}"
-
 
 @tool("binwalk", "strata", "Embedded files", "file", "Files and signatures hidden inside firmware, images or blobs, by offset, with binwalk",
       path("path", "File"))
@@ -127,7 +123,6 @@ def binwalk_scan(path):
     kinds = Counter(r[2] for r in rows)
     return (f"{len(rows)} signatures: " + ", ".join(f"{n} {k}" for k, n in kinds.most_common(8)) + "\n\n"
             + table(rows[:300], ("offset", "size", "type", "description")))
-
 
 def _cert_rows(pem: str) -> list[tuple]:
     out = call("openssl", ["x509", "-noout", "-subject", "-issuer", "-serial", "-startdate", "-enddate", "-fingerprint", "-sha256",
@@ -161,7 +156,6 @@ def _cert_rows(pem: str) -> list[tuple]:
             rows.append((k, v))
     return rows
 
-
 @tool("certificate", "sentinel", "Certificate file", "file", "Subject, issuer, names, expiry and fingerprint of a PEM or DER certificate or a whole chain, with openssl",
       path("path", "Certificate (.pem, .crt, .cer, .der)"))
 def certificate_file(path):
@@ -182,7 +176,6 @@ def certificate_file(path):
         title = f"certificate {i} of {len(blocks)}" if len(blocks) > 1 else "certificate"
         parts.append(title + "\n" + table(rows))
     return "\n\n".join(parts)
-
 
 @tool("gpg-verify", "oath", "Signature check", "file", "Whether a download matches its .sig or .asc signature, and who signed it, with gpg",
       path("path", "Signed file (or clearsigned text)"), path("signature", "Signature (.sig/.asc), empty to look next to the file", ""))
@@ -218,7 +211,6 @@ def gpg_verify(path, signature):
     else:
         rows.append(("result", "could not verify: " + ", ".join(st) or "no status"))
     return table(rows)
-
 
 @tool("archive", "hoard", "Archive inspector", "file", "Contents of 7z, RAR, TAR, ISO, CAB and other archives without unpacking, with 7-Zip, path tricks flagged",
       path("path", "Archive"))
@@ -257,45 +249,6 @@ def archive_list(path):
     if exe:
         out += "\n\nprograms and scripts inside: " + ", ".join(exe[:15])
     return out
-
-
-@tool("loudness", "decibel", "Audio loudness", "file",
-      "Integrated loudness (LUFS), range and true peak by EBU R128, how far from streaming targets, and the silent parts, with ffmpeg",
-      path("path", "Audio or video file"), choice("silence", "Silence threshold", "-50 dB", "-40 dB", "-60 dB"))
-def loudness(path, silence):
-    p = file(path)
-    thr = silence.split()[0]
-    exe = need("ffmpeg")
-    try:
-        r = subprocess.run([exe, "-hide_banner", "-nostats", "-i", str(p), "-af", f"ebur128=peak=true,silencedetect=noise={thr}dB:d=1",
-                            "-f", "null", "-"], capture_output=True, text=True, errors="replace", timeout=1800, stdin=subprocess.DEVNULL, check=False)
-    except subprocess.TimeoutExpired:
-        raise ToolError("ffmpeg took longer than 30 minutes") from None
-    log = r.stderr
-    if "Summary:" not in log:
-        raise ToolError("ffmpeg could not measure this file (no audio stream?)")
-    summary = log[log.rindex("Summary:"):]
-
-    def grab(label):
-        m = re.search(label + r":\s+(-?[\d.]+|-inf)", summary)
-        return float(m.group(1)) if m and m.group(1) != "-inf" else None
-
-    i, lra, tp = grab(r"\bI"), grab(r"\bLRA"), grab(r"Peak")
-    rows = [("integrated loudness", f"{i} LUFS" if i is not None else "silent"), ("loudness range", f"{lra} LU" if lra is not None else "?"),
-            ("true peak", f"{tp} dBTP" if tp is not None else "?")]
-    if i is not None:
-        for name, target in (("Spotify / YouTube", -14), ("Apple Music", -16), ("broadcast EBU R128", -23)):
-            rows.append((f"vs {name} ({target})", f"{i - target:+.1f} dB"))
-    if tp is not None and tp > -1:
-        rows.append(("warning", "true peak above -1 dBTP: may clip after MP3/AAC encoding"))
-    starts = [float(x) for x in re.findall(r"silence_start: (-?[\d.]+)", log)]
-    ends = re.findall(r"silence_end: ([\d.]+) \| silence_duration: ([\d.]+)", log)
-    gaps = [(f"{s // 60:.0f}:{s % 60:04.1f}", f"{float(d):.1f} s") for s, (_, d) in zip(starts, ends, strict=False)]
-    out = table(rows)
-    if gaps:
-        out += f"\n\n{len(gaps)} silent parts below {thr} dB\n" + table(gaps[:40], ("starts", "length"))
-    return out
-
 
 @tool("pgp-key", "emblem", "PGP key inspector", "file", "Who a PGP public key belongs to, its algorithm, size, expiry and fingerprint, without importing it",
       path("path", "Public key (.asc, .gpg, .pub)"))

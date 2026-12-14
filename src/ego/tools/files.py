@@ -44,7 +44,6 @@ MAGIC = [
 EXPECTED = {".jpg": "JPEG", ".jpeg": "JPEG", ".png": "PNG", ".gif": "GIF", ".pdf": "PDF", ".zip": "ZIP",
             ".docx": "ZIP", ".xlsx": "ZIP", ".exe": "PE", ".dll": "PE", ".mp3": "MP3"}
 
-
 def kind(head: bytes) -> str:
     for m, name in MAGIC:
         if head.startswith(m):
@@ -57,7 +56,6 @@ def kind(head: bytes) -> str:
     except UnicodeDecodeError:
         return "unknown binary"
 
-
 def _hash_file(p: Path, algos=("md5", "sha1", "sha256", "sha512", "blake2b")) -> dict[str, str]:
     h = {a: hashlib.new(a) for a in algos}
     with p.open("rb") as f:
@@ -65,7 +63,6 @@ def _hash_file(p: Path, algos=("md5", "sha1", "sha256", "sha512", "blake2b")) ->
             for x in h.values():
                 x.update(chunk)
     return {a: x.hexdigest() for a, x in h.items()}
-
 
 @tool("file-details", "autopsy", "File details", "file", "Size, permissions, times, and the real type from its bytes", path("path", "File"))
 def file_details(path):
@@ -87,16 +84,13 @@ def file_details(path):
         out += "\n\nWarning: the setuid bit is set"
     return out
 
-
 @tool("file-hash", "imprint", "File hash", "file", "MD5, SHA-1, SHA-256, SHA-512 and BLAKE2b at once", path("path", "File"))
 def file_hash(path):
     return table(list(_hash_file(file(path)).items())) + "\n\nA matching hash proves identical bytes, not that the file is safe"
 
-
 def _gps(value, ref) -> float:
     deg = float(value[0]) + float(value[1]) / 60 + float(value[2]) / 3600
     return -deg if ref in ("S", "W") else deg
-
 
 @tool("exif", "develop", "EXIF reader", "file", "Image metadata: camera, time, settings, GPS location", path("path", "Image"))
 def exif(path):
@@ -121,7 +115,6 @@ def exif(path):
         out += "\n\nNo EXIF data in this image"
     return out
 
-
 @tool("exif-strip", "veil", "EXIF strip", "file", "A copy without metadata next to the image (-clean)", path("path", "Image"))
 def exif_strip(path):
     from PIL import Image, UnidentifiedImageError
@@ -141,11 +134,9 @@ def exif_strip(path):
     left = len(Image.open(target).getexif())
     return f"Saved: {target}\nEXIF fields: {len(im.getexif())} → {left}"
 
-
 PDF_SIGNS = [(rb"/JavaScript|/JS\b", "JavaScript"), (rb"/OpenAction", "action on open"), (rb"/Launch", "program launch"),
              (rb"/EmbeddedFile", "embedded file"), (rb"/AcroForm", "fillable form"), (rb"/URI", "external link"),
              (rb"/RichMedia", "embedded media"), (rb"/XFA", "XFA form")]
-
 
 @tool("pdf", "pages", "PDF inspector", "file", "Metadata, pages, encryption, active content (JavaScript, launch)", path("path", "PDF"))
 def pdf(path):
@@ -175,7 +166,6 @@ def pdf(path):
         out += "\n\nWarning: this PDF can run code when opened. If you do not trust the source, do not open it in a full reader"
     return out
 
-
 @tool("zip", "crate", "ZIP inspector", "file", "Contents without extracting: ratio, encryption, dangerous paths", path("path", "ZIP"))
 def zip_(path):
     p = file(path)
@@ -203,13 +193,11 @@ def zip_(path):
         out += "\n\nWarning: extreme compression ratio, this may be a ZIP bomb"
     return out
 
-
 def _entropy(b: bytes) -> float:
     if not b:
         return 0.0
     n = len(b)
     return -sum(c / n * math.log2(c / n) for c in Counter(b).values())
-
 
 @tool("entropy", "noise", "Entropy", "file", "How random the content is: encryption, compression, hidden data", path("path", "File"))
 def entropy(path):
@@ -231,7 +219,6 @@ def entropy(path):
     end = size(len(data))
     return f"{e:.3f} bits per byte (max 8), {meaning}\n\n{curve}\n0{end.rjust(max(len(curve) - 1, len(end)))}"
 
-
 @tool("hexdump", "raw", "Hexdump", "file", "Bytes as hex and text", path("path", "File"), line("offset", "Start (byte)", "0"),
       line("length", "Length (bytes)", "512"))
 def hexdump(path, offset, length):
@@ -247,7 +234,6 @@ def hexdump(path, offset, length):
         hx = " ".join(f"{b:02x}" for b in d[:8]) + "  " + " ".join(f"{b:02x}" for b in d[8:])
         rows.append(f"{start + i:08x}  {hx:<49}  {''.join(chr(b) if 32 <= b < 127 else '·' for b in d)}")
     return "\n".join(rows)
-
 
 @tool("duplicates", "twins", "Duplicate files", "file", "Byte-identical files in a folder and its subfolders", folder("folder", "Folder"))
 def duplicates(folder):
@@ -284,7 +270,6 @@ def duplicates(folder):
         out += [f"  {p.relative_to(root)}" for p in v]
     return "\n".join(out)
 
-
 @tool("strings", "threads", "Strings", "file", "Readable text, URLs, IPs and emails pulled out of a binary",
       path("path", "File"), line("min", "Minimum length", "6"))
 def strings(path, min):
@@ -301,10 +286,8 @@ def strings(path, min):
             out += f"\n\n{title}\n" + "\n".join(items[:40])
     return out + "\n\nFirst 300 strings\n" + "\n".join(found[:300])
 
-
 ELF_MACHINE = {3: "x86", 62: "x86-64", 40: "ARM", 183: "AArch64", 243: "RISC-V", 8: "MIPS", 20: "PowerPC"}
 PE_MACHINE = {0x14C: "x86", 0x8664: "x86-64", 0x1C0: "ARM", 0xAA64: "ARM64"}
-
 
 def _elf(b: bytes) -> str:
     is64, little = b[4] == 2, b[5] == 1
@@ -356,7 +339,6 @@ def _elf(b: bytes) -> str:
             ("Go / Rust", lang)]
     return table(rows) + "\n\nSections\n" + table(sections, ("name", "size", "entropy"))
 
-
 def _pe(b: bytes) -> str:
     off = struct.unpack_from("<I", b, 0x3C)[0]
     if b[off:off + 4] != b"PE\0\0":
@@ -384,7 +366,6 @@ def _pe(b: bytes) -> str:
         out += "\nPacked with UPX"
     return out
 
-
 @tool("binary", "skeleton", "Binary anatomy", "file", "ELF and PE headers: architecture, hardening (PIE, NX, ASLR), sections with entropy",
       path("path", "Executable"))
 def binary(path):
@@ -394,7 +375,6 @@ def binary(path):
     if b.startswith(b"MZ") and len(b) > 0x40:
         return _pe(b)
     raise ToolError(f"Neither ELF nor PE, this is: {kind(b[:64])}")
-
 
 @tool("file-compare", "match", "Compare two files", "file", "Are they identical, and if not, where they first differ",
       path("a", "First file"), path("b", "Second file"))
@@ -415,30 +395,6 @@ def file_compare(a, b):
                 break
             pos += len(x)
     return out
-
-
-@tool("palette", "palette", "Image palette", "file", "Size, mode and the dominant colors of an image with their share", path("path", "Image"),
-      line("colors", "Colors", "8"))
-def palette(path, colors):
-    from PIL import Image, UnidentifiedImageError
-
-    p = file(path, 200_000_000)
-    n = number(colors, "Colors", 2, 24)
-    try:
-        im = Image.open(p)
-        im.load()
-    except UnidentifiedImageError:
-        raise ToolError("This file cannot be opened as an image") from None
-    small = im.convert("RGB")
-    small.thumbnail((200, 200))
-    q = small.quantize(colors=n, method=Image.Quantize.MEDIANCUT)
-    pal = q.getpalette()
-    counts = sorted(q.getcolors(), reverse=True)
-    total = sum(c for c, _ in counts)
-    rows = [(f"#{pal[i * 3]:02x}{pal[i * 3 + 1]:02x}{pal[i * 3 + 2]:02x}", f"{100 * c / total:.1f}%", "█" * max(1, round(40 * c / total)))
-            for c, i in counts]
-    return f"{im.format} {im.width}×{im.height} {im.mode}, {size(p.stat().st_size)}\n\n" + table(rows, ("color", "share", ""))
-
 
 @tool("folder-size", "weight", "Folder size", "file", "The biggest files and subfolders, to see where the space goes", folder("folder", "Folder"))
 def folder_size(folder):
@@ -464,7 +420,6 @@ def folder_size(folder):
     out += table([(k, size(v), f"{100 * v / max(total, 1):.0f}%") for k, v in sorted(subs.items(), key=lambda x: -x[1])[:20]])
     return out + "\n\nLargest files\n" + table([(size(s), str(Path(f).relative_to(root))) for s, f in files[:20]])
 
-
 @tool("recent-files", "trail", "Recently changed files", "file", "What changed in a folder in the last hours",
       folder("folder", "Folder"), line("hours", "Hours", "24"))
 def recent_files(folder, hours):
@@ -484,7 +439,6 @@ def recent_files(folder, hours):
     found.sort(reverse=True)
     rows = [(time.strftime("%Y-%m-%d %H:%M", time.localtime(m)), str(Path(f).relative_to(root))) for m, f in found[:300]]
     return f"{len(found)} files changed\n\n" + table(rows) if rows else "Nothing changed in that time"
-
 
 @tool("file-census", "census", "File census", "file", "File types in a folder, and files whose extension lies about their content",
       folder("folder", "Folder"))
@@ -510,7 +464,6 @@ def file_census(folder):
     out = f"{count} files\n\n" + table(exts.most_common(25), ("extension", "count"))
     return out + ("\n\nExtension does not match the content\n" + table(liars, ("file", "says", "is")) if liars else "\n\nEvery checked extension matches its content")
 
-
 @tool("hash-verify", "verify", "Verify a download", "file", "Does the file match the checksum the publisher gave you",
       path("path", "File"), line("expected", "Expected hash"))
 def hash_verify(path, expected):
@@ -521,7 +474,6 @@ def hash_verify(path, expected):
     got = _hash_file(file(path), (algo,))[algo]
     verdict = "MATCH: the file is exactly what the publisher released" if got == want else "NO MATCH: the file is different, do not trust it"
     return table([("algorithm", algo), ("expected", want), ("actual", got)]) + f"\n\n{verdict}"
-
 
 @tool("text-encoding", "tongue", "Text file encoding", "file", "Encoding, BOM, line endings, tabs or spaces, trailing whitespace",
       path("path", "Text file"))
@@ -546,7 +498,6 @@ def text_encoding(path):
                   ("lines", len(lines)), ("indent", f"{tabs} with tabs, {spaces} with spaces" + (" (mixed)" if tabs and spaces else "")),
                   ("trailing whitespace", f"{trailing} lines"), ("ends with newline", "yes" if t.endswith("\n") else "no"),
                   ("null bytes", raw.count(b"\0"))])
-
 
 @tool("git-repo", "chronicle", "Git repository summary", "file", "Branch, remotes, commit count, top authors, recent commits and uncommitted work",
       folder("folder", "Repository folder"))
@@ -579,40 +530,6 @@ def git_repo(folder):
     out += "\n\nAuthors\n" + table(authors) + "\n\nRecent\n" + g("log", "-10", "--format=%h  %ad  %s", "--date=short")
     return out
 
-
-@tool("code-lines", "volume", "Lines of code", "file", "Files, lines, blank and comment lines per language in a folder",
-      folder("folder", "Folder"))
-def code_lines(folder):
-    langs = {".py": ("Python", "#"), ".rs": ("Rust", "//"), ".js": ("JavaScript", "//"), ".ts": ("TypeScript", "//"),
-             ".tsx": ("TypeScript", "//"), ".jsx": ("JavaScript", "//"), ".c": ("C", "//"), ".h": ("C", "//"), ".cpp": ("C++", "//"),
-             ".go": ("Go", "//"), ".rb": ("Ruby", "#"), ".php": ("PHP", "//"), ".java": ("Java", "//"), ".kt": ("Kotlin", "//"),
-             ".sh": ("Shell", "#"), ".lua": ("Lua", "--"), ".html": ("HTML", "<!--"), ".css": ("CSS", "/*"), ".scss": ("CSS", "//"),
-             ".sql": ("SQL", "--"), ".md": ("Markdown", ""), ".toml": ("TOML", "#"), ".yml": ("YAML", "#"), ".yaml": ("YAML", "#"),
-             ".json": ("JSON", ""), ".swift": ("Swift", "//"), ".cs": ("C#", "//"), ".zig": ("Zig", "//"), ".asm": ("Assembly", ";")}
-    skip = {".git", "node_modules", ".venv", "venv", "target", "dist", "build", "__pycache__", ".next", ".cache"}
-    stats = defaultdict(lambda: [0, 0, 0, 0])
-    for root, dirs, files in os.walk(directory(folder)):
-        dirs[:] = [x for x in dirs if x not in skip]
-        for name in files:
-            lang = langs.get(Path(name).suffix.lower())
-            if not lang:
-                continue
-            try:
-                lines = Path(root, name).read_text(errors="ignore").splitlines()
-            except OSError:
-                continue
-            s = stats[lang[0]]
-            s[0] += 1
-            s[1] += len(lines)
-            s[2] += sum(1 for ln in lines if not ln.strip())
-            s[3] += sum(1 for ln in lines if lang[1] and ln.lstrip().startswith(lang[1]))
-    if not stats:
-        return "No source files found"
-    rows = sorted(((k, *v, v[1] - v[2] - v[3]) for k, v in stats.items()), key=lambda r: -r[5])
-    total = [sum(r[i] for r in rows) for i in range(1, 6)]
-    return table(rows + [("total", *total)], ("language", "files", "lines", "blank", "comment", "code"))
-
-
 @tool("qr-read", "decipher", "QR and barcode reader", "file", "Reads every QR code and barcode in an image (EAN, Code 128, Data Matrix, PDF417…)",
       path("path", "Image"))
 def qr_read(path):
@@ -635,9 +552,7 @@ def qr_read(path):
         out.append(f"{i}. {b.format.name}{note}\n{t}")
     return "\n\n".join(out)
 
-
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".tif", ".tiff", ".heic"}
-
 
 def _dhash(p: Path) -> int:
     from PIL import Image
@@ -647,58 +562,11 @@ def _dhash(p: Path) -> int:
         px = im.convert("L").resize((9, 8)).tobytes()
     return sum(1 << i for i, (a, b) in enumerate((px[r * 9 + c], px[r * 9 + c + 1]) for r in range(8) for c in range(8)) if a > b)
 
-
-@tool("similar-images", "kin", "Similar images", "file", "Groups pictures that look alike even when resized, recompressed or slightly edited",
-      folder("folder", "Folder"), choice("strictness", "Strictness", "normal", "strict", "loose"))
-def similar_images(folder, strictness):
-    from PIL import Image
-
-    root = directory(folder)
-    limit = {"strict": 4, "normal": 8, "loose": 12}[strictness]
-    hashes: list[tuple[Path, int]] = []
-    for base, dirs, names in os.walk(root):
-        dirs[:] = [x for x in dirs if not x.startswith(".")]
-        for name in names:
-            p = Path(base) / name
-            if p.suffix.lower() in IMAGE_EXT:
-                try:
-                    hashes.append((p, _dhash(p)))
-                except (OSError, ValueError, Image.DecompressionBombError):
-                    pass
-            if len(hashes) > 5000:
-                raise ToolError("More than 5,000 images, pick a narrower folder")
-    parent = list(range(len(hashes)))
-
-    def top(i):
-        while parent[i] != i:
-            parent[i] = parent[parent[i]]
-            i = parent[i]
-        return i
-
-    for i in range(len(hashes)):
-        for j in range(i + 1, len(hashes)):
-            if (hashes[i][1] ^ hashes[j][1]).bit_count() <= limit:
-                parent[top(j)] = top(i)
-    groups: dict[int, list[int]] = defaultdict(list)
-    for i in range(len(hashes)):
-        groups[top(i)].append(i)
-    alike = sorted((g for g in groups.values() if len(g) > 1), key=len, reverse=True)
-    if not alike:
-        return f"{len(hashes)} images checked, none look alike"
-    out = [f"{len(hashes)} images, {len(alike)} group{"s" if len(alike) > 1 else ""} that look alike\n"]
-    for g in alike[:60]:
-        first = hashes[g[0]][1]
-        out.append(f"{len(g)} images")
-        out += [f"  {(hashes[i][1] ^ first).bit_count():>2}  {hashes[i][0].relative_to(root)}" for i in g]
-    return "\n".join(out) + "\n\nNumber = difference from the first image (0 = same picture)"
-
-
 def _free_name(p: Path) -> Path:
     n, target = 1, p
     while target.exists():
         target, n = p.with_name(f"{p.stem}-{n}{p.suffix}"), n + 1
     return target
-
 
 def _page_spec(spec: str, count: int) -> list[int]:
     pages = []
@@ -712,106 +580,6 @@ def _page_spec(spec: str, count: int) -> list[int]:
             raise ToolError(f"Pages: {part} is outside 1–{count}")
         pages += range(a - 1, b)
     return pages
-
-
-@tool("pdf-merge", "folio", "PDF merge", "file", "Joins several PDFs into one, in the order given",
-      text("files", "PDF files, one per line"))
-def pdf_merge(files):
-    from pypdf import PdfWriter
-    from pypdf.errors import PdfReadError
-
-    paths = [file(x.strip().strip('"'), 300_000_000) for x in required(files, "files").splitlines() if x.strip()]
-    if len(paths) < 2:
-        raise ToolError("Give at least two PDF files, one per line")
-    w, total = PdfWriter(), 0
-    for p in paths:
-        try:
-            before = len(w.pages)
-            w.append(str(p))
-            total += len(w.pages) - before
-        except (PdfReadError, ValueError) as e:
-            raise ToolError(f"{p.name}: cannot read it ({e})") from None
-    target = _free_name(paths[0].with_name("merged.pdf"))
-    with open(target, "wb") as fh:
-        w.write(fh)
-    return f"{len(paths)} files, {total} pages → {target}"
-
-
-@tool("pdf-pages", "sever", "PDF pages", "file", "Copies chosen pages (1-3,5,8-) into a new PDF; the original stays",
-      path("path", "PDF"), line("pages", "Pages", "1"))
-def pdf_pages(path, pages):
-    from pypdf import PdfReader, PdfWriter
-    from pypdf.errors import PdfReadError
-
-    p = file(path, 300_000_000)
-    try:
-        r = PdfReader(p)
-        if r.is_encrypted:
-            raise ToolError("The PDF is encrypted")
-        picked = _page_spec(pages, len(r.pages))
-        w = PdfWriter()
-        for i in picked:
-            w.add_page(r.pages[i])
-    except PdfReadError as e:
-        raise ToolError(f"Cannot read the PDF ({e})") from None
-    tag = re.sub(r"[^\w-]", "_", pages.replace(" ", ""))[:40]
-    target = _free_name(p.with_name(f"{p.stem}-p{tag}.pdf"))
-    with open(target, "wb") as fh:
-        w.write(fh)
-    return f"{len(picked)} of {len(r.pages)} pages → {target}"
-
-
-@tool("image-convert", "recast", "Image convert", "file", "New format and size in a copy, metadata removed; the original stays",
-      path("path", "Image"), choice("format", "Format", "same", "jpeg", "png", "webp"),
-      line("max", "Longest side in pixels (empty: keep)"), line("quality", "Quality for JPEG/WebP", "85"))
-def image_convert(path, format, max, quality):
-    from PIL import Image, ImageOps, UnidentifiedImageError
-
-    p = file(path, 200_000_000)
-    q = number(quality, "Quality", 1, 100)
-    try:
-        im = ImageOps.exif_transpose(Image.open(p))
-    except (UnidentifiedImageError, OSError):
-        raise ToolError("This file cannot be opened as an image") from None
-    fmt = (im.format or Image.open(p).format or "PNG") if format == "same" else format.upper()
-    if max.strip():
-        side = number(max, "Longest side", 16, 20000)
-        im.thumbnail((side, side), Image.Resampling.LANCZOS)
-    if fmt == "JPEG" and im.mode not in ("RGB", "L"):
-        im = im.convert("RGB")
-    ext = {"JPEG": ".jpg", "PNG": ".png", "WEBP": ".webp"}.get(fmt, p.suffix)
-    target = _free_name(p.with_name(f"{p.stem}-{im.width}x{im.height}{ext}"))
-    im.save(target, format=fmt, **({"quality": q, "optimize": True} if fmt in ("JPEG", "WEBP") else {"optimize": True}))
-    return f"{im.width}×{im.height} {fmt} → {target}\n{size(p.stat().st_size)} → {size(target.stat().st_size)}, metadata removed"
-
-
-@tool("image-ascii", "etch", "Image to ASCII art", "file", "A picture drawn with characters, for a README, a chat or a terminal banner",
-      path("path", "Image"), line("width", "Width in characters", "80"), choice("background", "Shown on", "dark background", "light background"))
-def image_ascii(path, width, background):
-    from PIL import Image, ImageOps, UnidentifiedImageError
-
-    p = file(path, 200_000_000)
-    w = number(width, "Width", 10, 300)
-    try:
-        im = Image.open(p)
-        im.load()
-    except UnidentifiedImageError:
-        raise ToolError("This file cannot be opened as an image") from None
-    if im.mode.startswith("I"):
-        im = im.convert("I")
-        lo, hi = im.getextrema()
-        im = im.point(lambda v: (v - lo) * (255 / ((hi - lo) or 1))).convert("L")
-    if im.mode in ("RGBA", "LA", "PA") or (im.mode == "P" and "transparency" in im.info):
-        im = im.convert("RGBA")
-        bg = Image.new("RGBA", im.size, (0, 0, 0, 255) if background == "dark background" else (255, 255, 255, 255))
-        im = Image.alpha_composite(bg, im)
-    g = ImageOps.autocontrast(im.convert("L"))
-    h = max(1, round(g.height / g.width * w * 0.5))
-    g = g.resize((w, h), Image.Resampling.LANCZOS)
-    ramp = " .:-=+*#%@" if background == "dark background" else "@%#*+=-:. "
-    px = g.load()
-    return "\n".join("".join(ramp[px[x, y] * (len(ramp) - 1) // 255] for x in range(w)).rstrip() for y in range(h))
-
 
 @tool("sqlite", "vault", "SQLite inspector", "file", "Tables, row counts, columns and settings of a SQLite database, opened read-only",
       path("path", "Database (.db, .sqlite)"))
@@ -851,7 +619,6 @@ def sqlite_inspect(path):
                   ("objects", ", ".join(f"{n} {k}{'s' if n != 1 else ''}" for k, n in sorted(kinds.items())) or "none")])
     return info + ("\n\n" + table(rows, ("name", "type", "rows", "columns")) if rows else "\n\nNo tables")
 
-
 def _tree(root: Path, limit: int = 100_000) -> dict[str, Path]:
     out = {}
     for base, dirs, names in os.walk(root, onerror=lambda e: None):
@@ -863,7 +630,6 @@ def _tree(root: Path, limit: int = 100_000) -> dict[str, Path]:
                 if len(out) > limit:
                     raise ToolError(f"More than {limit:,} files in {root}: pick a smaller folder")
     return out
-
 
 @tool("folder-compare", "parallax", "Compare two folders", "file", "Files only on one side and files that differ, e.g. a backup against the original",
       folder("a", "First folder"), folder("b", "Second folder"))
@@ -893,11 +659,9 @@ def folder_compare(a, b):
     verdict = "\n\nThe folders hold the same files" if not (only_a or only_b or differ) else ""
     return summary + diff_rows + listing(f"only in {ra}", only_a) + listing(f"only in {rb}", only_b) + verdict
 
-
 def _req_line(spec: str) -> tuple[str, str]:
     m = re.match(r"\s*([A-Za-z0-9_.\-\[\],]+)\s*(.*)", spec)
     return (m.group(1), m.group(2).split(";")[0].strip() or "any") if m else (spec, "")
-
 
 def _manifests(root: Path) -> list[tuple[str, str, str, str]]:
     import json
@@ -963,7 +727,6 @@ def _manifests(root: Path) -> list[tuple[str, str, str, str]]:
             rows.append(("Gemfile", "gem", m.group(1), m.group(2) or "any"))
     return rows
 
-
 @tool("dependencies", "manifest", "Project dependencies", "file",
       "Every dependency a project declares: package.json, pyproject, requirements, Cargo, go.mod, composer, Gemfile",
       folder("folder", "Project folder", "."))
@@ -979,7 +742,6 @@ def dependencies(folder):
     if unpinned:
         out += f"\n\n{len(unpinned)} without a version constraint: " + ", ".join(r[2] for r in unpinned[:20])
     return out
-
 
 LICENSES = [
     ("AGPL-3.0", ("GNU AFFERO GENERAL PUBLIC LICENSE", "Version 3"), "copyleft, also over a network", "yes", "yes", "yes"),
@@ -1002,7 +764,6 @@ LICENSES = [
     ("Zlib", ("This software is provided 'as-is', without any express or implied", "altered source versions must be plainly marked"), "permissive", "no", "no", "no"),
 ]
 
-
 def _license_of(text_: str) -> tuple | None:
     flat = " ".join(text_.split())
     low = flat.lower()
@@ -1012,58 +773,6 @@ def _license_of(text_: str) -> tuple | None:
                 continue
             return lic
     return None
-
-
-@tool("license", "charter", "License detector", "file", "Which open source license a project uses, who holds the copyright, and what it asks of you",
-      folder("folder", "Project folder or LICENSE file", "."))
-def license_detect(folder):
-    import json
-    import tomllib
-
-    target = Path(required(folder, "folder")).expanduser()
-    if target.is_file():
-        files, root = [target], target.parent
-    else:
-        root = directory(folder)
-        files = sorted(p for p in root.iterdir() if p.is_file() and re.match(r"(?i)^(licen[cs]e|copying|unlicense)", p.name))
-    declared = []
-    try:
-        if (root / "package.json").is_file():
-            v = json.loads((root / "package.json").read_text(errors="replace")).get("license")
-            if v:
-                declared.append(("package.json", str(v)))
-        for name, path_ in (("pyproject.toml", ("project", "license")), ("Cargo.toml", ("package", "license"))):
-            if (root / name).is_file():
-                v = tomllib.loads((root / name).read_text(errors="replace"))
-                for k in path_:
-                    v = v.get(k, {}) if isinstance(v, dict) else {}
-                if v:
-                    declared.append((name, v if isinstance(v, str) else v.get("text", v.get("file", str(v)))[:60]))
-    except (json.JSONDecodeError, tomllib.TOMLDecodeError):
-        pass
-    if not files and not declared:
-        raise ToolError(f"No LICENSE, COPYING or license field found in {root}: without one, nobody else may legally reuse the code")
-    rows = []
-    for p in files:
-        body = p.read_text(errors="replace")[:200_000]
-        lic = _license_of(body)
-        holders = [" ".join(m.split())[:80] for m in re.findall(r"(?im)^\s*copyright\s+(?:\(c\)|©)?\s*(\d{4}.*)$", body)][:3]
-        if lic:
-            spdx, _, kind, src, same, patent = lic
-            rows += [("file", p.name), ("license", spdx), ("kind", kind), ("share your source", src), ("same license for changes", same),
-                     ("patent grant", patent)]
-        else:
-            rows += [("file", p.name), ("license", "not recognised (custom or modified text)")]
-        if holders:
-            rows.append(("copyright", "; ".join(holders)))
-    for f, v in declared:
-        rows.append((f"declared in {f}", v))
-    spdx_found = {r[1] for r in rows if r[0] == "license"}
-    decl = {v for _, v in declared}
-    if spdx_found and decl and not any(d in spdx_found or any(s in d for s in spdx_found) for d in decl):
-        rows.append(("warning", "the LICENSE file and the declared license disagree"))
-    return table(rows)
-
 
 @tool("office", "memo", "Office document inspector", "file",
       "Macros, remote templates, DDE fields, embedded objects, hidden sheets, tracked changes and author details of Word, Excel and PowerPoint files",
@@ -1146,53 +855,10 @@ def office_inspect(path):
         out += "\n\n" + "\n".join("! " + w for w in warn)
     return out
 
-
 RISKY_UNIGNORED = re.compile(r"(^|/)(\.env(\..+)?|.*\.(pem|key|p12|pfx|kdbx|sqlite3?|db)|id_(rsa|ed25519|ecdsa)|credentials(\.json)?|\.npmrc|\.pypirc|secrets?\.(ya?ml|json|toml))$")
-
-
-@tool("gitignore", "blindfold", "gitignore check", "file",
-      "Which rule ignores a path, files that are committed although ignored, and secret-looking files git would still pick up",
-      folder("folder", "Repository"), line("path", "Path to explain (optional)"))
-def gitignore(folder, path):
-    d = directory(folder)
-    if not shutil.which("git"):
-        raise ToolError("git is not installed")
-
-    def g(*args, ok=(0,)):
-        r = subprocess.run(["git", "-C", str(d), *args], capture_output=True, text=True, errors="replace", timeout=60, check=False)
-        if r.returncode not in ok:
-            raise ToolError(r.stderr.strip().splitlines()[0] if r.stderr.strip() else "git failed")
-        return r.stdout
-
-    g("rev-parse", "--git-dir")
-    out = []
-    if path.strip():
-        why = g("check-ignore", "-v", "--no-index", "--", path.strip(), ok=(0, 1)).strip()
-        if why:
-            src, _, target = why.partition("\t")
-            out.append(f"{target} is IGNORED by {src.rsplit(':', 1)[-1]} ({src.rsplit(':', 1)[0]})")
-        else:
-            out.append(f"{path.strip()} is not ignored")
-    tracked = [p for p in g("ls-files", "-ci", "--exclude-standard").splitlines() if p]
-    untracked = [p for p in g("ls-files", "-o", "--exclude-standard").splitlines() if p]
-    ignored = g("ls-files", "-oi", "--exclude-standard", "--directory").splitlines()
-    exposed = [p for p in untracked if RISKY_UNIGNORED.search(p)]
-    committed = [p for p in g("ls-files").splitlines() if RISKY_UNIGNORED.search(p)]
-    out.append(table([("ignored paths", len(ignored)), ("untracked, not ignored", len(untracked)),
-                      ("committed but matching .gitignore", len(tracked)), ("secret-looking, NOT ignored", len(exposed)),
-                      ("secret-looking, already committed", len(committed))]))
-    if exposed:
-        out.append("Add these to .gitignore before the next git add .\n" + "\n".join("  " + p for p in exposed[:30]))
-    if committed:
-        out.append("Already in history (remove with git rm --cached, and rotate the secret)\n" + "\n".join("  " + p for p in committed[:30]))
-    if tracked:
-        out.append("Committed although .gitignore matches (the rule came later)\n" + "\n".join("  " + p for p in tracked[:30]))
-    return "\n\n".join(out)
-
 
 def _ics_text(s: str) -> str:
     return s.replace("\\n", " ").replace("\\N", " ").replace("\\,", ",").replace("\\;", ";").replace("\\\\", "\\")
-
 
 def _ics_time(value: str) -> tuple[str, str]:
     v = value.rsplit(":", 1)[-1].strip()
@@ -1203,121 +869,8 @@ def _ics_time(value: str) -> tuple[str, str]:
     shown = f"{y}-{mo}-{d}" + (f" {h}:{mi}" + (" UTC" if z else "") if h else "")
     return f"{y}{mo}{d}{h or '00'}{mi or '00'}", shown
 
-
-@tool("calendar", "agenda", "Calendar file", "file", "Events in an .ics calendar file: when, where, repeats and reminders, oldest to newest",
-      path("path", "File (.ics)"))
-def calendar(path):
-    p = file(path, 20_000_000)
-    raw = p.read_text(errors="replace").replace("\r\n", "\n")
-    raw = re.sub(r"\n[ \t]", "", raw)
-    if "BEGIN:VCALENDAR" not in raw:
-        raise ToolError("Not an iCalendar file (no BEGIN:VCALENDAR)")
-    events = []
-    for block in re.findall(r"BEGIN:VEVENT\n(.*?)END:VEVENT", raw, re.DOTALL):
-        props = {}
-        for ln in block.split("\n"):
-            k, _, v = ln.partition(":")
-            name = k.split(";")[0].upper()
-            if name and name not in props:
-                props[name] = (k + ":" + v) if name in ("DTSTART", "DTEND") else v
-        key, when = _ics_time(props.get("DTSTART", ""))
-        extra = []
-        if props.get("RRULE"):
-            freq = re.search(r"FREQ=(\w+)", props["RRULE"])
-            extra.append("repeats " + (freq.group(1).lower() if freq else ""))
-        if "BEGIN:VALARM" in block:
-            extra.append("reminder")
-        if props.get("STATUS", "").upper() == "CANCELLED":
-            extra.append("CANCELLED")
-        events.append((key, when, _ics_text(props.get("SUMMARY", "(no title)"))[:50], _ics_text(props.get("LOCATION", ""))[:30], ", ".join(extra)))
-    if not events:
-        return "The calendar has no events"
-    events.sort()
-    name = re.search(r"^X-WR-CALNAME:(.+)$", raw, re.MULTILINE)
-    now = time.strftime("%Y%m%d%H%M")
-    upcoming = sum(1 for e in events if e[0] >= now)
-    head = f"{name.group(1).strip() + ': ' if name else ''}{len(events)} events, {upcoming} still ahead"
-    return head + "\n\n" + table([e[1:] for e in events[:200]], ("when", "what", "where", ""))
-
-
-@tool("line-endings", "tide", "Line endings and whitespace", "file", "CRLF, LF or mixed line endings, BOM, tabs against spaces, trailing spaces and the last newline of a text file",
-      path("path", "File"))
-def line_endings(path):
-    raw = file(path, 200_000_000).read_bytes()
-    if b"\0" in raw[:8000] and not raw.startswith((b"\xff\xfe", b"\xfe\xff")):
-        raise ToolError("Looks like a binary file")
-    bom = next((n for b, n in ((b"\xef\xbb\xbf", "UTF-8"), (b"\xff\xfe", "UTF-16 LE"), (b"\xfe\xff", "UTF-16 BE")) if raw.startswith(b)), "")
-    crlf = raw.count(b"\r\n")
-    lf, cr = raw.count(b"\n") - crlf, raw.count(b"\r") - crlf
-    kinds = [n for n, c in (("CRLF (Windows)", crlf), ("LF (Unix)", lf), ("CR (old Mac)", cr)) if c]
-    lines = raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n").split(b"\n")
-    tab = sum(1 for x in lines if x.startswith(b"\t"))
-    space = sum(1 for x in lines if x.startswith(b"  "))
-    trailing = [i + 1 for i, x in enumerate(lines) if x.rstrip(b" \t") != x]
-    mixed = sum(1 for x in lines if re.match(rb"^(\t+ +| +\t)", x))
-    rows = [("line endings", " + ".join(kinds) or "none (single line)"), ("lines", len(lines) - (lines[-1] == b"")),
-            ("byte order mark", f"yes, {bom}" if bom else "no"), ("ends with newline", "yes" if raw.endswith((b"\n", b"\r")) else "no"),
-            ("indented with tabs", tab), ("indented with spaces", space), ("tab and space on one line", mixed),
-            ("trailing spaces", f"{len(trailing)} lines" + (f" (first: {', '.join(map(str, trailing[:8]))})" if trailing else ""))]
-    issues = []
-    if len(kinds) > 1:
-        issues.append("mixed line endings: git diffs and shell scripts will misbehave")
-    if crlf and not lf and raw.startswith(b"#!"):
-        issues.append("a script with CRLF endings fails on Linux (bad interpreter: ^M)")
-    if tab and space:
-        issues.append("both tabs and spaces used for indentation")
-    if bom == "UTF-8":
-        issues.append("UTF-8 BOM: some tools (shell, PHP, JSON parsers) choke on it")
-    if not raw.endswith((b"\n", b"\r")) and raw:
-        issues.append("no newline at the end")
-    return table(rows) + "\n\n" + ("\n".join(f"! {i}" for i in issues) if issues else "Clean and consistent")
-
-
 def _anchor(heading: str) -> str:
     return re.sub(r"[^\w\- ]", "", heading.strip().lower()).replace(" ", "-")
-
-
-@tool("markdown-links", "compass", "Markdown link check", "file", "Broken relative links, missing images and dead #anchors in a Markdown file or every .md file in a folder, offline",
-      folder("target", "File or folder", "."))
-def markdown_links(target):
-    root = Path(required(target, "file or folder")).expanduser()
-    if not root.exists():
-        raise ToolError(f"No such file or folder: {root}")
-    skip = {".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build"}
-    files = [root] if root.is_file() else [p for p in sorted(root.rglob("*.md")) if not skip & set(p.relative_to(root).parts)][:2000]
-    anchors: dict[Path, set[str]] = {}
-
-    def heads(p: Path) -> set[str]:
-        if p not in anchors:
-            txt = re.sub(r"```.*?```", "", p.read_text(errors="replace"), flags=re.S)
-            seen: Counter = Counter()
-            out = set()
-            for h in re.findall(r"^#{1,6}\s+(.+?)\s*#*\s*$", txt, re.M):
-                a = _anchor(re.sub(r"[`*_]|\[([^\]]*)\]\([^)]*\)", r"\1", h))
-                out.add(a if not seen[a] else f"{a}-{seen[a]}")
-                seen[a] += 1
-            out |= set(re.findall(r'<a\s+(?:name|id)="([^"]+)"', txt))
-            anchors[p] = out
-        return anchors[p]
-
-    rows, total = [], 0
-    for f in files:
-        text_ = re.sub(r"```.*?```", lambda m: "\n" * m.group().count("\n"), f.read_text(errors="replace"), flags=re.S)
-        for n, ln in enumerate(text_.splitlines(), 1):
-            for img, link in re.findall(r"(!?)\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)", ln):
-                total += 1
-                if re.match(r"[a-z][a-z0-9+.-]*:|//", link, re.I):
-                    continue
-                pth, _, frag = link.partition("#")
-                dest = f if not pth else (f.parent / unquote(pth)).resolve()
-                where = f"{f.relative_to(root) if root.is_dir() else f.name}:{n}"
-                if pth and not dest.exists():
-                    rows.append((where, link, "missing image" if img else "missing file"))
-                elif frag and dest.suffix.lower() in (".md", ".markdown") and dest.is_file() and frag.lower() not in heads(dest):
-                    rows.append((where, link, "no such heading"))
-    head = f"{len(files)} Markdown files, {total} links checked, web links skipped\n\n"
-    return head + (table(rows, ("where", "link", "problem")) if rows else "No broken links")
-
 
 def _bdecode(b: bytes, i: int = 0, spans: dict | None = None, depth: int = 0):
     if depth > 50 or i >= len(b):
@@ -1348,7 +901,6 @@ def _bdecode(b: bytes, i: int = 0, spans: dict | None = None, depth: int = 0):
         n = int(b[i:colon])
         return b[colon + 1:colon + 1 + n], colon + 1 + n
     raise ToolError("Not a valid torrent file")
-
 
 @tool("torrent", "cargo", "Torrent file", "file", "Name, files, total size, trackers, piece size and info hash (magnet link) of a .torrent, without downloading anything",
       path("path", ".torrent file"))
@@ -1392,7 +944,6 @@ def torrent(path):
         out += f"\n\n! {len(risky)} runnable files inside (e.g. {risky[0]}): a video or music torrent should not need these"
     return out
 
-
 def _env(p: Path) -> dict[str, str]:
     out = {}
     for ln in p.read_text(errors="replace").splitlines():
@@ -1400,7 +951,6 @@ def _env(p: Path) -> dict[str, str]:
         if m:
             out[m.group(1)] = _env_value(m.group(2))
     return out
-
 
 @tool("env-compare", "rivals", "Env file compare", "file", "Which keys a .env is missing or has extra compared to .env.example, empty and placeholder values, values never shown",
       path("path", ".env file"), path("example", ".env.example (empty = next to it)"))
@@ -1426,9 +976,7 @@ def env_compare(path, example):
         out += f"\n\n! {env.name} is readable by every user on this machine (chmod 600)"
     return out
 
-
 SECRET_HEADERS = ("authorization", "cookie", "x-api-key", "proxy-authorization", "x-auth-token", "x-csrf-token")
-
 
 @tool("har", "spoor", "HAR file", "file", "A browser network log (.har): requests per site, slowest and largest, errors, and cookies or tokens it carries",
       path("path", ".har file"))
@@ -1469,7 +1017,6 @@ def har(path):
         out += "\n\n! This file carries login data. Do not share it as is:\n" + "\n".join(f"  {s}" for s in sorted(secrets)[:15])
     return out
 
-
 @tool("sri", "warrant", "Subresource Integrity", "file", "The integrity hash for a .js or .css file, ready to paste into a <script> or <link> tag",
       path("path", "File"), choice("algorithm", "Hash", "sha384", "sha256", "sha512"))
 def sri(path, algorithm):
@@ -1480,70 +1027,6 @@ def sri(path, algorithm):
            else f'<script src="{name}" integrity="{digest}" crossorigin="anonymous"></script>')
     return f"{digest}\n\n{tag}\n\nThe browser refuses the file if a single byte changes. Recompute after every update."
 
-
-@tool("project-tasks", "rota", "Project tasks", "file", "Every runnable task in a project folder: Makefile targets, npm scripts, just recipes, Taskfile, pyproject and Cargo commands, CI workflows",
-      folder("folder", "Project folder", "."))
-def project_tasks(folder):
-    import tomllib
-
-    root = directory(folder)
-    rows = []
-    for name in ("Makefile", "makefile", "GNUmakefile"):
-        f = root / name
-        if f.is_file():
-            for ln in f.read_text(errors="replace").splitlines():
-                m = re.match(r"^([A-Za-z0-9][\w./-]*)\s*:(?!=)\s*([^#]*)", ln)
-                if m and m.group(1) not in (".PHONY", ".DEFAULT"):
-                    rows.append((name, m.group(1), f"make {m.group(1)}" + (f"  (needs {m.group(2).strip()[:40]})" if m.group(2).strip() else "")))
-            break
-    f = root / "package.json"
-    if f.is_file():
-        try:
-            scripts = json.loads(f.read_text(errors="replace")).get("scripts") or {}
-        except ValueError:
-            scripts = {}
-        tool_ = "pnpm" if (root / "pnpm-lock.yaml").exists() else "yarn" if (root / "yarn.lock").exists() else "bun" if (root / "bun.lockb").exists() else "npm run"
-        rows += [("package.json", k, f"{tool_} {k}  → {str(v)[:60]}") for k, v in scripts.items()]
-    for name in ("justfile", "Justfile", ".justfile"):
-        f = root / name
-        if f.is_file():
-            rows += [("justfile", m.group(1), f"just {m.group(1)}") for m in re.finditer(r"^@?([A-Za-z_][\w-]*)(?:\s+[^:=\n]*)?:(?!=)", f.read_text(errors="replace"), re.M)]
-            break
-    for name in ("Taskfile.yml", "Taskfile.yaml"):
-        f = root / name
-        if f.is_file():
-            ind, inside = None, False
-            for ln in f.read_text(errors="replace").splitlines():
-                if re.match(r"^tasks:\s*$", ln):
-                    inside = True
-                    continue
-                if inside and ln and not ln[0].isspace():
-                    break
-                m = re.match(r"^(\s+)([\w:.-]+):\s*$", ln)
-                if inside and m and (ind is None or len(m.group(1)) == ind):
-                    ind = len(m.group(1))
-                    rows.append(("Taskfile", m.group(2), f"task {m.group(2)}"))
-    for name, getter in (("pyproject.toml", lambda d: {**(d.get("project", {}).get("scripts") or {}), **(d.get("tool", {}).get("poe", {}).get("tasks") or {})}),
-                         ("Cargo.toml", lambda d: {b.get("name", "?"): "cargo run --bin " + b.get("name", "?") for b in d.get("bin", [])})):
-        f = root / name
-        if f.is_file():
-            try:
-                for k, v in getter(tomllib.loads(f.read_text(errors="replace"))).items():
-                    rows.append((name, k, str(v)[:70] if name == "Cargo.toml" else f"{k}  → {str(v)[:60]}"))
-            except tomllib.TOMLDecodeError:
-                rows.append((name, "-", "could not be read (invalid TOML)"))
-    if (root / "Cargo.toml").is_file():
-        rows += [("Cargo.toml", c, f"cargo {c}") for c in ("build", "test", "run")]
-    rows += [("script", f.name, f"./{f.name}") for f in sorted(root.glob("*.sh")) + sorted(root.glob("scripts/*.sh")) if f.is_file()]
-    wf = root / ".github/workflows"
-    for f in sorted(wf.glob("*.y*ml")) if wf.is_dir() else []:
-        m = re.search(r"^name:\s*['\"]?(.+?)['\"]?\s*$", f.read_text(errors="replace"), re.M)
-        rows.append(("CI", m.group(1) if m else f.stem, f".github/workflows/{f.name}"))
-    if not rows:
-        return "No task files found (Makefile, package.json, justfile, Taskfile, pyproject.toml, Cargo.toml, *.sh, CI workflows)"
-    return f"{len(rows)} tasks\n\n" + table(rows, ("from", "task", "run"))
-
-
 def _sfnt_tables(b: bytes, off: int) -> dict[str, tuple[int, int]]:
     n = struct.unpack(">H", b[off + 4:off + 6])[0]
     out = {}
@@ -1552,7 +1035,6 @@ def _sfnt_tables(b: bytes, off: int) -> dict[str, tuple[int, int]]:
         if o + ln <= len(b):
             out[t.decode("latin-1")] = (o, ln)
     return out
-
 
 def _font_names(b: bytes, o: int) -> dict[int, str]:
     _, count, strings = struct.unpack(">HHH", b[o:o + 6])
@@ -1569,52 +1051,6 @@ def _font_names(b: bytes, o: int) -> dict[int, str]:
         if nid not in best or rank < best[nid][0]:
             best[nid] = (rank, val.strip())
     return {k: v for k, (_, v) in best.items()}
-
-
-@tool("font", "typeface", "Font file", "file", "Name, style, version, glyph count, variable axes and the embedding licence bits of a TTF, OTF or TTC font",
-      path("path", "Font (.ttf, .otf, .ttc)"))
-def font(path):
-    b = file(path, 100_000_000).read_bytes()
-    sig = b[:4]
-    if sig in (b"wOFF", b"wOF2"):
-        raise ToolError("WOFF web fonts are compressed: convert to TTF first (for example with fonttools)")
-    offsets = [struct.unpack(">I", b[12 + 4 * i:16 + 4 * i])[0] for i in range(min(struct.unpack(">I", b[8:12])[0], 64))] if sig == b"ttcf" else [0]
-    if sig != b"ttcf" and sig not in (b"\x00\x01\x00\x00", b"OTTO", b"true"):
-        raise ToolError("Not a TrueType or OpenType font")
-    parts = []
-    for i, off in enumerate(offsets[:8]):
-        try:
-            t = _sfnt_tables(b, off)
-            names = _font_names(b, t["name"][0]) if "name" in t else {}
-        except struct.error:
-            raise ToolError("The font file is damaged") from None
-        rows = [("family", names.get(16) or names.get(1, "?")), ("style", names.get(17) or names.get(2, "?")), ("full name", names.get(4, "?")),
-                ("version", names.get(5, "?")), ("outlines", "CFF (PostScript)" if "CFF " in t or "CFF2" in t else "TrueType")]
-        if "maxp" in t:
-            rows.append(("glyphs", f"{struct.unpack('>H', b[t['maxp'][0] + 4:t['maxp'][0] + 6])[0]:,}"))
-        if "head" in t:
-            rows.append(("units per em", struct.unpack(">H", b[t["head"][0] + 18:t["head"][0] + 20])[0]))
-        if "fvar" in t:
-            fo = t["fvar"][0]
-            ax_off, n_ax, ax_size = struct.unpack(">HxxHH", b[fo + 4:fo + 12])
-            axes = []
-            for k in range(min(n_ax, 16)):
-                tag, lo, df, hi = struct.unpack(">4siii", b[fo + ax_off + k * ax_size:fo + ax_off + k * ax_size + 16])
-                axes.append(f"{tag.decode('latin-1')} {lo / 65536:g}–{hi / 65536:g}")
-            rows.append(("variable axes", ", ".join(axes)))
-        if "OS/2" in t:
-            oo = t["OS/2"][0]
-            weight, fs = struct.unpack(">H", b[oo + 4:oo + 6])[0], struct.unpack(">H", b[oo + 8:oo + 10])[0]
-            emb = ("installable: may be embedded freely" if not fs & 0xE else "restricted: may NOT be embedded" if fs & 2 and not fs & 0xC
-                   else "preview & print only" if fs & 4 else "editable embedding allowed")
-            rows += [("weight", weight), ("embedding", emb + (", no subsetting" if fs & 0x100 else "") + (", bitmap only" if fs & 0x200 else ""))]
-        for nid, label in ((0, "copyright"), (8, "maker"), (13, "licence"), (14, "licence URL")):
-            if names.get(nid):
-                rows.append((label, names[nid][:110]))
-        rows.append(("tables", " ".join(sorted(t))[:110]))
-        parts.append((f"font {i + 1} of {len(offsets)}\n" if len(offsets) > 1 else "") + table(rows))
-    return "\n\n".join(parts)
-
 
 @tool("iso-image", "platter", "ISO image", "file", "Label, size, creation date, publisher and boot support (BIOS, UEFI, hybrid USB) of an .iso disc image, without mounting it",
       path("path", ".iso file"))
@@ -1668,123 +1104,10 @@ def iso_image(path):
         rows.append(("! warning", "the file is smaller than the volume: the download is incomplete"))
     return table(rows)
 
-
 def _hav(a, b):
     la1, lo1, la2, lo2 = map(math.radians, (a[0], a[1], b[0], b[1]))
     h = math.sin((la2 - la1) / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin((lo2 - lo1) / 2) ** 2
     return 2 * 6371008.8 * math.asin(math.sqrt(h))
-
-
-@tool("gpx", "trek", "GPX track", "file", "A GPS track (.gpx): distance, climb and descent, duration, moving time, pace and highest point",
-      path("path", ".gpx file"))
-def gpx(path):
-    import xml.etree.ElementTree as ET
-    from datetime import datetime
-
-    try:
-        root = ET.parse(file(path, 200_000_000)).getroot()
-    except ET.ParseError as e:
-        raise ToolError(f"Not valid XML: {e}") from None
-    pts = []
-    for el in root.iter():
-        if el.tag.rsplit("}", 1)[-1] not in ("trkpt", "rtept"):
-            continue
-        try:
-            lat, lon = float(el.get("lat")), float(el.get("lon"))
-        except (TypeError, ValueError):
-            continue
-        ele = when = None
-        for c in el:
-            tag = c.tag.rsplit("}", 1)[-1]
-            try:
-                if tag == "ele":
-                    ele = float(c.text)
-                elif tag == "time":
-                    when = datetime.fromisoformat(c.text.strip().replace("Z", "+00:00"))
-            except (TypeError, ValueError, AttributeError):
-                pass
-        pts.append((lat, lon, ele, when))
-    if len(pts) < 2:
-        raise ToolError("No track points found (trkpt or rtept)")
-    dist = moving = mdist = climb = drop = 0.0
-    ref = next((p[2] for p in pts if p[2] is not None), None)
-    for a, b in zip(pts, pts[1:]):
-        d = _hav(a, b)
-        dist += d
-        if a[3] and b[3]:
-            dt = (b[3] - a[3]).total_seconds()
-            if 0 < dt <= 120 and d / dt >= 0.3:
-                moving, mdist = moving + dt, mdist + d
-        if b[2] is not None and ref is not None and abs(b[2] - ref) >= 3:
-            climb, drop = climb + max(b[2] - ref, 0), drop + max(ref - b[2], 0)
-            ref = b[2]
-    eles = [p[2] for p in pts if p[2] is not None]
-    times = [p[3] for p in pts if p[3]]
-    rows = [("points", len(pts)), ("distance", f"{dist / 1000:.2f} km"),
-            ("start", f"{pts[0][0]:.5f}, {pts[0][1]:.5f}"), ("end", f"{pts[-1][0]:.5f}, {pts[-1][1]:.5f}"),
-            ("start to end", f"{_hav(pts[0], pts[-1]) / 1000:.2f} km apart")]
-    if eles:
-        rows += [("climb", f"{climb:.0f} m"), ("descent", f"{drop:.0f} m"), ("highest", f"{max(eles):.0f} m"), ("lowest", f"{min(eles):.0f} m")]
-    if len(times) >= 2:
-        total = (times[-1] - times[0]).total_seconds()
-
-        def hms(s):
-            return f"{int(s // 3600)}:{int(s % 3600 // 60):02}:{int(s % 60):02}"
-
-        rows += [("started", times[0].isoformat(" ", "minutes")), ("duration", hms(total)), ("moving time", hms(moving))]
-        if moving and mdist:
-            pace = moving / (mdist / 1000)
-            rows += [("moving pace", f"{int(pace // 60)}:{int(pace % 60):02} /km"), ("moving speed", f"{mdist / moving * 3.6:.1f} km/h")]
-    return table(rows) + "\n\nClimb ignores wobbles under 3 m. Moving time counts gaps under 2 minutes at walking speed or faster."
-
-
-@tool("vcard", "rolodex", "Contacts file", "file", "A contacts export (.vcf): how many people, which fields they have, entries with no name, and duplicate phones or e-mails",
-      path("path", ".vcf file"))
-def vcard(path):
-    raw = file(path, 100_000_000).read_text(errors="replace")
-    raw = re.sub(r"\r?\n[ \t]", "", raw)
-    cards, cur = [], None
-    for ln in raw.splitlines():
-        u = ln.strip().upper()
-        if u == "BEGIN:VCARD":
-            cur = []
-        elif u == "END:VCARD" and cur is not None:
-            cards.append(cur)
-            cur = None
-        elif cur is not None and ":" in ln:
-            k, v = ln.split(":", 1)
-            cur.append((k.split(";")[0].split(".")[-1].upper(), k.upper(), v.strip()))
-    if not cards:
-        raise ToolError("No contacts found (BEGIN:VCARD … END:VCARD)")
-    fields, versions, phones, mails = Counter(), Counter(), defaultdict(set), defaultdict(set)
-    nameless, photos, names = 0, 0, Counter()
-    for i, c in enumerate(cards):
-        keys = {k for k, _, _ in c}
-        fields.update(keys)
-        versions.update(v for k, _, v in c if k == "VERSION")
-        name = next((v for k, _, v in c if k == "FN" and v), "") or " ".join(p for p in next((v for k, _, v in c if k == "N"), "").split(";")[1::-1] if p)
-        if not name:
-            nameless += 1
-        if "PHOTO" in keys:
-            photos += 1
-        label = name or f"(no name #{i + 1})"
-        names[name.lower()] += bool(name)
-        for k, _, v in c:
-            if k == "TEL" and (digits := re.sub(r"\D", "", v)[-9:]) and len(digits) >= 6:
-                phones[digits].add(label)
-            elif k == "EMAIL" and v:
-                mails[v.lower()].add(label)
-    dup = [("same name", f"{k} ×{n}") for k, n in names.items() if n > 1]
-    dup += [(f"phone …{k[-4:]}", ", ".join(sorted(v))[:80]) for k, v in phones.items() if len(v) > 1 or (len(v) == 1 and names[next(iter(v)).lower()] > 1)]
-    dup += [(f"e-mail {k}", ", ".join(sorted(v))[:80]) for k, v in mails.items() if len(v) > 1]
-    rows = [("contacts", len(cards)), ("vCard versions", ", ".join(f"{k} ×{n}" for k, n in versions.most_common()) or "-"),
-            ("with phone", sum(1 for c in cards if any(k == "TEL" for k, _, _ in c))),
-            ("with e-mail", sum(1 for c in cards if any(k == "EMAIL" for k, _, _ in c))),
-            ("with photo", photos), ("no name", nameless)]
-    out = table(rows) + "\n\n" + table(fields.most_common(15), ("field", "contacts"))
-    out += "\n\n" + (f"Shared by more than one contact ({len(dup)}):\n" + table(dup[:40]) if dup else "No duplicate phones or e-mails.")
-    return out
-
 
 @tool("debris", "debris", "Broken links and empty folders", "file", "Symlinks that point nowhere and folders with nothing in them",
       folder("folder", "Folder"))
@@ -1804,7 +1127,6 @@ def debris(folder):
     out += f"Broken links ({len(broken)})\n" + (table(broken[:200], ("link", "points to")) if broken else "none")
     out += f"\n\nEmpty folders ({len(empty)})\n" + ("\n".join(sorted(empty)[:200]) if empty else "none")
     return out
-
 
 @tool("git-heavy", "boulders", "Heaviest files in git history", "file", "The biggest files ever committed, even deleted ones that still bloat the clone",
       folder("folder", "Repository folder"), line("top", "How many", "20"))
@@ -1830,126 +1152,6 @@ def git_heavy(folder, top):
     rows = [(size(b), sha, name, "" if name in tracked else "gone from HEAD") for b, sha, name in blobs[:n]]
     total = sum(b for b, _, _ in blobs)
     return f"{len(blobs)} file versions, {size(total)} before compression\n\n" + table(rows, ("size", "blob", "path", ""))
-
-
-
-@tool("epub", "shelf", "E-book details", "file", "Title, author, language, chapters, word count, cover and DRM of an EPUB file",
-      path("book", "EPUB file"))
-def epub(book):
-    from xml.etree import ElementTree as ET
-    p = file(book, 500_000_000)
-    try:
-        z = zipfile.ZipFile(p)
-    except zipfile.BadZipFile:
-        raise ToolError("Not an EPUB (an EPUB is a ZIP file)") from None
-    with z:
-        names = set(z.namelist())
-        if "META-INF/container.xml" not in names:
-            raise ToolError("Not an EPUB: META-INF/container.xml is missing")
-        try:
-            root = ET.fromstring(z.read("META-INF/container.xml"))
-            opf_name = next(e.get("full-path") for e in root.iter() if e.tag.endswith("rootfile"))
-            opf = ET.fromstring(z.read(opf_name))
-        except (ET.ParseError, StopIteration, KeyError):
-            raise ToolError("The EPUB package file is missing or broken") from None
-        base = opf_name.rsplit("/", 1)[0] + "/" if "/" in opf_name else ""
-
-        def meta(tag):
-            return [e.text.strip() for e in opf.iter() if e.tag.endswith("}" + tag) and e.text and e.text.strip()]
-
-        items = {e.get("id"): e for e in opf.iter() if e.tag.endswith("}item")}
-        spine = [items[r.get("idref")] for r in opf.iter() if r.tag.endswith("}itemref") and r.get("idref") in items]
-        words = 0
-        for it in spine:
-            name = base + unquote(it.get("href", ""))
-            if name in names:
-                body = re.sub(r"<[^>]+>", " ", z.read(name).decode("utf-8", "replace"))
-                words += len(re.findall(r"\w+", body))
-        cover = any("cover-image" in (e.get("properties") or "") for e in items.values()) or \
-            any(e.tag.endswith("}meta") and e.get("name") == "cover" for e in opf.iter())
-        drm = "META-INF/encryption.xml" in names or "META-INF/rights.xml" in names
-        rows = [("title", ", ".join(meta("title")) or "–"), ("author", ", ".join(meta("creator")) or "–"),
-                ("language", ", ".join(meta("language")) or "–"), ("publisher", ", ".join(meta("publisher")) or "–"),
-                ("date", ", ".join(meta("date")) or "–"), ("identifier", ", ".join(meta("identifier")[:2]) or "–"),
-                ("EPUB version", opf.get("version", "?")), ("chapters (spine)", len(spine)), ("words", f"{words:,}"),
-                ("reading time", f"about {max(1, round(words / 250 / 60))} h" if words >= 15000 else f"about {max(1, round(words / 250))} min"),
-                ("cover", "yes" if cover else "no"), ("images", sum(1 for e in items.values() if (e.get("media-type") or "").startswith("image/"))),
-                ("DRM / encryption", "yes: the text cannot be read without the key" if drm else "no"), ("file size", size(p.stat().st_size))]
-        return table(rows)
-
-
-@tool("git-branches", "orchards", "Git branches", "file", "Every local and remote branch: last commit, author, merged or not, and which are stale",
-      folder("folder", "Repository folder"), line("days", "Stale after days", "90"))
-def git_branches(folder, days):
-    d = directory(folder)
-    limit = number(days, "Days", 1, 10_000)
-    if not shutil.which("git"):
-        raise ToolError("git is not installed")
-
-    def g(*args):
-        r = subprocess.run(["git", "-C", str(d), *args], capture_output=True, text=True, timeout=60)
-        if r.returncode:
-            raise ToolError(r.stderr.strip().splitlines()[0] if r.stderr.strip() else "git failed")
-        return r.stdout
-
-    g("rev-parse", "--git-dir")
-    merged = {ln.strip().lstrip("* ").removeprefix("remotes/") for ln in g("branch", "-a", "--merged", "HEAD").splitlines()}
-    now = time.time()
-    rows, stale = [], 0
-    for ln in g("for-each-ref", "--sort=-committerdate", "--format=%(refname:short)\t%(committerdate:unix)\t%(committerdate:short)\t%(authorname)\t%(upstream:track)",
-                "refs/heads", "refs/remotes").splitlines():
-        name, ts, day, who, track = (ln.split("\t") + [""] * 5)[:5]
-        if name.endswith("/HEAD") or name in ("origin", ""):
-            continue
-        age = int((now - int(ts or now)) // 86400)
-        old = age > limit
-        stale += old
-        rows.append((name, day, f"{age} d", who[:20], "merged" if name in merged else "", track.strip("[]"), "stale" if old else ""))
-    if not rows:
-        return "No branches yet"
-    return f"{len(rows)} branches, {sum(1 for r in rows if r[4])} merged into HEAD, {stale} stale\n\n" + \
-        table(rows[:300], ("branch", "last commit", "age", "author", "", "upstream", ""))
-
-
-
-@tool("image-folder", "gallery", "Image folder", "file", "Every image in a folder: size, dimensions, format, the heaviest ones and those far bigger than a screen needs",
-      folder("folder", "Folder"), line("max_px", "Larger than needed above (px, long side)", "2560"))
-def image_folder(folder, max_px):
-    from PIL import Image, UnidentifiedImageError
-
-    root = directory(folder)
-    limit = number(max_px, "Pixel limit", 64, 100_000)
-    exts = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tif", ".tiff", ".avif", ".heic"}
-    found, broken = [], []
-    for base, dirs, names in os.walk(root, onerror=lambda e: None):
-        dirs[:] = [d for d in dirs if d not in (".git", "node_modules", ".venv", "__pycache__")]
-        for n in names:
-            if Path(n).suffix.lower() not in exts:
-                continue
-            fp = Path(base, n)
-            try:
-                with Image.open(fp) as im:
-                    found.append((fp.stat().st_size, str(fp.relative_to(root)), im.width, im.height, im.format or "?"))
-            except (UnidentifiedImageError, OSError):
-                broken.append(str(fp.relative_to(root)))
-            if len(found) + len(broken) >= 20_000:
-                break
-    if not found and not broken:
-        return "No images in this folder"
-    total = sum(f[0] for f in found)
-    formats = Counter(f[4] for f in found)
-    big = [f for f in found if max(f[2], f[3]) > limit]
-    out = table([("images", len(found)), ("total size", size(total)), ("formats", ", ".join(f"{k} {v}" for k, v in formats.most_common())),
-                 (f"longer than {limit} px", len(big)), ("unreadable", len(broken))])
-    heavy = sorted(found, reverse=True)[:25]
-    out += "\n\nHeaviest\n" + table([(size(b), f"{w}×{h}", fmt, n) for b, n, w, h, fmt in heavy], ("size", "pixels", "format", "file"))
-    if big:
-        out += f"\n\nBigger than needed (resize to {limit} px to save space)\n" + \
-            table([(f"{w}×{h}", size(b), n) for b, n, w, h, _ in sorted(big, reverse=True)[:40]], ("pixels", "size", "file"))
-    if broken:
-        out += "\n\nUnreadable\n" + "\n".join(broken[:30])
-    return out
-
 
 @tool("scripts", "lectern", "Script check", "file", "Shell, Python and other scripts in a folder: shebang, missing interpreter, executable bit, Windows line endings, no set -e",
       folder("folder", "Folder"))
@@ -2000,51 +1202,7 @@ def scripts(folder):
         out += "\n\n" + table(sorted(rows)[:300], ("script", "first line", "findings"))
     return out
 
-
 WIN_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
-
-
-@tool("portability", "customs", "Name portability", "file", "File names that break on Windows, Samba shares, USB sticks or macOS: forbidden characters, reserved names, case clashes, long paths",
-      folder("folder", "Folder"))
-def portability(folder):
-    import unicodedata
-
-    root = directory(folder)
-    rows, seen = [], 0
-    for base, dirs, names in os.walk(root, onerror=lambda e: None):
-        dirs[:] = [d for d in dirs if d not in (".git", "node_modules", ".venv", "__pycache__")]
-        lower = defaultdict(list)
-        for n in dirs + names:
-            seen += 1
-            lower[n.casefold()].append(n)
-            rel = str(Path(base, n).relative_to(root))
-            probs = []
-            if bad := sorted(set(re.findall(r'[<>:"\\|?*\x00-\x1f]', n))):
-                probs.append("forbidden on Windows: " + " ".join(repr(c)[1:-1] for c in bad))
-            if n.split(".")[0].upper() in WIN_RESERVED:
-                probs.append("reserved name on Windows")
-            if n.endswith((" ", ".")):
-                probs.append("ends with a space or dot")
-            if len(n.encode()) > 255:
-                probs.append("name over 255 bytes")
-            if len(str(Path(base, n))) > 260:
-                probs.append("path over 260 characters")
-            if unicodedata.normalize("NFC", n) != n:
-                probs.append("not NFC (accents typed apart, macOS style)")
-            if probs:
-                rows.append((rel, "; ".join(probs)))
-        for group in lower.values():
-            if len(group) > 1:
-                rows.append((str(Path(base, group[0]).relative_to(root)), "differs only in case from " + ", ".join(group[1:])))
-        if seen >= 100_000:
-            break
-    if not seen:
-        return "The folder is empty"
-    out = table([("names checked", seen), ("problems", len(rows))])
-    if rows:
-        out += "\n\n" + table(sorted(rows)[:400], ("name", "problem"))
-    return out
-
 
 def _bad_name(name: str) -> str:
     n = name.replace("\\", "/")
@@ -2053,7 +1211,6 @@ def _bad_name(name: str) -> str:
     if ".." in n.split("/"):
         return "'..' in the path: extracts outside the target folder (zip slip)"
     return ""
-
 
 @tool("archive-audit", "tripwire", "Archive audit", "file", "Checks a zip or tar before extracting: path traversal (zip slip), links pointing out, zip bombs, encrypted and setuid entries",
       path("path", "Zip or tar file"))
@@ -2100,7 +1257,6 @@ def archive_audit(path):
     head = table([("type", kind), ("entries", len(entries)), ("packed", size(p.stat().st_size)), ("unpacked", size(total)), ("ratio", f"{ratio:.1f}×")])
     return head + "\n\n" + (table(issues[:200], ("entry", "problem")) if issues else "Nothing dangerous found: safe to extract")
 
-
 @tool("env-example", "silhouette", "Env example", "generate", "Turns a .env into a .env.example: same keys, comments and order, secret values removed",
       path("path", ".env file"))
 def env_example(path):
@@ -2121,7 +1277,516 @@ def env_example(path):
         raise ToolError(f"{p.name} has no KEY=value lines: not an env file")
     return "\n".join(out) + f"\n\n# {cleared} values removed, {kept} harmless defaults kept (flags, ports, log levels). Save as .env.example"
 
-
 def _env_value(raw: str) -> str:
     v = raw.strip()
     return v[1:-1] if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"" else re.sub(r"\s+#.*$", "", v)
+
+
+CARVE_SIGS = [
+    (b"\x89PNG\r\n\x1a\n", "PNG"), (b"\xff\xd8\xff", "JPEG"), (b"GIF8", "GIF"), (b"%PDF-", "PDF"),
+    (b"PK\x03\x04", "ZIP/Office"), (b"Rar!\x1a\x07", "RAR"), (b"\x1f\x8b\x08", "gzip"), (b"BZh", "bzip2"),
+    (b"\xfd7zXZ\x00", "xz"), (b"7z\xbc\xaf\x27\x1c", "7-Zip"), (b"\x7fELF", "ELF"), (b"OggS", "Ogg"),
+    (b"ID3", "MP3"), (b"RIFF", "RIFF/WAV/AVI"), (b"SQLite format 3\x00", "SQLite"), (b"\x1a\x45\xdf\xa3", "Matroska"),
+    (b"BM", "BMP"), (b"\x25\x21PS", "PostScript"), (b"-----BEGIN", "PEM"),
+]
+
+
+@tool("carve", "dredge", "Carve embedded files", "file",
+      "Scan a file for other files hidden or appended inside it by their magic headers — a pure-Python binwalk for when a download looks too big or odd",
+      path("path", "File"))
+def carve(path):
+    p = file(path, 200_000_000)
+    data = p.read_bytes()
+    hits = []
+    for sig, name in CARVE_SIGS:
+        start = 0
+        while True:
+            i = data.find(sig, start)
+            if i < 0:
+                break
+            hits.append((i, name, len(sig)))
+            start = i + 1
+            if len(hits) > 5000:
+                break
+    hits.sort()
+    inside = [(o, n) for o, n, _ in hits if o > 0]
+    rows = [(f"0x{o:x}", f"{o}", n) for o, n, _ in hits[:200]]
+    note = (f"\n\n! {len(inside)} signatures past the start: this file may have other files appended or embedded. "
+            "Pull them out with binwalk -e, or dd skip=<offset>." if inside else
+            "\n\nOnly the header at offset 0 matched: nothing obvious is embedded.")
+    return f"{len(hits)} known signatures in {p.name} ({size(len(data))})\n\n" + table(rows, ("offset", "decimal", "type")) + note
+
+
+@tool("lsb-stego", "undertone", "LSB steganography", "file",
+      "Pull the least-significant bits out of an image's pixels and show any hidden text — the most common way data is smuggled in pictures (CTFs, exfiltration)",
+      path("path", "Image (PNG/BMP)"), choice("bits", "Bits per channel", "1", "2"))
+def lsb_stego(path, bits):
+    from PIL import Image
+    p = file(path, 80_000_000)
+    try:
+        img = Image.open(p).convert("RGB")
+    except Exception:
+        raise ToolError("Could not open the image (use a PNG or BMP; lossy JPEG destroys LSB data)") from None
+    n = int(bits)
+    mask = (1 << n) - 1
+    out = bytearray()
+    acc = count = 0
+    for px in img.getdata():
+        for ch in px:
+            acc = (acc << n) | (ch & mask)
+            count += n
+            if count >= 8:
+                count -= 8
+                out.append((acc >> count) & 0xff)
+        if len(out) > 20000:
+            break
+    text = out.split(b"\x00", 1)[0] if b"\x00" in out[:2000] else bytes(out[:2000])
+    try:
+        decoded = text.decode("utf-8")
+        printable = sum(c.isprintable() or c in "\n\t " for c in decoded) / max(len(decoded), 1)
+    except UnicodeDecodeError:
+        decoded, printable = "", 0
+    if printable > 0.85 and len(decoded.strip()) > 3:
+        return f"Hidden text found in the {n}-bit LSB plane:\n\n{decoded[:1000]}"
+    return (f"No clear text in the {n}-bit LSB plane (tried RGB order). First bytes as hex:\n\n{bytes(out[:48]).hex(' ')}\n\n"
+            "Hidden data may use another channel order, a password, or a tool like steghide. Check the alpha channel too.")
+
+
+@tool("file-type", "augur", "True file type", "file",
+      "Identify what a file really is from its magic bytes on disk, and warn when that disagrees with its extension — the trick behind disguised uploads",
+      path("path", "File"))
+def file_type(path):
+    from .encoding import MAGIC
+    p = file(path)
+    head = p.read_bytes()[:32] if p.stat().st_size else b""
+    hits = [name for sig, name in MAGIC if head.startswith(sig) or (sig == b"ftyp" and head[4:8] == b"ftyp")]
+    if not hits:
+        try:
+            head.decode("utf-8")
+            hits = ["UTF-8 text"]
+        except UnicodeDecodeError:
+            hits = ["unknown binary"]
+    by_ext = mimetypes.guess_type(p.name)[0] or "none"
+    rows = [("name", p.name), ("by content", hits[0]), ("by extension", f"{p.suffix or '(none)'} → {by_ext}"),
+            ("first bytes", head[:12].hex(" "))]
+    ext_fam = {"PNG image": "png", "JPEG image": "jpg jpeg", "PDF document": "pdf", "GIF image": "gif",
+               "ZIP / Office / JAR / APK": "zip docx xlsx pptx jar apk", "ELF executable (Linux)": "", "SQLite database": "db sqlite"}
+    fam = ext_fam.get(hits[0])
+    warn = ""
+    if fam and p.suffix and p.suffix.lower().lstrip(".") not in fam.split():
+        warn = f"\n\n! The content is {hits[0]} but the extension is {p.suffix}: this file is disguised."
+    return table(rows) + warn
+
+
+@tool("eml", "postmortem", "Email (.eml) analysis", "file",
+      "Open a saved .eml message: the headers, the Received hop chain, SPF/DKIM/DMARC results, and every attachment with its SHA-256 and the links in the body",
+      path("path", "Email .eml file"))
+def eml(path):
+    import email
+    from email import policy
+    p = file(path, 50_000_000)
+    msg = email.message_from_bytes(p.read_bytes(), policy=policy.default)
+    rows = [(h, str(msg[h])[:90]) for h in ("From", "To", "Subject", "Date", "Return-Path", "Reply-To") if msg[h]]
+    received = msg.get_all("Received", [])
+    auth = msg.get_all("Authentication-Results", [])
+    atts, body_text = [], ""
+    for part in msg.walk():
+        fn = part.get_filename()
+        if fn:
+            payload = part.get_payload(decode=True) or b""
+            atts.append((fn[:40], size(len(payload)), hashlib.sha256(payload).hexdigest()[:16]))
+        elif part.get_content_type() == "text/plain" and not fn:
+            try:
+                body_text += part.get_content()
+            except Exception:
+                pass
+    urls = sorted(set(re.findall(r"https?://[^\s\"'<>)]+", body_text)))[:30]
+    out = [table(rows, ("header", "value"))]
+    out.append(f"Received hops: {len(received)}" + (f" (first relay: {received[-1].split(';')[0][:70]})" if received else ""))
+    if auth:
+        flags = re.findall(r"(spf|dkim|dmarc)=(\w+)", " ".join(auth), re.I)
+        out.append("Authentication: " + ", ".join(f"{k.lower()}={v}" for k, v in flags) if flags else "Authentication header present")
+        if any(v.lower() in ("fail", "softfail", "none") for _, v in flags):
+            out.append("! one of SPF/DKIM/DMARC did not pass: treat the sender with suspicion")
+    if atts:
+        out.append("Attachments\n" + table(atts, ("name", "size", "sha256")))
+    if urls:
+        out.append("Links in the body\n" + "\n".join(urls))
+    return "\n\n".join(out)
+
+
+@tool("dir-hashes", "quorum", "Hash a folder", "file",
+      "SHA-256 every file in a folder to make a manifest you can keep and compare later — a baseline for spotting tampering",
+      folder("path", "Folder"), choice("algo", "Hash", "sha256", "sha1", "md5", "blake2b"))
+def dir_hashes(path, algo):
+    root = directory(path)
+    files = sorted(f for f in root.rglob("*") if f.is_file() and not f.is_symlink())
+    if not files:
+        return f"No files under {root}"
+    rows, total = [], 0
+    for f in files[:20000]:
+        try:
+            h = hashlib.new(algo)
+            with f.open("rb") as fh:
+                for chunk in iter(lambda: fh.read(1 << 20), b""):
+                    h.update(chunk)
+            rows.append((h.hexdigest(), str(f.relative_to(root))))
+            total += f.stat().st_size
+        except OSError:
+            rows.append(("(unreadable)", str(f.relative_to(root))))
+    head = f"{len(rows)} files, {size(total)}, {algo}"
+    body = "\n".join(f"{h}  {name}" for h, name in rows)
+    tail = f"\n… and {len(files) - 20000} more" if len(files) > 20000 else ""
+    return f"{head}\n\n{body}{tail}"
+
+
+SENSITIVE_PATHS = ("/etc", "/root", "/home", "/.ssh", "/proc", "/sys", "/boot", "/var")
+
+
+@tool("symlinks", "tendril", "Symlink audit", "file",
+      "List the symbolic links in a folder and flag the ones that escape it or point at sensitive system paths — a common trick for breaking out of a directory",
+      folder("path", "Folder"))
+def symlinks(path):
+    root = directory(path).resolve()
+    rows, issues = [], []
+    for f in root.rglob("*"):
+        if not f.is_symlink():
+            continue
+        target = os.readlink(f)
+        try:
+            resolved = f.resolve(strict=False)
+        except OSError:
+            resolved = Path(target)
+        broken = not resolved.exists()
+        escapes = root not in resolved.parents and resolved != root
+        rows.append((str(f.relative_to(root)), target[:50], "broken" if broken else "escapes" if escapes else "ok"))
+        if escapes and any(str(resolved).startswith(s) for s in SENSITIVE_PATHS):
+            issues.append(f"✗ {f.relative_to(root)} → {resolved} (points into a sensitive path)")
+        elif escapes:
+            issues.append(f"! {f.relative_to(root)} → {resolved} (leaves the folder)")
+    if not rows:
+        return f"No symbolic links under {root}"
+    return table(rows, ("link", "target", "state")) + "\n\n" + ("\n".join(issues[:40]) if issues else "✓ No links escape the folder")
+
+
+@tool("sqlite-tables", "archivist", "SQLite overview", "file",
+      "List the tables in a SQLite database with their row counts and columns — a quick map of an app database, a browser profile or a messaging store",
+      path("path", "SQLite file"))
+def sqlite_tables(path):
+    import sqlite3
+    p = file(path, 500_000_000)
+    with open(p, "rb") as fh:
+        if fh.read(16) != b"SQLite format 3\x00":
+            raise ToolError("This is not a SQLite 3 database")
+    con = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
+    try:
+        names = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")]
+        rows = []
+        for t in names:
+            try:
+                n = con.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0]
+            except sqlite3.DatabaseError:
+                n = "?"
+            cols = [c[1] for c in con.execute(f'PRAGMA table_info("{t}")')]
+            rows.append((t, str(n), ", ".join(cols)[:60]))
+    finally:
+        con.close()
+    if not rows:
+        return "No tables in this database."
+    return f"{len(rows)} tables\n\n" + table(rows, ("table", "rows", "columns"))
+
+
+@tool("file-times", "horology", "File timestamps", "file",
+      "The modified, accessed and changed times of a file, and a flag for timestamps in the future or out of order — a sign of tampering (timestomping)",
+      path("path", "File"))
+def file_times(path):
+    from datetime import datetime
+    p = file(path, 10_000_000_000)
+    st = os.stat(p)
+    now = datetime.now().timestamp()
+    rows = [("modified (mtime)", datetime.fromtimestamp(st.st_mtime).isoformat(sep=" ", timespec="seconds")),
+            ("accessed (atime)", datetime.fromtimestamp(st.st_atime).isoformat(sep=" ", timespec="seconds")),
+            ("changed (ctime)", datetime.fromtimestamp(st.st_ctime).isoformat(sep=" ", timespec="seconds"))]
+    issues = []
+    if st.st_mtime > now + 86400:
+        issues.append("! modified time is in the future")
+    if st.st_ctime > now + 86400:
+        issues.append("! changed time is in the future")
+    if st.st_mtime < st.st_ctime - 86400 * 365 * 20:
+        issues.append("! modified time is long before the inode-change time")
+    return table(rows) + ("\n\n" + "\n".join(issues) if issues else "\n\nNothing obviously tampered.")
+
+
+@tool("file-base64", "strongbox", "File to Base64", "file",
+      "Base64-encode a whole file, and build a data: URI for it — for embedding an image in HTML/CSS or moving a small file as text",
+      path("path", "File"))
+def file_base64(path):
+    p = file(path, 5_000_000)
+    raw = p.read_bytes()
+    b64 = base64.b64encode(raw).decode()
+    mime = mimetypes.guess_type(str(p))[0] or "application/octet-stream"
+    out = f"{len(raw)} bytes, {mime}\n\n{b64}"
+    if len(b64) < 4000:
+        out += f"\n\ndata URI:\ndata:{mime};base64,{b64}"
+    return out
+
+
+@tool("office-meta", "colophon", "Office document metadata", "file",
+      "Pull the hidden metadata out of a Word, Excel or PowerPoint file — author, last editor, company, and the create and edit times stored inside the .docx/.xlsx/.pptx",
+      path("path", "Office file"))
+def office_meta(path):
+    import zipfile
+    p = file(path, 200_000_000)
+    if not zipfile.is_zipfile(p):
+        raise ToolError("Not a modern Office file (.docx/.xlsx/.pptx are ZIP containers)")
+    fields = {"dc:creator": "author", "cp:lastModifiedBy": "last edited by", "dcterms:created": "created",
+              "dcterms:modified": "modified", "cp:revision": "revision", "dc:title": "title"}
+    app_fields = {"Company": "company", "Application": "application", "AppVersion": "app version", "TotalTime": "editing minutes"}
+    rows = []
+    with zipfile.ZipFile(p) as z:
+        names = z.namelist()
+        for part, mapping in (("docProps/core.xml", fields), ("docProps/app.xml", app_fields)):
+            if part in names:
+                xml = z.read(part).decode(errors="replace")
+                for tag, label in mapping.items():
+                    m = re.search(rf"<{tag}[^>]*>([^<]*)</{tag}>", xml)
+                    if m and m[1].strip():
+                        rows.append((label, m[1].strip()))
+    if not rows:
+        return "No metadata found in this document."
+    return table(rows, ("field", "value"))
+
+
+def _read_text(p: Path, limit: int = 50_000_000) -> str:
+    fp = file(str(p), limit)
+    return fp.read_text(encoding="utf-8", errors="replace")
+
+
+@tool("line-count", "ruler", "Line and word count", "file",
+      "Count the lines, words, characters and bytes in a text file, and the longest line",
+      path("path", "File"))
+def line_count(path):
+    p = file(path, 50_000_000)
+    raw = p.read_bytes()
+    text_s = raw.decode("utf-8", errors="replace")
+    lines = text_s.splitlines()
+    longest = max((len(ln) for ln in lines), default=0)
+    rows = [("lines", len(lines)), ("words", len(text_s.split())),
+            ("characters", len(text_s)), ("bytes", len(raw)), ("longest line", longest)]
+    return table(rows)
+
+
+@tool("head-tail", "peek", "First or last lines", "file",
+      "Show the first or last N lines of a text file",
+      path("path", "File"), choice("end", "End", "head", "tail"), line("n", "Lines", "10"))
+def head_tail(path, end, n):
+    count = number(n, "lines", 1, 100000)
+    lines = _read_text(Path(path)).splitlines()
+    chosen = lines[:count] if end == "head" else lines[-count:]
+    return "\n".join(chosen)
+
+
+@tool("find-text", "ferret", "Search in a file", "file",
+      "Find a regular expression in a text file and show the matching lines with their numbers",
+      path("path", "File"), line("pattern", "Regex"), choice("case", "Case", "sensitive", "ignore"))
+def find_text(path, pattern, case):
+    pat = required(pattern, "pattern")
+    try:
+        rx = re.compile(pat, 0 if case == "sensitive" else re.IGNORECASE)
+    except re.error as e:
+        raise ToolError(f"Bad regex: {e}") from None
+    hits = []
+    for i, ln in enumerate(_read_text(Path(path)).splitlines(), 1):
+        if rx.search(ln):
+            hits.append(f"{i}: {ln}")
+        if len(hits) >= 1000:
+            hits.append("… (stopped at 1000 matches)")
+            break
+    if not hits:
+        return "No matches"
+    return f"{len(hits)} matching lines\n\n" + "\n".join(hits)
+
+
+@tool("largest-files", "titan", "Largest files", "file",
+      "List the biggest files under a folder, recursively",
+      folder("path", "Folder"), line("n", "How many", "15"))
+def largest_files(path, n):
+    root = directory(path)
+    count = number(n, "how many", 1, 1000)
+    files = []
+    for f in root.rglob("*"):
+        try:
+            if f.is_file() and not f.is_symlink():
+                files.append((f.stat().st_size, f))
+        except OSError:
+            continue
+    files.sort(reverse=True)
+    rows = [(size(sz), str(f.relative_to(root))) for sz, f in files[:count]]
+    if not rows:
+        return f"No files under {root}"
+    return table(rows, ("size", "file"))
+
+
+@tool("empty-files", "void", "Empty files and folders", "file",
+      "Find zero-byte files and empty directories under a folder",
+      folder("path", "Folder"))
+def empty_files(path):
+    root = directory(path)
+    empty_f, empty_d = [], []
+    for f in root.rglob("*"):
+        try:
+            if f.is_symlink():
+                continue
+            if f.is_file() and f.stat().st_size == 0:
+                empty_f.append(str(f.relative_to(root)))
+            elif f.is_dir() and not any(f.iterdir()):
+                empty_d.append(str(f.relative_to(root)) + "/")
+        except OSError:
+            continue
+    out = []
+    if empty_f:
+        out.append(f"{len(empty_f)} empty files:\n" + "\n".join(empty_f[:200]))
+    if empty_d:
+        out.append(f"{len(empty_d)} empty folders:\n" + "\n".join(empty_d[:200]))
+    return "\n\n".join(out) if out else "No empty files or folders"
+
+
+@tool("duplicate-names", "doppel", "Same name, different folders", "file",
+      "Find files that share a name across different folders — a common source of confusion",
+      folder("path", "Folder"))
+def duplicate_names(path):
+    root = directory(path)
+    by_name = defaultdict(list)
+    for f in root.rglob("*"):
+        if f.is_file() and not f.is_symlink():
+            by_name[f.name].append(str(f.relative_to(root)))
+    dupes = {k: v for k, v in by_name.items() if len(v) > 1}
+    if not dupes:
+        return "No duplicate file names"
+    out = []
+    for name in sorted(dupes)[:100]:
+        out.append(f"{name} ({len(dupes[name])}):\n  " + "\n  ".join(sorted(dupes[name])))
+    return f"{len(dupes)} names appear in more than one place\n\n" + "\n\n".join(out)
+
+
+@tool("path-split", "breadcrumb", "Break down a path", "file",
+      "Split a file path into its folder, name, stem, extensions and components — no disk access",
+      line("path", "Path", "/home/user/archive.tar.gz"))
+def path_split(path):
+    p = Path(required(path, "path"))
+    rows = [("directory", str(p.parent)), ("name", p.name), ("stem", p.stem),
+            ("suffix", p.suffix or "(none)"), ("all suffixes", "".join(p.suffixes) or "(none)"),
+            ("parts", " / ".join(p.parts)), ("absolute", str(p.is_absolute()))]
+    return table(rows)
+
+
+@tool("glob-match", "stencil", "Test a glob pattern", "file",
+      "Check whether a path matches a shell glob pattern (e.g. **/*.py) — no disk access",
+      line("path", "Path", "src/ego/app.py"), line("pattern", "Glob", "src/**/*.py"))
+def glob_match(path, pattern):
+    p = required(path, "path")
+    pat = required(pattern, "pattern")
+    i, out = 0, ["^"]
+    while i < len(pat):
+        c = pat[i]
+        if pat[i:i + 2] == "**":
+            out.append(".*")
+            i += 3 if pat[i:i + 3] == "**/" else 2
+        elif c == "*":
+            out.append("[^/]*")
+            i += 1
+        elif c == "?":
+            out.append("[^/]")
+            i += 1
+        else:
+            out.append(re.escape(c))
+            i += 1
+    out.append("$")
+    matched = bool(re.match("".join(out), p))
+    return f"{'MATCH' if matched else 'no match'}\npath:    {p}\npattern: {pat}"
+
+
+@tool("dir-tree", "branches", "Folder tree", "file",
+      "Draw an ASCII tree of a folder down to a given depth",
+      folder("path", "Folder"), line("depth", "Max depth", "3"))
+def dir_tree(path, depth):
+    root = directory(path)
+    maxd = number(depth, "depth", 1, 20)
+    lines = [root.name + "/"]
+    count = [0]
+
+    def walk(d, prefix, level):
+        if level > maxd or count[0] > 2000:
+            return
+        try:
+            entries = sorted(d.iterdir(), key=lambda x: (x.is_file(), x.name.lower()))
+        except OSError:
+            return
+        for i, e in enumerate(entries):
+            last = i == len(entries) - 1
+            count[0] += 1
+            if count[0] > 2000:
+                lines.append(prefix + "… (truncated)")
+                return
+            branch = "└── " if last else "├── "
+            lines.append(prefix + branch + e.name + ("/" if e.is_dir() and not e.is_symlink() else ""))
+            if e.is_dir() and not e.is_symlink():
+                walk(e, prefix + ("    " if last else "│   "), level + 1)
+
+    walk(root, "", 1)
+    return "\n".join(lines)
+
+
+@tool("frontmatter", "preface", "Read frontmatter", "file",
+      "Extract the YAML (---) or TOML (+++) frontmatter block from the top of a Markdown file",
+      path("path", "Markdown file"))
+def frontmatter(path):
+    text_s = _read_text(Path(path), 20_000_000)
+    for fence in ("---", "+++"):
+        if text_s.startswith(fence + "\n") or text_s.startswith(fence + "\r\n"):
+            rest = text_s[len(fence):].lstrip("\r\n")
+            end = rest.find("\n" + fence)
+            if end != -1:
+                block = rest[:end].strip("\r\n")
+                kind = "YAML" if fence == "---" else "TOML"
+                keys = re.findall(r"^([A-Za-z0-9_.-]+)\s*[:=]", block, re.M)
+                return f"{kind} frontmatter, {len(keys)} top-level keys\n\n{block}"
+    return "No frontmatter block at the top of the file"
+
+
+@tool("long-lines", "overflow", "Overly long lines", "file",
+      "List the lines in a file longer than a width limit — a quick lint for style rules",
+      path("path", "File"), line("width", "Max width", "100"))
+def long_lines(path, width):
+    w = number(width, "width", 1, 10000)
+    hits = [(i, len(ln)) for i, ln in enumerate(_read_text(Path(path)).splitlines(), 1) if len(ln) > w]
+    if not hits:
+        return f"No lines longer than {w} characters"
+    rows = [(str(i), str(length)) for i, length in hits[:500]]
+    return f"{len(hits)} lines over {w} characters\n\n" + table(rows, ("line", "length"))
+
+
+@tool("indent-detect", "plumbline", "Detect indentation", "file",
+      "Work out whether a source file uses tabs or spaces, and the common indent width",
+      path("path", "File"))
+def indent_detect(path):
+    lines = _read_text(Path(path)).splitlines()
+    tabs, space_widths = 0, Counter()
+    for ln in lines:
+        if ln[:1] == "\t":
+            tabs += 1
+        elif ln[:1] == " ":
+            lead = len(ln) - len(ln.lstrip(" "))
+            if lead:
+                space_widths[lead] += 1
+    if not tabs and not space_widths:
+        return "No indentation found"
+    style = "tabs" if tabs > sum(space_widths.values()) else "spaces"
+    from math import gcd
+    unit = 0
+    for w in space_widths:
+        unit = gcd(unit, w)
+    rows = [("style", style), ("tab-indented lines", tabs),
+            ("space-indented lines", sum(space_widths.values())),
+            ("likely indent width", unit or "n/a (tabs)")]
+    return table(rows)
