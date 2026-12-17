@@ -1,5 +1,5 @@
 pkgname=ego-tui
-pkgver=0.46.0
+pkgver=0.49.0
 pkgrel=1
 pkgdesc="A terminal workshop for looking into your own files, data, domains, network and security"
 arch=('any')
@@ -14,7 +14,7 @@ optdepends=('nmap: security scans'
             'bubblewrap: ego --sandbox')
 conflicts=('ego')
 source=("$pkgname-$pkgver.tar.gz::https://github.com/Botirocky/ego/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('SKIP')
+sha256sums=('0f27bdd554ab2db4253af9e7acd3cfe297e425b30a3a0eaa3663cc25fd2312c2')
 
 build() {
   cd "ego-$pkgver"
