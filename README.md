@@ -26,7 +26,7 @@ Arch Linux, from the AUR:
 
 Any system with Python 3.12+, from PyPI:
 
-    pipx install ego-tui      # or: uv tool install ego-tui
+    pip install ego-tui       # or: pipx install ego-tui / uv tool install ego-tui
 
 Windows: download `ego.exe` from [Releases](https://github.com/Botirocky/ego/releases) and run it. In Windows Terminal, `ctrl` + `+` makes the text larger.
 
