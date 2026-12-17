@@ -2100,3 +2100,25 @@ def port_range():
     if lo < 32768 and rng.exists():
         out.append("note: the range starts low and may collide with services listening on those ports")
     return "\n".join(out)
+
+
+@tool("ip-sort", "sorter", "IP list sort", "network",
+      "Pull every IPv4/IPv6 address out of text, sort them numerically, drop duplicates and count each one",
+      text("data", "Text with IP addresses"), choice("show", "Show", "unique", "with counts"))
+def ip_sort(data, show):
+    found = []
+    for tok in re.findall(r"[0-9A-Fa-f:.]{2,45}", required(data, "text")):
+        try:
+            found.append(ipaddress.ip_address(tok.strip(".:") if tok.count(":") < 2 else tok.rstrip(".")))
+        except ValueError:
+            continue
+    if not found:
+        raise ToolError("No IP addresses found")
+    counts = {}
+    for ip in found:
+        counts[ip] = counts.get(ip, 0) + 1
+    ordered = sorted(counts, key=lambda ip: (ip.version, int(ip)))
+    head = f"{len(found)} found · {len(ordered)} unique · {sum(ip.version == 4 for ip in ordered)} IPv4 · {sum(ip.version == 6 for ip in ordered)} IPv6"
+    if show == "unique":
+        return head + "\n\n" + "\n".join(map(str, ordered))
+    return head + "\n\n" + table([(str(ip), counts[ip], "public" if ip.is_global else "local/reserved") for ip in ordered], ("address", "count", "scope"))

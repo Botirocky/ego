@@ -850,3 +850,67 @@ def semver_bump(version, preid):
     if release:
         rows.append(("release", release))
     return table(rows, ("bump", "version"))
+
+
+@tool("qr-make", "inkblot", "QR code", "generate",
+      "Any text or link as a QR code in the terminal, also saved as a PNG under ~/ego/output/qr",
+      text("data", "Text or URL"), choice("save", "Save PNG", "yes", "no"))
+def qr_make(data, save):
+    payload = required(data, "text")
+    if len(payload.encode()) > 2900:
+        raise ToolError("Too long for a QR code (max about 2900 bytes)")
+    q, art = qr_matrix(payload)
+    out = art + f"\n\n{len(payload.encode())} bytes · version {q.version}"
+    if save == "yes":
+        folder = OUTPUT / "qr"
+        folder.mkdir(parents=True, exist_ok=True)
+        target = folder / f"qr-{time.strftime('%Y%m%d-%H%M%S')}.png"
+        q.make_image().save(target)
+        out += f"\nsaved: {target}"
+    return out
+
+
+def _ics_text(v: str) -> str:
+    return re.sub(r"([\;,])", r"\\\1", v).replace("\n", "\\n")
+
+
+@tool("ics-make", "rendezvous", "Calendar event", "generate",
+      "An .ics event file any calendar app imports, saved under ~/ego/output/ics",
+      line("title", "Title"), line("start", "Start (YYYY-MM-DD HH:MM, or YYYY-MM-DD for all day)"),
+      line("duration", "Duration in minutes (ignored for all day)", "60"), line("location", "Location"),
+      text("description", "Description"), choice("reminder", "Reminder", "none", "15 min", "1 hour", "1 day"))
+def ics_make(title, start, duration, location, description, reminder):
+    from datetime import timedelta
+
+    name = required(title, "title")
+    s = required(start, "start")
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    try:
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", s):
+            d = datetime.strptime(s, "%Y-%m-%d")
+            when = [f"DTSTART;VALUE=DATE:{d:%Y%m%d}", f"DTEND;VALUE=DATE:{d + timedelta(days=1):%Y%m%d}"]
+            shown = f"{d:%Y-%m-%d}, all day"
+        else:
+            d = datetime.strptime(s, "%Y-%m-%d %H:%M")
+            e = d + timedelta(minutes=number(duration, "Duration", 1, 10080))
+            when = [f"DTSTART:{d:%Y%m%dT%H%M%S}", f"DTEND:{e:%Y%m%dT%H%M%S}"]
+            shown = f"{d:%Y-%m-%d %H:%M} – {e:%Y-%m-%d %H:%M} (local time)"
+    except ValueError:
+        raise ToolError("Start must look like 2026-12-24 18:00 or 2026-12-24") from None
+    lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//ego//ics-make//EN", "BEGIN:VEVENT",
+             f"UID:{uuid_lib.uuid4()}@ego", f"DTSTAMP:{stamp}", *when, f"SUMMARY:{_ics_text(name)}"]
+    if location.strip():
+        lines.append(f"LOCATION:{_ics_text(location.strip())}")
+    if description.strip():
+        lines.append(f"DESCRIPTION:{_ics_text(description.strip())}")
+    if reminder != "none":
+        trig = {"15 min": "-PT15M", "1 hour": "-PT1H", "1 day": "-P1D"}[reminder]
+        lines += ["BEGIN:VALARM", "ACTION:DISPLAY", f"DESCRIPTION:{_ics_text(name)}", f"TRIGGER:{trig}", "END:VALARM"]
+    lines += ["END:VEVENT", "END:VCALENDAR"]
+    body = "\r\n".join(lines) + "\r\n"
+    folder = OUTPUT / "ics"
+    folder.mkdir(parents=True, exist_ok=True)
+    slug = re.sub(r"[^\w-]+", "-", name).strip("-")[:40] or "event"
+    target = folder / f"{slug}-{time.strftime('%Y%m%d-%H%M%S')}.ics"
+    target.write_bytes(body.encode())
+    return f"{name}\n{shown}\nsaved: {target}\n\n" + body.replace("\r\n", "\n")

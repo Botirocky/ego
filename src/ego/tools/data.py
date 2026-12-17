@@ -1700,3 +1700,67 @@ def matrix(data, op):
     if rank < n:
         raise ToolError("Not invertible (determinant is 0)")
     return table([tuple(_fmt(x) for x in r[n:]) for r in m])
+
+
+@tool("csv-diff", "reconcile", "CSV diff", "data",
+      "Compare two versions of a table by a key column: added, removed and changed rows, cell by cell",
+      text("a", "Old CSV"), text("b", "New CSV"), line("key", "Key column (empty = first column)"))
+def csv_diff(a, b, key):
+    old, new = _csv(a), _csv(b)
+    if not old and not new:
+        raise ToolError("Both tables are empty")
+    cols = list((old or new)[0].keys())
+    k = key.strip() or cols[0]
+    for name, rows in (("old", old), ("new", new)):
+        if rows and k not in rows[0]:
+            raise ToolError(f"No column '{k}' in the {name} CSV (columns: {', '.join(rows[0].keys())})")
+    o = {r[k]: r for r in old}
+    n = {r[k]: r for r in new}
+    if len(o) < len(old) or len(n) < len(new):
+        raise ToolError(f"Column '{k}' is not unique, pick a key column with one value per row")
+    rows = [("+", kv, "", "", "") for kv in n if kv not in o]
+    rows += [("-", kv, "", "", "") for kv in o if kv not in n]
+    changed = 0
+    for kv in o.keys() & n.keys():
+        diffs = [(c, o[kv].get(c, ""), n[kv].get(c, "")) for c in dict.fromkeys([*o[kv], *n[kv]]) if o[kv].get(c, "") != n[kv].get(c, "")]
+        changed += bool(diffs)
+        rows += [("~", kv, c, x or "", y or "") for c, x, y in diffs]
+    added, removed = sum(r[0] == "+" for r in rows), sum(r[0] == "-" for r in rows)
+    head = f"key: {k} · added {added} · removed {removed} · changed {changed} · unchanged {len(o.keys() & n.keys()) - changed}"
+    if not rows:
+        return head + "\n\nThe tables have the same rows."
+    rows.sort(key=lambda r: ("+-~".index(r[0]), r[1], r[2]))
+    return head + "\n\n" + table(rows, ("", k, "column", "old", "new"))
+
+
+@tool("xml-json", "unfurl", "XML → JSON", "data",
+      "An XML document as JSON: attributes as @name, text as #text, repeated tags as lists",
+      text("data", "XML"))
+def xml_json(data):
+    import xml.etree.ElementTree as ET
+
+    if re.search(r"<!(DOCTYPE|ENTITY)", data, re.I):
+        raise ToolError("DOCTYPE and ENTITY declarations are refused (entity expansion attacks)")
+    try:
+        root = ET.fromstring(required(data, "XML"))
+    except ET.ParseError as e:
+        raise ToolError(f"Not valid XML: {e}") from None
+
+    def conv(el):
+        out = {f"@{k}": v for k, v in el.attrib.items()}
+        for ch in el:
+            tag = ch.tag.split("}", 1)[-1]
+            val = conv(ch)
+            if tag in out:
+                out[tag] = out[tag] if isinstance(out[tag], list) else [out[tag]]
+                out[tag].append(val)
+            else:
+                out[tag] = val
+        t = (el.text or "").strip()
+        if t and not out:
+            return t
+        if t:
+            out["#text"] = t
+        return out or None
+
+    return json.dumps({root.tag.split("}", 1)[-1]: conv(root)}, indent=2, ensure_ascii=False)
