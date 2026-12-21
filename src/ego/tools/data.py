@@ -1764,3 +1764,154 @@ def xml_json(data):
         return out or None
 
     return json.dumps({root.tag.split("}", 1)[-1]: conv(root)}, indent=2, ensure_ascii=False)
+
+
+_VIN_VAL = {**{str(d): d for d in range(10)}, **dict(zip("ABCDEFGH", range(1, 9))), **dict(zip("JKLMN", range(1, 6))),
+            "P": 7, "R": 9, **dict(zip("STUVWXYZ", range(2, 10)))}
+_VIN_W = (8, 7, 6, 5, 4, 3, 2, 10, 0, 9, 8, 7, 6, 5, 4, 3, 2)
+_VIN_YEAR = "ABCDEFGHJKLMNPRSTVWXY123456789"
+_VIN_REGION = (("A", "H", "Africa"), ("J", "R", "Asia"), ("S", "Z", "Europe"), ("1", "5", "North America"),
+               ("6", "7", "Oceania"), ("8", "9", "South America"))
+
+
+@tool("vin", "chassis", "VIN decoder", "data",
+      "A 17-character vehicle identification number: check digit, region, manufacturer code, model year, serial",
+      line("vin", "VIN"))
+def vin(vin):
+    v = re.sub(r"[\s-]", "", required(vin, "VIN")).upper()
+    if len(v) != 17:
+        raise ToolError(f"A VIN has 17 characters, this has {len(v)}")
+    if bad := sorted(set(v) - _VIN_VAL.keys()):
+        raise ToolError(f"Not allowed in a VIN: {', '.join(bad)} (I, O and Q are never used)")
+    c = sum(_VIN_VAL[ch] * w for ch, w in zip(v, _VIN_W)) % 11
+    check = "X" if c == 10 else str(c)
+    region = next((r for lo, hi, r in _VIN_REGION if lo <= v[0] <= hi), "unassigned")
+    i = _VIN_YEAR.find(v[9])
+    years = " or ".join(str(1980 + i + k * 30) for k in (0, 1)) if i >= 0 else "not a year code"
+    ok = "✓ matches" if v[8] == check else f"✗ is {v[8]}, should be {check} (North American VINs must match; many European ones skip it)"
+    rows = [("WMI (maker)", v[:3]), ("region", region), ("VDS (model)", v[3:8]), ("check digit", ok),
+            ("model year", f"{v[9]} → {years}"), ("plant", v[10]), ("serial", v[11:])]
+    return table(rows)
+
+
+@tool("imei", "handset", "IMEI check", "data",
+      "A phone's IMEI or IMEISV: Luhn check digit, TAC (model code), serial; a 14-digit body gets its check digit",
+      line("imei", "IMEI"))
+def imei(imei):
+    s = re.sub(r"[\s/.-]", "", required(imei, "IMEI"))
+    if not s.isdigit():
+        raise ToolError("An IMEI is digits only")
+
+    def check(body):
+        t = 0
+        for i, d in enumerate(map(int, body)):
+            d = d * 2 if i % 2 else d
+            t += d - 9 if d > 9 else d
+        return str((10 - t % 10) % 10)
+
+    if len(s) == 14:
+        return f"+ IMEI body · with check digit: {s + check(s)}\nTAC {s[:8]} · serial {s[8:]}"
+    if len(s) == 16:
+        return f"IMEISV (no check digit) · TAC {s[:8]} · serial {s[8:14]} · software version {s[14:]}\nIMEI: {s[:14] + check(s[:14])}"
+    if len(s) != 15:
+        raise ToolError(f"{len(s)} digits: an IMEI has 15 (14 without the check digit), an IMEISV 16")
+    c = check(s[:14])
+    head = "✓ valid IMEI" if s[14] == c else f"✗ wrong check digit: should end in {c} → {s[:14] + c}"
+    return f"{head}\nTAC {s[:8]} (reporting body {s[:2]}) · serial {s[8:14]} · check {s[14]}"
+
+
+_BIC_COUNTRIES = set("AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW "
+                     "BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ "
+                     "FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ "
+                     "IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH "
+                     "MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL "
+                     "PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD "
+                     "TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS XK YE YT ZA ZM ZW".split())
+
+
+@tool("bic", "clearing", "BIC / SWIFT code", "data",
+      "Split a BIC (SWIFT code) into bank, country, location and branch, and check its shape",
+      line("bic", "BIC", "OTPVHUHB"))
+def bic(bic):
+    b = re.sub(r"\s", "", required(bic, "BIC")).upper()
+    if not re.fullmatch(r"[A-Z0-9]{8}([A-Z0-9]{3})?", b):
+        raise ToolError("A BIC is 8 or 11 letters/digits: BANK CC LL (BBB)")
+    problems = []
+    if not b[:4].isalpha():
+        problems.append("the bank code (first 4) should be letters")
+    if b[4:6] not in _BIC_COUNTRIES:
+        problems.append(f"{b[4:6]} is not an ISO 3166 country code")
+    branch = b[8:] or "XXX"
+    loc = {"0": "test BIC", "1": "passive participant", "2": "reverse billing"}.get(b[7], "")
+    rows = [("bank", b[:4]), ("country", b[4:6]), ("location", b[6:8] + (f" ({loc})" if loc else "")),
+            ("branch", branch + (" (head office)" if branch == "XXX" else ""))]
+    head = "✓ well-formed" if not problems else "✗ " + "; ".join(problems)
+    return f"{head}\n\n" + table(rows) + "\n\nShape only: whether the bank exists needs the SWIFT directory."
+
+
+@tool("iso-week", "fortnight", "ISO week", "data",
+      "ISO 8601 week of a date, or the dates of a week (2026-W52); also day of year and weeks in that year",
+      line("value", "Date or week", "today"))
+def iso_week(value):
+    v = (value or "").strip().lower()
+    if m := re.fullmatch(r"(\d{4})-?w(\d{1,2})", v):
+        y, w = int(m[1]), int(m[2])
+        weeks = date(y, 12, 28).isocalendar().week
+        if not 1 <= w <= weeks:
+            raise ToolError(f"{y} has weeks 1–{weeks}")
+        days = [date.fromisocalendar(y, w, d) for d in range(1, 8)]
+        return f"{y}-W{w:02d} ({weeks} weeks in {y})\n\n" + table([(d.strftime("%a"), d.isoformat()) for d in days])
+    try:
+        d = date.today() if v in ("", "today") else date.fromisoformat(v)
+    except ValueError:
+        raise ToolError("Give a date as YYYY-MM-DD, or a week as YYYY-Www")
+    y, w, wd = d.isocalendar()
+    return table([("date", f"{d.isoformat()} ({d.strftime('%A')})"), ("ISO week", f"{y}-W{w:02d}-{wd}"),
+                  ("week runs", f"{date.fromisocalendar(y, w, 1)} → {date.fromisocalendar(y, w, 7)}"),
+                  ("day of year", f"{d.timetuple().tm_yday} / {366 if date(d.year, 12, 31).timetuple().tm_yday == 366 else 365}"),
+                  ("weeks in ISO year", date(y, 12, 28).isocalendar().week)])
+
+
+@tool("json-path", "pathfinder", "JSONPath query", "data",
+      "Pick values out of JSON with a path: $.a.b, [0], [-1], [*], .*, ..key (recursive), ['quoted key']",
+      text("data", "JSON"), line("path", "Path", "$..name"))
+def json_path(data, path):
+    try:
+        doc = json.loads(required(data, "JSON"))
+    except json.JSONDecodeError as e:
+        raise ToolError(f"Not valid JSON: {e}")
+    p = required(path, "path")
+    p = p[1:] if p.startswith("$") else p
+    steps = re.findall(r"""\.\.(\w+|\*)|\.(\w+|\*)|\[\s*(-?\d+|\*)\s*\]|\[\s*['"]([^'"]+)['"]\s*\]""", p)
+    if re.sub(r"""\.\.(\w+|\*)|\.(\w+|\*)|\[\s*(-?\d+|\*)\s*\]|\[\s*['"]([^'"]+)['"]\s*\]""", "", p):
+        raise ToolError("Unsupported path syntax; use $.a.b, [0], [*], .*, ..key or ['key']")
+
+    def kids(x):
+        return list(x.values()) if isinstance(x, dict) else list(x) if isinstance(x, list) else []
+
+    def walk(x):
+        yield x
+        for k in kids(x):
+            yield from walk(k)
+
+    cur = [doc]
+    for deep, key, idx, quoted in steps:
+        nxt = []
+        for x in cur:
+            if deep:
+                for y in walk(x):
+                    if deep == "*":
+                        nxt += kids(y)
+                    elif isinstance(y, dict) and deep in y:
+                        nxt.append(y[deep])
+            elif key == "*" or idx == "*":
+                nxt += kids(x)
+            elif idx:
+                if isinstance(x, list) and -len(x) <= int(idx) < len(x):
+                    nxt.append(x[int(idx)])
+            elif isinstance(x, dict) and (key or quoted) in x:
+                nxt.append(x[key or quoted])
+        cur = nxt
+    if not cur:
+        return "No match."
+    return f"{len(cur)} match{'es' if len(cur) > 1 else ''}\n\n" + json.dumps(cur, indent=2, ensure_ascii=False)

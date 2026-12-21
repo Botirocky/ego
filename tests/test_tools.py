@@ -2602,3 +2602,43 @@ def test_qr_make_and_ics_make(tmp_path, monkeypatch):
     assert "DTSTART;VALUE=DATE:20261224" in go("ics-make", title="Eve", start="2026-12-24", duration="", location="", description="", reminder="none")
     with pytest.raises(ToolError):
         go("ics-make", title="x", start="tomorrow", duration="60", location="", description="", reminder="none")
+
+
+def test_vin():
+    out = go("vin", vin="1M8GDM9AXKP042788")
+    assert "✓ matches" in out and "North America" in out and "1989" in out
+    assert "should be X" in go("vin", vin="1M8GDM9A1KP042788")
+    with pytest.raises(ToolError):
+        go("vin", vin="1M8GDM9AXKP04278O")
+
+
+def test_imei():
+    assert "✓ valid IMEI" in go("imei", imei="490154203237518")
+    assert "should end in 8" in go("imei", imei="490154203237519")
+    assert "490154203237518" in go("imei", imei="49015420323751")
+
+
+def test_bic():
+    out = go("bic", bic="OTPVHUHB")
+    assert "✓ well-formed" in out and "head office" in out
+    assert "not an ISO 3166" in go("bic", bic="DEUTQQFF500")
+    with pytest.raises(ToolError):
+        go("bic", bic="ABC")
+
+
+def test_iso_week():
+    assert "2020-W53-5" in go("iso-week", value="2021-01-01")
+    out = go("iso-week", value="2026-W01")
+    assert "2025-12-29" in out and "2027-01-03" not in out
+    with pytest.raises(ToolError):
+        go("iso-week", value="2025-W53")
+
+
+def test_json_path():
+    doc = '{"store": {"book": [{"name": "A", "p": 1}, {"name": "B", "p": 2}], "name": "S"}}'
+    assert '"A"' in go("json-path", data=doc, path="$.store.book[0].name")
+    assert "3 matches" in go("json-path", data=doc, path="$..name")
+    assert '"B"' in go("json-path", data=doc, path="$.store.book[-1]['name']")
+    assert "No match" in go("json-path", data=doc, path="$.nope")
+    with pytest.raises(ToolError):
+        go("json-path", data=doc, path="$.store[?(@.p)]")
